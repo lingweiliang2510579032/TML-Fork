@@ -71,7 +71,9 @@
     "bow.ChargeReloadMixin",
     "bow.ChargeAnimContextMixin",
     "bow.ChargeGunHudMixin",
-    "bow.ChargeCrosshairMixin"
+    "bow.ChargeCrosshairMixin",
+    "ProgramIdAccessor",
+    "TmlShaderBinaryCacheMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -18,6 +18,8 @@ public final class NativePoseTransition {
     private static final float RELOAD_BRIDGE_MS = 70f;
     private static final float INSPECT_EXIT_BRIDGE_MS = 220f;
     private static final float PUT_AWAY_BRIDGE_MS = 90f;
+    private static final float WALK_BRIDGE_MS = 130f;
+    private static final float SPRINT_BRIDGE_MS = 180f;
 
     public record Frame(Map<String, Map<String, NativeSkeletalMesh.BonePose>> poses, float handWeight) {}
 
@@ -52,8 +54,11 @@ public final class NativePoseTransition {
 
         boolean putAwayEntry = "put_away".equals(action) && !"put_away".equals(this.action)
                 && this.action != null && !"idle".equals(this.action);
+        boolean locomotionChange = last != null && this.action != null && !Objects.equals(this.action, action)
+                && ("walk".equals(this.action) || "walk".equals(action)
+                || "sprint".equals(this.action) || "sprint".equals(action));
         ScorpionState.Side singleSideChange = detectSingleSideReloadChange(this.action, action);
-        if (last != null && (reversed || cut || putAwayEntry || inspectExit || redirected || singleSideChange != null || weightJump)) {
+        if (last != null && (reversed || cut || putAwayEntry || inspectExit || redirected || singleSideChange != null || weightJump || locomotionChange)) {
             from = copyFrame(last, from);
             startedAt = now;
             progress = 0f;
@@ -69,6 +74,12 @@ public final class NativePoseTransition {
             } else if (singleSideChange != null) {
                 activeDurationMs = RELOAD_BRIDGE_MS;
                 scopedSide = singleSideChange;
+            } else if ("sprint".equals(this.action) || "sprint".equals(action)) {
+                activeDurationMs = SPRINT_BRIDGE_MS;
+                scopedSide = null;
+            } else if ("walk".equals(this.action) || "walk".equals(action)) {
+                activeDurationMs = WALK_BRIDGE_MS;
+                scopedSide = null;
             } else {
                 activeDurationMs = SWITCH_BRIDGE_MS;
                 scopedSide = null;

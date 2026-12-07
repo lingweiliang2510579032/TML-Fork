@@ -34,7 +34,7 @@ public final class ScorpionTracerAnchors {
         var origin=NativeProjectileOrigins.get(bullet);
         int side=origin==null?-1:origin.side().ordinal();
         var current=ScorpionClientView.current();
-        if(side<0||side>1||!VALID[side]||current==null||!origin.identity().equals(identity)||!current.identity().equals(identity)||origin.mode()!=mode||current.mode()!=mode||now-capturedAt>250||now<capturedAt)return false;
+        if(side<0||side>1||!VALID[side]||current==null||!origin.identity().equals(identity)||!current.identity().equals(identity)||origin.mode()!=mode||current.mode()!=mode||now-capturedAt>1000L||now<capturedAt)return false;
         bullet.setFirstPersonRenderOffset(new Vector3f(POSITIONS[side]));
         bullet.setCameraXRot(pitch);bullet.setCameraYRot(yaw);
         if(!System.getProperty("tml.scorpion.probeDir", "").isBlank()) {

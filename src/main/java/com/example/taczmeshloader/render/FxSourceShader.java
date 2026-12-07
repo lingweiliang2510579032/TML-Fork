@@ -23,7 +23,8 @@ public final class FxSourceShader {
     public static final int SCREEN_REFRACT = 8;
 
     private static final ResourceLocation WHITE_LOC = new ResourceLocation("taczmeshloader", "textures/fx/procedural_white.png");
-    private static ShaderInstance additiveShader, alphaShader, maskedShader, lineTranslucentShader;
+    private static FxShaderInstance baseShader;
+    private static ShaderInstance maskedShader, lineTranslucentShader;
     private static int ldrOutputOverride = 1;
 
     private FxSourceShader() {}
@@ -32,10 +33,7 @@ public final class FxSourceShader {
     public static void register(RegisterShadersEvent event) throws IOException {
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),
                 new ResourceLocation("taczmeshloader", "fx_source"), DefaultVertexFormat.NEW_ENTITY,
-                FxShaderInstance.Blend.ADDITIVE), s -> additiveShader = s);
-        event.registerShader(new FxShaderInstance(event.getResourceProvider(),
-                new ResourceLocation("taczmeshloader", "fx_source_alpha"), DefaultVertexFormat.NEW_ENTITY,
-                FxShaderInstance.Blend.ALPHA), s -> alphaShader = s);
+                FxShaderInstance.Blend.ADDITIVE), s -> baseShader = (FxShaderInstance) s);
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),
                 new ResourceLocation("taczmeshloader", "fx_source_masked"), DefaultVertexFormat.NEW_ENTITY,
                 FxShaderInstance.Blend.MASKED), s -> maskedShader = s);
@@ -65,8 +63,17 @@ public final class FxSourceShader {
     }
 
     public static ShaderInstance get(boolean additive, int operation, float scale, float power, boolean srgb) {
-        ShaderInstance shader = operation == LINE_TRANSLUCENT ? lineTranslucentShader
-                : operation == 5 ? maskedShader : additive ? additiveShader : alphaShader;
+        ShaderInstance shader;
+        if (operation == LINE_TRANSLUCENT) {
+            shader = lineTranslucentShader;
+        } else if (operation == 5) {
+            shader = maskedShader;
+        } else {
+            if (baseShader != null) {
+                baseShader.setBlend(additive ? FxShaderInstance.Blend.ADDITIVE : FxShaderInstance.Blend.ALPHA);
+            }
+            shader = baseShader;
+        }
         if (shader != null) {
             shader.safeGetUniform("MaterialOperation").set(operation);
             shader.safeGetUniform("TextureScale").set(scale);

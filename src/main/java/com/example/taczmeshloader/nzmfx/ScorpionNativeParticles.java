@@ -53,7 +53,8 @@ final class ScorpionNativeParticles {
             "ParticleModuleSizeScale", "ParticleModuleSizeMultiplyLife", "ParticleModuleColor",
             "ParticleModuleColorOverLife", "ParticleModuleColorScaleOverLife", "ParticleModuleRotation",
             "ParticleModuleRotationRate", "ParticleModuleRotationRateMultiplyLife", "ParticleModuleLocation",
-            "ParticleModuleLocationPrimitiveSphere", "ParticleModuleLocationPrimitiveCylinder", "ParticleModuleOrbit",
+            "ParticleModuleLocationPrimitiveSphere", "ParticleModuleLocationPrimitiveCylinder",
+            "ParticleModuleLocationPrimitiveCylinder_Seeded", "ParticleModuleOrbit",
             "ParticleModuleVelocity", "ParticleModuleVelocityCone", "ParticleModuleVelocityOverLifetime",
             "ParticleModuleAcceleration", "ParticleModuleAccelerationConstant", "ParticleModuleAccelerationDrag",
             "ParticleModuleSubUV", "ParticleModuleTypeDataMesh", "ParticleModuleMeshMaterial",
@@ -448,9 +449,13 @@ final class ScorpionNativeParticles {
 
     void shot(NzmScorpionFx.Shot shot, NzmScorpionFx.AnchorProvider anchors, long now) {
         if (routing == null || data.size() == 0) return;
-        if (FRAME_TRACE != null) FRAME_TRACE.arm(shot, thirdPerson);
+        long shotWhen = shot.firedAtMs();
+        if (shotWhen <= 0L || shotWhen > now || now - shotWhen > 16L) {
+            shotWhen = now;
+        }
+        if (FRAME_TRACE != null) FRAME_TRACE.arm(shot, shotWhen, thirdPerson);
         for (String event : routing.shotEvents(shot.skinId())) {
-            event(event, shot.side(), shot.skinId(), shot.mode(), shot.firedAtMs(), shot.serial(), anchors, now);
+            event(event, shot.side(), shot.skinId(), shot.mode(), shotWhen, shot.serial(), anchors, now);
         }
     }
 
@@ -858,8 +863,11 @@ final class ScorpionNativeParticles {
                 velocity.fma(ScorpionDistribution.scalar(object(sph, "VelocityScale"), p.emitterSeconds, r.nextFloat(), 1f) * rad * scaleR, dir);
             }
         }
-        if (mods.has("ParticleModuleLocationPrimitiveCylinder")) {
-            JsonObject cyl = object(mods, "ParticleModuleLocationPrimitiveCylinder");
+        JsonObject cyl = mods.has("ParticleModuleLocationPrimitiveCylinder")
+                ? object(mods, "ParticleModuleLocationPrimitiveCylinder")
+                : (mods.has("ParticleModuleLocationPrimitiveCylinder_Seeded")
+                        ? object(mods, "ParticleModuleLocationPrimitiveCylinder_Seeded") : null);
+        if (cyl != null) {
             position.add(ScorpionDistribution.vector(object(cyl, "StartLocation"), p.emitterSeconds, r.nextFloat(), new Vector3f()));
             float rad = ScorpionDistribution.scalar(object(cyl, "StartRadius"), p.emitterSeconds, r.nextFloat(), 0f);
             float height = ScorpionDistribution.scalar(object(cyl, "StartHeight"), p.emitterSeconds, r.nextFloat(), 0f);
@@ -1169,14 +1177,14 @@ final class ScorpionNativeParticles {
             return side + ":" + when + ":" + serial + ":" + third;
         }
 
-        void arm(NzmScorpionFx.Shot shot, boolean third) {
+        void arm(NzmScorpionFx.Shot shot, long when, boolean third) {
             if (disabled || shots.size() >= 12) return;
-            String key = key(shot.side(), shot.firedAtMs(), shot.serial(), third);
+            String key = key(shot.side(), when, shot.serial(), third);
             JsonObject meta = new JsonObject();
             meta.addProperty("skin", shot.skinId());
             meta.addProperty("mode", shot.mode().name());
             meta.addProperty("side", shot.side().name());
-            meta.addProperty("firedAtMs", shot.firedAtMs());
+            meta.addProperty("firedAtMs", when);
             meta.addProperty("serial", shot.serial());
             meta.addProperty("thirdPerson", third);
             shots.putIfAbsent(key, meta);

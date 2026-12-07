@@ -16,7 +16,9 @@ import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.Optional;
 
 /**
@@ -30,14 +32,14 @@ import java.util.Optional;
  */
 @Mod.EventBusSubscriber(modid = "taczmeshloader")
 public final class DrawBoltChamberEvents {
-    private static final Method GUN_TIME_NOW_MILLIS = resolveGunTimeNowMillis();
+    private static final MethodHandle GUN_TIME_NOW_MILLIS = resolveGunTimeNowMillis();
 
     private DrawBoltChamberEvents() {}
 
-    private static Method resolveGunTimeNowMillis() {
+    private static MethodHandle resolveGunTimeNowMillis() {
         try {
             Class<?> cls = Class.forName("com.tacz.guns.util.time.GunTime");
-            return cls.getMethod("nowMillis");
+            return MethodHandles.publicLookup().findStatic(cls, "nowMillis", MethodType.methodType(long.class));
         } catch (Throwable ignored) {
             return null;
         }
@@ -46,7 +48,7 @@ public final class DrawBoltChamberEvents {
     private static long gunNowMillis() {
         if (GUN_TIME_NOW_MILLIS != null) {
             try {
-                return (Long) GUN_TIME_NOW_MILLIS.invoke(null);
+                return (long) GUN_TIME_NOW_MILLIS.invokeExact();
             } catch (Throwable ignored) {
             }
         }
@@ -57,6 +59,10 @@ public final class DrawBoltChamberEvents {
     public static void onLivingTick(LivingEvent.LivingTickEvent event) {
         LivingEntity entity = event.getEntity();
         if (entity == null || entity.level().isClientSide() || !entity.isAlive()) {
+            return;
+        }
+        ItemStack mainHand = entity.getMainHandItem();
+        if (mainHand.isEmpty() || !(mainHand.getItem() instanceof IGun gun) || gun.hasBulletInBarrel(mainHand)) {
             return;
         }
         IGunOperator operator = IGunOperator.fromLivingEntity(entity);
@@ -75,10 +81,7 @@ public final class DrawBoltChamberEvents {
             return;
         }
         ItemStack stack = data.currentGunItem.get();
-        if (stack == null || stack.isEmpty() || stack != entity.getMainHandItem()) {
-            return;
-        }
-        if (!(stack.getItem() instanceof IGun gun) || gun.hasBulletInBarrel(stack)) {
+        if (stack != mainHand) {
             return;
         }
         double feedSeconds = SecondaryFirePolicy.drawBoltFeedTime(stack);

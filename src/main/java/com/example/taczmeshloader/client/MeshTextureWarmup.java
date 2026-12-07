@@ -643,12 +643,33 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
                 || lower.equals("textures");
     }
 
+    private static volatile boolean pbrResolved;
+    private static Object pbrManagerInstance;
+    private static java.lang.reflect.Method pbrGetOrLoadHolder;
+
+    private static void ensurePbrResolved() {
+        if (pbrResolved) return;
+        synchronized (MeshTextureWarmup.class) {
+            if (pbrResolved) return;
+            try {
+                Class<?> type = Class.forName("net.irisshaders.iris.texture.pbr.PBRTextureManager");
+                pbrManagerInstance = type.getField("INSTANCE").get(null);
+                pbrGetOrLoadHolder = type.getMethod("getOrLoadHolder", int.class);
+            } catch (ClassNotFoundException ignored) {
+            } catch (ReflectiveOperationException | LinkageError error) {
+                LOGGER.warn("[TextureWarmup] Optional PBR warmup unavailable: {}",
+                        error.getClass().getSimpleName());
+            } finally {
+                pbrResolved = true;
+            }
+        }
+    }
+
     public static void warmPbr(int texture) {
+        ensurePbrResolved();
+        if (pbrManagerInstance == null || pbrGetOrLoadHolder == null) return;
         try {
-            Class<?> type = Class.forName("net.irisshaders.iris.texture.pbr.PBRTextureManager");
-            Object manager = type.getField("INSTANCE").get(null);
-            type.getMethod("getOrLoadHolder", int.class).invoke(manager, texture);
-        } catch (ClassNotFoundException ignored) {
+            pbrGetOrLoadHolder.invoke(pbrManagerInstance, texture);
         } catch (ReflectiveOperationException | LinkageError error) {
             LOGGER.warn("[TextureWarmup] Optional PBR warmup unavailable: {}",
                     error.getClass().getSimpleName());

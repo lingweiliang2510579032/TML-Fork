@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin.scorpion;
 import com.example.taczmeshloader.scorpion.NativeProjectileOrigins;
+import com.example.taczmeshloader.scorpion.ScorpionClock;
 import com.example.taczmeshloader.scorpion.client.ScorpionTracerAnchors;
 import com.tacz.guns.client.renderer.entity.EntityBulletRenderer;
 import com.tacz.guns.entity.EntityKineticBullet;
@@ -16,6 +17,6 @@ public abstract class ScorpionTracerMixin {
     private void tml$actualMuzzle(EntityKineticBullet bullet,float[] color,float partialTicks,PoseStack pose,int light,CallbackInfo ci) {
         var mc=Minecraft.getInstance();
         if(NativeProjectileOrigins.get(bullet)==null||bullet.getOwner()!=mc.player||!mc.options.getCameraType().isFirstPerson())return;
-        if(bullet.getFirstPersonRenderOffset()==null&&!ScorpionTracerAnchors.initialize(bullet,System.currentTimeMillis()))ci.cancel();
+        if(bullet.getFirstPersonRenderOffset()==null&&!ScorpionTracerAnchors.initialize(bullet,ScorpionClock.nowMillis()))ci.cancel();
     }
 }

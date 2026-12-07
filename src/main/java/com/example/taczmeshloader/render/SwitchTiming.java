@@ -79,11 +79,13 @@ public final class SwitchTiming {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void tickStart(TickEvent.ClientTickEvent event) {
+        if (!com.example.taczmeshloader.util.TmlDebug.PERF) return;
         if (event.phase == TickEvent.Phase.START && reports < 60) tickStart = System.nanoTime();
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void tickEnd(TickEvent.ClientTickEvent event) {
+        if (!com.example.taczmeshloader.util.TmlDebug.PERF) return;
         if (event.phase == TickEvent.Phase.END && reports < 60 && tickStart != 0) {
             ticksSinceFrame = Math.max(ticksSinceFrame, System.nanoTime() - tickStart);
             tickStart = 0;

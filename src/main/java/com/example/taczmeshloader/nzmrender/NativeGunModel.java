@@ -131,6 +131,10 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
     private long localPutAwayLastSeenAtMs = -1L;
     private long localPutAwayDurationMs = 500L;
     private ItemStack localPutAwayStack = ItemStack.EMPTY;
+    private long localWalkStartedAtMs = -1L;
+    private long localSprintStartedAtMs = -1L;
+    private boolean localWalkActive = false;
+    private boolean localSprintActive = false;
     private final Matrix4f anchorCurrentScratch = new Matrix4f(), anchorRestScratch = new Matrix4f(), localPartScratch = new Matrix4f();
     private final Matrix4f identityLayoutScratch = new Matrix4f(), weaponProjectionScratch = new Matrix4f(), prevProjectionScratch = new Matrix4f();
 
@@ -543,6 +547,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                     boolean loop = true;
                     boolean activeInspect = false;
                     boolean playingSpecialIdle = false;
+                    boolean playingWalk = false;
+                    boolean playingSprint = false;
                     float inspectDuration = 0f;
                     boolean reloading = view != null && view.reloadKind() != ScorpionState.Target.NONE;
                     boolean switchInterrupted = false;
@@ -715,6 +721,10 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                         if (!Objects.equals(specialIdleToken, view.equipToken())) {
                             specialIdleToken = view.equipToken();
                             resetSpecialIdleTimer(now);
+                            localWalkActive = false;
+                            localSprintActive = false;
+                            localWalkStartedAtMs = -1L;
+                            localSprintStartedAtMs = -1L;
                         }
                         NativePresentation.Action spIdle = !inScreen ? skin.action(mode, "idle_special") : null;
                         boolean spIdleAllowed = spIdle != null
@@ -753,8 +763,51 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                         } else {
                             resetSpecialIdleTimer(now);
                         }
+                        if (!inScreen && idleActionActive && !playingSpecialIdle) {
+                            int loco = detectLocalLocomotion(mc, liveGun, view, now, localWalkActive, localSprintActive);
+                            NativePresentation.Action sprintClip = loco == 2 ? skin.action(mode, "sprint") : null;
+                            boolean sprintAllowed = sprintClip != null
+                                    && presentation.actionContexts.allows(skinId, mode, "sprint", context);
+                            if (sprintAllowed) {
+                                if (!localSprintActive || localSprintStartedAtMs < 0L) {
+                                    localSprintStartedAtMs = now;
+                                }
+                                localSprintActive = true;
+                                localWalkActive = false;
+                                action = sprintClip;
+                                seconds = Math.max(0f, (now - localSprintStartedAtMs) / 1000f);
+                                startedAt = localSprintStartedAtMs;
+                                loop = true;
+                                playingSprint = true;
+                            } else if (loco >= 1) {
+                                NativePresentation.Action walkClip = skin.action(mode, "walk");
+                                boolean walkAllowed = walkClip != null
+                                        && presentation.actionContexts.allows(skinId, mode, "walk", context);
+                                if (walkAllowed) {
+                                    if (!localWalkActive || localWalkStartedAtMs < 0L) {
+                                        localWalkStartedAtMs = now;
+                                    }
+                                    localWalkActive = true;
+                                    localSprintActive = false;
+                                    action = walkClip;
+                                    seconds = Math.max(0f, (now - localWalkStartedAtMs) / 1000f);
+                                    startedAt = localWalkStartedAtMs;
+                                    loop = true;
+                                    playingWalk = true;
+                                } else {
+                                    localWalkActive = false;
+                                    localSprintActive = false;
+                                }
+                            } else {
+                                localWalkActive = false;
+                                localSprintActive = false;
+                            }
+                        } else {
+                            localWalkActive = false;
+                            localSprintActive = false;
+                        }
                         NzmScorpionFx.walking(ExGunFxProfile.get().isWalkEasterSkin(skinId)
-                                && (action == skin.action(mode, "idle") || playingSpecialIdle), now);
+                                && (action == skin.action(mode, "idle") || playingSpecialIdle || playingWalk || playingSprint), now);
                     } else if (!inShadowPass && local) {
                         if (wasLocalInspecting) {
                             NzmScorpionFx.endInspect(true, now);
@@ -763,6 +816,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                         if (specialIdleStartedAtMs > 0L) {
                             resetSpecialIdleTimer(now);
                         }
+                        localWalkActive = false;
+                        localSprintActive = false;
                     }
                     NativeModeGeometry geometry = presentation.geometry(skinId, mode);
                     if (view != null && holder != null) {
@@ -788,7 +843,7 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                     }
                     boolean independentReload = reloading && view.binding().control().singleSideAutoReload();
                     if (independentReload) overlayAvailableIdle(skin, mode, view, now);
-                    if (view != null && (independentReload || !reloading && (action == skin.action(mode, "idle") || playingSpecialIdle)))
+                    if (view != null && (independentReload || !reloading && (action == skin.action(mode, "idle") || playingSpecialIdle || playingWalk)))
                         overlayFire(skin, skinId, mode, liveGun, view, now, local);
                     float settle = action == skin.action(mode, "switch")
                             ? NativeSwitchTransition.weight(seconds, action.duration()) : 0f;
@@ -813,6 +868,9 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                                     ? "reload_" + view.reloadKind().name().toLowerCase(Locale.ROOT)
                                     : (activeInspect ? "inspect" : null);
                             handWeight = presentation.calibration.releaseWeight(skinId, releaseAction, seconds, action.duration(), handWeight);
+                            if (playingSprint) {
+                                handWeight = 0f;
+                            }
                         }
                         Map<String, Map<String, NativeSkeletalMesh.BonePose>> resolved = new HashMap<>();
                         for (String rig : NativePresentation.RIGS) {
@@ -824,6 +882,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                                 : activeInspect ? "inspect"
                                 : activePutAway ? "put_away"
                                 : playingSpecialIdle ? "idle_special"
+                                : playingSprint ? "sprint"
+                                : playingWalk ? "walk"
                                 : isDrawAction ? "draw" : "idle";
                         NativePoseTransition transition = poseTransitions.get(holder);
                         if (transition == null) {
@@ -1332,5 +1392,38 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                 || ScorpionClient.triggerHeld(gun, ScorpionState.Side.RIGHT)) return false;
         long lastFire = Math.max(view.leftFireStartedAtMs(), view.rightFireStartedAtMs());
         return lastFire <= 0L || now - lastFire >= 1500L;
+    }
+
+    private static boolean isFiringRecently(ItemStack gun, ScorpionClientView.View view, long now) {
+        if (ScorpionClient.triggerHeld(gun, ScorpionState.Side.LEFT)
+                || ScorpionClient.triggerHeld(gun, ScorpionState.Side.RIGHT)) {
+            return true;
+        }
+        long lastFire = Math.max(view.leftFireStartedAtMs(), view.rightFireStartedAtMs());
+        return lastFire > 0L && now - lastFire < 220L;
+    }
+
+    private static int detectLocalLocomotion(Minecraft mc, ItemStack gun, ScorpionClientView.View view,
+                                             long now, boolean wasWalk, boolean wasSprint) {
+        var player = mc.player;
+        if (player == null || mc.screen != null || !mc.isWindowActive() || mc.isPaused()) return 0;
+        if (!player.isAlive() || player.isSpectator() || player.isPassenger()) return 0;
+        if (player.isFallFlying() || player.isSwimming()) return 0;
+        double dx = player.getX() - player.xo;
+        double dz = player.getZ() - player.zo;
+        double hSq = dx * dx + dz * dz;
+        boolean hasInput = Math.abs(player.input.forwardImpulse) > 0.05f
+                || Math.abs(player.input.leftImpulse) > 0.05f;
+        if (player.isSprinting() && !isFiringRecently(gun, view, now)) {
+            if (wasSprint ? (hasInput || hSq > 1.0e-4) : (hasInput && hSq > 4.0e-4)) {
+                return 2;
+            }
+        }
+        if (player.onGround() && !player.isSprinting()) {
+            if (wasWalk ? (hasInput && hSq > 1.0e-4) : (hasInput && hSq > 4.0e-4)) {
+                return 1;
+            }
+        }
+        return 0;
     }
 }

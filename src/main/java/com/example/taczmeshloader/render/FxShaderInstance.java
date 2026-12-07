@@ -18,7 +18,7 @@ import org.lwjgl.system.MemoryStack;
 /** Only registered for our color-only particle passes; never used by scene/entity shaders. */
 final class FxShaderInstance extends ShaderInstance {
     enum Blend { ALPHA, ADDITIVE, DISTORTION, MASKED }
-    private final Blend fxBlend;
+    private Blend fxBlend;
     private final String fxIdentifier;
     private boolean reportedFirstDraw;
     private boolean inheritedDepthColorLock;
@@ -30,6 +30,10 @@ final class FxShaderInstance extends ShaderInstance {
         super(resources, name, format);
         fxBlend = blend;
         fxIdentifier = name.toString();
+    }
+
+    void setBlend(Blend blend) {
+        this.fxBlend = blend;
     }
 
     @Override public void apply() {

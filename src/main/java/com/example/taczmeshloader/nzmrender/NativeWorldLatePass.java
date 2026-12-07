@@ -62,6 +62,10 @@ public final class NativeWorldLatePass {
         if(pipeline==null || !NativeWorldRenderBridge.normalPass()) return;
         admittedPipeline=pipeline; frame=now; open=true;
     }
+    public static boolean hasPending() {
+        return !PENDING.isEmpty();
+    }
+
     public static boolean accepting() {
         RenderSystem.assertOnRenderThread();
         Minecraft mc=Minecraft.getInstance();

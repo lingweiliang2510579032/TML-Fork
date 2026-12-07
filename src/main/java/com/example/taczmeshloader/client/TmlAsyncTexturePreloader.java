@@ -80,16 +80,26 @@ public final class TmlAsyncTexturePreloader {
         return t;
     });
 
-    private static final Method PBR_ON_DELETE = resolvePbrOnDelete();
+    private static volatile boolean pbrDeleteResolved;
+    private static Object pbrDeleteManager;
+    private static Method pbrOnDeleteMethod;
 
     private TmlAsyncTexturePreloader() {}
 
-    private static Method resolvePbrOnDelete() {
-        try {
-            Class<?> cls = Class.forName("net.irisshaders.iris.texture.pbr.PBRTextureManager");
-            return cls.getMethod("onDeleteTexture", int.class);
-        } catch (Throwable ignored) {
-            return null;
+    private static void ensurePbrDeleteResolved() {
+        if (pbrDeleteResolved) return;
+        synchronized (TmlAsyncTexturePreloader.class) {
+            if (pbrDeleteResolved) return;
+            try {
+                Class<?> cls = Class.forName("net.irisshaders.iris.texture.pbr.PBRTextureManager");
+                pbrDeleteManager = cls.getField("INSTANCE").get(null);
+                pbrOnDeleteMethod = cls.getMethod("onDeleteTexture", int.class);
+            } catch (Throwable ignored) {
+                pbrDeleteManager = null;
+                pbrOnDeleteMethod = null;
+            } finally {
+                pbrDeleteResolved = true;
+            }
         }
     }
 
@@ -422,11 +432,11 @@ public final class TmlAsyncTexturePreloader {
     }
 
     private static void deleteOculusPbr(int textureId) {
-        if (PBR_ON_DELETE == null || textureId == 0) return;
+        if (textureId == 0) return;
+        ensurePbrDeleteResolved();
+        if (pbrDeleteManager == null || pbrOnDeleteMethod == null) return;
         try {
-            Class<?> cls = PBR_ON_DELETE.getDeclaringClass();
-            Object mgr = cls.getField("INSTANCE").get(null);
-            PBR_ON_DELETE.invoke(mgr, textureId);
+            pbrOnDeleteMethod.invoke(pbrDeleteManager, textureId);
         } catch (Throwable ignored) {}
     }
 }

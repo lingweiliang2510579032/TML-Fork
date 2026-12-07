@@ -14,6 +14,7 @@ public final class FxPreHandDepth {
     private static Method managerMethod, pipelineMethod, textureMethod, idMethod, widthMethod, heightMethod;
     private static Field targetsField;
     private static boolean discovered, available;
+    private static final float[] CLEAR_DEPTH_ONE = {1f};
     private static int readFbo, drawFbo;
     private static long copies, failures;
     private FxPreHandDepth() {}
@@ -131,7 +132,7 @@ public final class FxPreHandDepth {
                 return failure("viewmodel depth framebuffer incomplete");
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glDepthMask(true);
-            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{1f});
+            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, CLEAR_DEPTH_ONE);
             int error = GL11.glGetError();
             return error == GL11.GL_NO_ERROR || failure("viewmodel depth clear GL " + error);
         } catch (RuntimeException error) { return failure(error.toString()); }

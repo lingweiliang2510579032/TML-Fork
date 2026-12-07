@@ -13,7 +13,7 @@ import java.io.IOException;
 /** Source Cascade materials. Scene depth must be a separate, completed snapshot. */
 @Mod.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class FxCascadeShader {
-    private static ShaderInstance additiveShader, alphaShader, distortionShader;
+    private static FxShaderInstance cascadeShader;
     private static int sceneDepth, width = 1, height = 1, pass;
     private static float time;
     private FxCascadeShader() {}
@@ -21,13 +21,7 @@ public final class FxCascadeShader {
     @SubscribeEvent public static void register(RegisterShadersEvent event) throws IOException {
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),
                 new ResourceLocation("taczmeshloader", "fx_cascade"), DefaultVertexFormat.NEW_ENTITY,
-                FxShaderInstance.Blend.ADDITIVE), s -> additiveShader = s);
-        event.registerShader(new FxShaderInstance(event.getResourceProvider(),
-                new ResourceLocation("taczmeshloader", "fx_cascade_alpha"), DefaultVertexFormat.NEW_ENTITY,
-                FxShaderInstance.Blend.ALPHA), s -> alphaShader = s);
-        event.registerShader(new FxShaderInstance(event.getResourceProvider(),
-                new ResourceLocation("taczmeshloader", "fx_cascade_distortion"), DefaultVertexFormat.NEW_ENTITY,
-                FxShaderInstance.Blend.DISTORTION), s -> distortionShader = s);
+                FxShaderInstance.Blend.ADDITIVE), s -> cascadeShader = (FxShaderInstance) s);
     }
 
     /** Unknown materials fail closed instead of silently using an unrelated graph. */
@@ -85,7 +79,7 @@ public final class FxCascadeShader {
                 || FxMaterialAliasRegistry.isDistortionOperation(operation);
     }
     public static boolean isReady() {
-        return additiveShader != null && alphaShader != null && distortionShader != null;
+        return cascadeShader != null;
     }
 
     public static void prepare(int depthTexture, int targetWidth, int targetHeight, float timeSeconds) {
@@ -112,8 +106,10 @@ public final class FxCascadeShader {
     }
 
     public static ShaderInstance get(boolean additive, int operation, float sourceUnit) {
-        ShaderInstance shader = pass == 1 ? distortionShader : additive ? additiveShader : alphaShader;
+        FxShaderInstance shader = cascadeShader;
         if (shader != null) {
+            shader.setBlend(pass == 1 ? FxShaderInstance.Blend.DISTORTION
+                    : additive ? FxShaderInstance.Blend.ADDITIVE : FxShaderInstance.Blend.ALPHA);
             shader.setSampler("FxSceneDepth", sceneDepth);
             FxHeldDepth.uniforms(shader, sceneDepth);
             shader.safeGetUniform("FxViewport").set((float) width, (float) height);
