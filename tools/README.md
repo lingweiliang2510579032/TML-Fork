@@ -12,8 +12,8 @@
 |---|---|---|
 | [obj_to_polymesh.py](obj_to_polymesh.py) | Python 3.9+（纯标准库） | 将 Wavefront `.obj` 转换为 `poly_mesh` `_geo.json`，支持注入已有参照枪模板 |
 | [blender_export_polymesh.py](blender_export_polymesh.py) | Blender 3.6 / 4.x | 在 Blender 中直接按物体名对应骨骼名一键导出 `_geo.json`（支持界面运行与命令行无头导出） |
-| [optimize_gunpack.py](optimize_gunpack.py) | Python 3.9+（可选 `Pillow`、`ffmpeg`） | 枪包体积诊断、重复贴图去重、贴图分辨率封顶与 `_n` 法线重归一化、安全 PNG→JPG 转换、`_geo.json` 紧凑化与音频压缩 |
-| [validate_and_pack.py](validate_and_pack.py) | Python 3.9+（纯标准库） | 枪包静态体检（JSON/BOM/路径/索引/音效对齐）与一键规范打包 `.zip` |
+| [optimize_gunpack.py](optimize_gunpack.py) | Python 3.9+（可选 `Pillow`、`ffmpeg`） | A+B+C 三级级联瘦身：诊断、重复图去重、主力/次要分级分辨率封顶与 `_n` 法线重归一化、安全 PNG→JPG、`_geo.json` 紧凑化、原生动画 `.json.gz` 压缩与跨 JSON 防断链自检 |
+| [validate_and_pack.py](validate_and_pack.py) | Python 3.9+（可选 `Pillow`） | 枪包静态体检（JSON/BOM/`.json.gz`/贴图解码/跨 JSON 引用/索引/音效对齐）与一键规范打包 `.zip` |
 
 ### 可选依赖安装
 
@@ -73,7 +73,7 @@ python tools/optimize_gunpack.py \
   --all
 ```
 
-> `--all` 等效于 `--dedupe-textures --compact-geo --max-tex-size 1024 --png-to-jpg`，会自动保护 `display/` 主贴图、透明贴图、labPBR 伴生组与 UI 图标不被误转 `.jpg`，并对缩放后的 `_n.png` 法线图执行向量单位重归一化。
+> `--all` 等效于 `--dedupe-textures --compact-geo --max-tex-size 1024 --secondary-tex-size 512 --png-to-jpg --gzip-native-json`：自动保护 `display/` 主贴图、透明贴图、labPBR 伴生组与 UI 图标不被误转 `.jpg`，对缩放后的 `_n.png` 法线图执行向量单位重归一化，将原生动画无损 GZIP 为 `.json.gz`（兼避 GeckoLib 4 全局扫描冲突），并在末尾自动完成全包跨 JSON 零断链校验。
 
 ### 4. 发布前静态体检并打包为规范 `.zip`
 

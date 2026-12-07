@@ -6,11 +6,12 @@
 用途：
   在发布枪包或放入游戏测试前，一键检查常见低级错误并输出结构规范的高压缩率 .zip：
     - 校验 gunpack.meta.json 与 assets/<ns>/gunpack_info.json
-    - 扫描全部 .json 是否为 UTF-8 无 BOM 且语法合法
+    - 扫描全部 .json 与 .json.gz（支持无损 GZIP 原生网格与动画）是否合法无 BOM
     - 检查命名空间与资源路径是否全小写且无非法字符
     - 检查枪械 display JSON 是否填写 "model_type": "mesh"、模型与贴图是否存在
     - 检查 LRTactical 近战 display 是否填写 "state_machine"
     - 检查 *_geo.json 的 poly_mesh 索引范围、smooth_normals 三角面要求及 cubes 必填 "uv"
+    - 全包跨 JSON 贴图与原生资源引用完整性审计（0 断链），并在安装 Pillow 时逐张校验贴图可解码
     - 检查包根 tacz_sounds/ 与 assets/<ns>/tacz_sounds/ 双份音效是否对齐（支持 --sync-sounds 自动补齐）
     - 打包时顶层直接放 gunpack.meta.json / assets/ / data/ / tacz_sounds/，自动剔除 .bak/.tmp 等杂物
 
@@ -32,6 +33,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -39,14 +41,33 @@ import re
 import shutil
 import sys
 import zipfile
-from typing import Dict, List, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
+
+try:
+    from PIL import Image  # type: ignore
+
+    HAS_PILLOW = True
+except ImportError:
+    HAS_PILLOW = False
 
 VALID_RL_PATH = re.compile(r"^[a-z0-9_./-]+$")
 VALID_NS = re.compile(r"^[a-z0-9_.-]+$")
-ALLOWED_EXTS = {".json", ".lua", ".ogg", ".png", ".jpg", ".jpeg", ".mcmeta"}
+ALLOWED_EXTS = {".json", ".gz", ".lua", ".ogg", ".png", ".jpg", ".jpeg", ".mcmeta"}
 IGNORED_DIR_NAMES = {"__pycache__", ".git", ".vscode", ".idea", "_work"}
 IGNORED_SUFFIXES = (".bak", ".tmp", ".log", ".psd", ".blend", ".blend1", ".obj", ".fbx", ".mtl")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg")
+BUILTIN_NAMESPACES = {"tacz", "minecraft", "lrtactical", "taczmeshloader"}
+
+
+def iter_strings(obj: Any):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from iter_strings(item)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from iter_strings(v)
 
 
 def rel_posix(path: str, root: str) -> str:
@@ -186,6 +207,24 @@ def validate_gunpack(pack_root: str) -> Tuple[List[str], List[str]]:
                 if len(parts) == 3 and not VALID_RL_PATH.match(parts[2]):
                     errors.append(f"资源路径包含大写或非法字符: {rel}")
 
+            # 校验 .json.gz 无损压缩网格/动画文件
+            if fn.lower().endswith(".json.gz"):
+                try:
+                    with gzip.open(fp, "rt", encoding="utf-8") as gzf:
+                        json.load(gzf)
+                except Exception as e:
+                    errors.append(f".json.gz 解压或 JSON 解析失败 ({rel}): {e}")
+                continue
+
+            # 若安装了 Pillow，顺带验证每张贴图均可完整解码无损坏
+            if fn.lower().endswith(IMAGE_EXTS) and HAS_PILLOW:
+                try:
+                    with Image.open(fp) as im:
+                        im.load()
+                except Exception as e:
+                    errors.append(f"贴图损坏或无法解码 ({rel}): {e}")
+                continue
+
             if not fn.lower().endswith(".json"):
                 continue
 
@@ -254,6 +293,24 @@ def validate_gunpack(pack_root: str) -> Tuple[List[str], List[str]]:
                         if isinstance(sk, dict) and isinstance(sk.get("texture"), str):
                             if not resolve_tex_exists(pack_root, sk["texture"]):
                                 errors.append(f"{rel} 皮肤 '{sk.get('id', '?')}' 引用的贴图不存在: {sk['texture']}")
+
+            # 跨 JSON 显式资源引用完整性审计（贴图 .png/.jpg/.jpeg 与原生 .json/.json.gz）
+            if rel.startswith("assets/"):
+                for s in iter_strings(data):
+                    base = s.split("#", 1)[0].strip()
+                    if ":" not in base or " " in base:
+                        continue
+                    rns, rpath = base.split(":", 1)
+                    if rns in BUILTIN_NAMESPACES or not rpath:
+                        continue
+                    rlow = rpath.lower()
+                    if rlow.endswith(IMAGE_EXTS):
+                        if not resolve_tex_exists(pack_root, base):
+                            errors.append(f"{rel} 引用的贴图文件不存在（跨 JSON 断链）: {base}")
+                    elif ("/nzm_presentations/" in rel or "/native_materials/" in rel) and rlow.endswith((".json", ".json.gz")):
+                        target_fp = os.path.join(pack_root, "assets", rns, rpath.replace("/", os.sep))
+                        if not os.path.isfile(target_fp):
+                            errors.append(f"{rel} 引用的原生资源不存在（跨 JSON 断链）: {base}")
 
     # 校验双份音效对齐
     root_sounds = os.path.join(pack_root, "tacz_sounds")
