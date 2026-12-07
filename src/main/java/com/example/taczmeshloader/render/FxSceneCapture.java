@@ -41,6 +41,7 @@ public final class FxSceneCapture {
     private static final int[] sourceViewport = new int[4];
     private static final int[] textures = new int[2], samplers = new int[2];
     private static int[] drawBuffers;
+    private static int maxDrawBuffers = -1;
     private static final int[] COMPOSITE_CAPABILITIES = { GL11.GL_DEPTH_TEST, GL11.GL_CULL_FACE,
             GL11.GL_SCISSOR_TEST, GL11.GL_STENCIL_TEST };
     private static final boolean[] enabled = new boolean[COMPOSITE_CAPABILITIES.length];
@@ -49,11 +50,51 @@ public final class FxSceneCapture {
     private static boolean afterHandTarget, afterHandStencil, colorReady;
     private static int afterHandColorAttachment;
     private static final Map<String, Long> failures = new LinkedHashMap<>();
-    // Oculus can redefine storage on the same texture name. Read the current layout.
+    // Oculus can redefine storage on the same texture name. Cache layout per (FBO, w, h) and revalidate on reset/error.
     private static int capturedDepthObject, capturedDepthType, capturedDepthFormat;
+    private static int inspectedFbo = -1, inspectedW = -1, inspectedH = -1, inspectedFormat = 0;
+    private static int glErrorBudget = 4;
+
+    // Explicit per-frame demand tracking + idle-blit auto skip
+    private static boolean depthDemandThisFrame = false;
+    private static boolean colorDemandThisFrame = false;
+    private static boolean strictDemandMode = false;
+    private static boolean lastFrameUsedScene = true;
+    private static int idleMissStreak = 0;
+
     private static long captureCalls, captureNanos, metadataNanos, preparationNanos, blitNanos, captureMaxNanos;
 
     private FxSceneCapture() {}
+
+    /** Marks that at least one active emitter or refractive surface needs scene depth this frame. */
+    public static void requireSceneDepthThisFrame() {
+        depthDemandThisFrame = true;
+        idleMissStreak = 0;
+    }
+
+    /** Marks that at least one active emitter or refractive surface needs scene color this frame. */
+    public static void requireSceneColorThisFrame() {
+        colorDemandThisFrame = true;
+        depthDemandThisFrame = true;
+        idleMissStreak = 0;
+    }
+
+    public static boolean hasSceneDepthDemand() { return depthDemandThisFrame; }
+    public static boolean hasSceneColorDemand() { return colorDemandThisFrame; }
+
+    public static void clearDemand() {
+        depthDemandThisFrame = false;
+        colorDemandThisFrame = false;
+    }
+
+    /**
+     * When strict mode is enabled, beginFrame()/beginAfterHand() skip work unless
+     * {@link #requireSceneDepthThisFrame()} / {@link #requireSceneColorThisFrame()} was called.
+     * In default non-strict mode, auto-idle tracking skips blits after 2+ unused frames without missing frame 1.
+     */
+    public static void setStrictDemandMode(boolean strict) {
+        strictDemandMode = strict;
+    }
 
     @SubscribeEvent public static void registerReload(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener(new PreparableReloadListener() {
@@ -67,56 +108,92 @@ public final class FxSceneCapture {
         });
     }
 
-    /** Captures the CURRENT draw framebuffer, including an Oculus-owned framebuffer. */
+    public static void invalidateInspectionCache() {
+        inspectedFbo = -1;
+        inspectedFormat = 0;
+        glErrorBudget = 4;
+    }
+
+    /** Captures the CURRENT draw framebuffer depth (color is deferred until beginAfterHand). */
     public static boolean beginFrame(int requestedWidth, int requestedHeight) {
         RenderSystem.assertOnRenderThread();
         long started = System.nanoTime(), metadataFinished = started, preparationFinished = started, blitFinished = started;
         if (active) endFrame();
+
+        // Check active demand: if strict mode has zero demand, skip all FBO queries and blits cleanly.
+        if (strictDemandMode && !depthDemandThisFrame && !colorDemandThisFrame) {
+            return false;
+        }
+        boolean shouldBlitDepth = depthDemandThisFrame || lastFrameUsedScene || idleMissStreak < 2;
+        lastFrameUsedScene = false;
+        int timerTok = GpuStageTimer.push(GpuStageTimer.Stage.SCENE_CAP);
+
         sourceDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         sourceReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, sourceViewport);
+        sourceViewport[0] = com.mojang.blaze3d.platform.GlStateManager.Viewport.x();
+        sourceViewport[1] = com.mojang.blaze3d.platform.GlStateManager.Viewport.y();
+        sourceViewport[2] = com.mojang.blaze3d.platform.GlStateManager.Viewport.width();
+        sourceViewport[3] = com.mojang.blaze3d.platform.GlStateManager.Viewport.height();
         int textureBinding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int renderbufferBinding = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         int unpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
         int oldSourceReadBuffer = -1;
-        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean scissor = SurfaceGlState.mirrorScissorEnabled();
         try {
-            int priorError = GL11.glGetError();
-            if (priorError != GL11.GL_NO_ERROR) return unsupported("pre-existing GL error " + priorError);
+            // Drain any stale upstream GL errors left by other mods/shaders so our blit error check
+            // only measures our own GL calls rather than aborting particle capture for the frame.
+            while (GL11.glGetError() != GL11.GL_NO_ERROR) {}
             if (sourceDrawFbo == 0 || requestedWidth <= 0 || requestedHeight <= 0
                     || sourceViewport[0] != 0 || sourceViewport[1] != 0
-                    || sourceViewport[2] != requestedWidth || sourceViewport[3] != requestedHeight
-                    || GL11.glGetInteger(GL13.GL_SAMPLES) != 0) {
+                    || sourceViewport[2] != requestedWidth || sourceViewport[3] != requestedHeight) {
                 return unsupported("default, multisampled, or partial-viewport framebuffer");
+            }
+            boolean fboChanged = (sourceDrawFbo != inspectedFbo || requestedWidth != inspectedW || requestedHeight != inspectedH);
+            if (fboChanged) {
+                glErrorBudget = 4;
+                if (GL11.glGetInteger(GL13.GL_SAMPLES) != 0) {
+                    return unsupported("default, multisampled, or partial-viewport framebuffer");
+                }
             }
             int colorBuffer = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0);
             if (colorBuffer < GL30.GL_COLOR_ATTACHMENT0 || colorBuffer > GL30.GL_COLOR_ATTACHMENT0 + 31)
                 return unsupported("missing readable color attachment");
-            int format = inspectDepth(requestedWidth, requestedHeight);
+            int format = inspectDepthCached(sourceDrawFbo, requestedWidth, requestedHeight);
             if (format == 0) return unsupported("unsupported or mismatched depth attachment");
             metadataFinished = System.nanoTime();
-            // Build/resize only while an actual particle needs these buffers.
+            // Build/resize only while needed; keep cached targets reusable across bursts.
             if (sceneFbo == 0 || distortionFbo == 0 || width != requestedWidth || height != requestedHeight || depthFormat != format) {
                 destroyTargets();
                 GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
                 createTargets(requestedWidth, requestedHeight, format);
+                glErrorBudget = 4;
             }
             lastTargetUse = System.nanoTime();
             ensureCompositeProgram();
             preparationFinished = System.nanoTime();
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
-            oldSourceReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-            GL11.glReadBuffer(colorBuffer);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                    GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
-            int error = GL11.glGetError();
-            blitFinished = System.nanoTime();
-            if (error != GL11.GL_NO_ERROR) {
-                if (shouldDescribe("scene blit GL error " + error)) describeSource(colorBuffer, requestedWidth, requestedHeight, error);
-                return unsupported("scene blit GL error " + error);
+            if (shouldBlitDepth) {
+                // Depth only: sceneColor is always refreshed after the hand in beginAfterHand(),
+                // so blitting COLOR here was pure wasted bandwidth.
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
+                oldSourceReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
+                GL11.glReadBuffer(colorBuffer);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
+                if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                        GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+                if (glErrorBudget > 0) {
+                    glErrorBudget--;
+                    int error = GL11.glGetError();
+                    if (error != GL11.GL_NO_ERROR) {
+                        inspectedFbo = -1;
+                        if (shouldDescribe("scene blit GL error " + error)) describeSource(colorBuffer, requestedWidth, requestedHeight, error);
+                        return unsupported("scene blit GL error " + error);
+                    }
+                }
+            } else {
+                idleMissStreak++;
             }
+            blitFinished = System.nanoTime();
             if (!described) {
                 describeSource(colorBuffer, requestedWidth, requestedHeight, 0);
                 described = true;
@@ -132,11 +209,12 @@ public final class FxSceneCapture {
             }
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceReadFbo);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sourceDrawFbo);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureBinding);
+            SurfaceGlState.safeBindTexture2D(textureBinding);
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbufferBinding);
             GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
             setEnabled(GL11.GL_SCISSOR_TEST, scissor);
             GL11.glViewport(sourceViewport[0], sourceViewport[1], sourceViewport[2], sourceViewport[3]);
+            GpuStageTimer.pop(timerTok);
             long elapsed = System.nanoTime() - started;
             captureCalls++;
             captureNanos += elapsed;
@@ -145,9 +223,11 @@ public final class FxSceneCapture {
             if (preparationFinished > metadataFinished) preparationNanos += preparationFinished - metadataFinished;
             if (blitFinished > preparationFinished) blitNanos += blitFinished - preparationFinished;
             if (captureCalls % 200 == 0) {
-                LOG.info("[PerfFXScene] calls={} avgMs={} metadataMs={} prepareMs={} blitMs={} maxMs={}",
-                        captureCalls, captureNanos / 200000000.0, metadataNanos / 200000000.0,
-                        preparationNanos / 200000000.0, blitNanos / 200000000.0, captureMaxNanos / 1000000.0);
+                if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                    LOG.info("[PerfFXScene] calls={} avgMs={} metadataMs={} prepareMs={} blitMs={} maxMs={}",
+                            captureCalls, captureNanos / 200000000.0, metadataNanos / 200000000.0,
+                            preparationNanos / 200000000.0, blitNanos / 200000000.0, captureMaxNanos / 1000000.0);
+                }
                 captureNanos = metadataNanos = preparationNanos = blitNanos = captureMaxNanos = 0;
             }
         }
@@ -158,43 +238,47 @@ public final class FxSceneCapture {
 
     /**
      * Refresh color after the hand, retaining the immutable world depth captured before it.
-     * Color particles blend into the private RGBA16F scene target with copied WORLD depth.
-     * HDR emissive values must reach blending before the final normalized-target clamp.
-     * This explicitly draws first-person effects over the hand, still occluded by world geometry.
-     * No hand depth or third-party framebuffer attachment is modified.
      */
     public static boolean beginAfterHand() {
         if (!active || afterHandTarget) return false;
+        if (strictDemandMode && !colorDemandThisFrame && !depthDemandThisFrame) return false;
+        lastFrameUsedScene = true;
+        idleMissStreak = 0;
+
         sourceDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         sourceReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        GL11.glGetIntegerv(GL11.GL_VIEWPORT, sourceViewport);
-        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        sourceViewport[0] = com.mojang.blaze3d.platform.GlStateManager.Viewport.x();
+        sourceViewport[1] = com.mojang.blaze3d.platform.GlStateManager.Viewport.y();
+        sourceViewport[2] = com.mojang.blaze3d.platform.GlStateManager.Viewport.width();
+        sourceViewport[3] = com.mojang.blaze3d.platform.GlStateManager.Viewport.height();
+        boolean scissor = SurfaceGlState.mirrorScissorEnabled();
         int readBuffer = -1;
         boolean ready = false;
         try {
-            if (GL11.glGetError() != GL11.GL_NO_ERROR)
+            if (glErrorBudget > 0 && GL11.glGetError() != GL11.GL_NO_ERROR)
                 return unsupported("pre-existing after-hand GL error");
             if (sourceDrawFbo == 0 || sourceViewport[0] != 0 || sourceViewport[1] != 0
-                    || sourceViewport[2] != width || sourceViewport[3] != height
-                    || GL11.glGetInteger(GL13.GL_SAMPLES) != 0)
+                    || sourceViewport[2] != width || sourceViewport[3] != height)
                 return unsupported("after-hand framebuffer size/layout changed");
             int attachment = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0);
             if (attachment < GL30.GL_COLOR_ATTACHMENT0 || attachment > GL30.GL_COLOR_ATTACHMENT0 + 31)
                 return unsupported("after-hand color attachment unavailable");
-            int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, attachment,
-                    GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-            int object = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, attachment,
-                    GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-            if (object == 0 || (type != GL11.GL_TEXTURE && type != GL30.GL_RENDERBUFFER))
-                return unsupported("unsupported after-hand color object");
+            if (sourceDrawFbo != inspectedFbo) {
+                int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, attachment,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+                int object = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, attachment,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+                if (object == 0 || (type != GL11.GL_TEXTURE && type != GL30.GL_RENDERBUFFER))
+                    return unsupported("unsupported after-hand color object");
+            }
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
             readBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
             GL11.glReadBuffer(attachment);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
                     GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-            if (GL11.glGetError() != GL11.GL_NO_ERROR)
+            if (glErrorBudget > 0 && GL11.glGetError() != GL11.GL_NO_ERROR)
                 return unsupported("after-hand HDR color copy failed");
             afterHandColorAttachment = attachment;
             afterHandStencil = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
@@ -222,18 +306,20 @@ public final class FxSceneCapture {
     /** Bind cleared RGBA16F offsets and the copied scene depth. Caller uses additive ONE/ONE. */
     public static boolean beginDistortion() {
         if (!active || distortionActive) return false;
+        lastFrameUsedScene = true;
+        idleMissStreak = 0;
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, distortionFbo);
         GL11.glViewport(0, 0, width, height);
-        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean scissor = SurfaceGlState.mirrorScissorEnabled();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer mask = stack.malloc(4);
             GL30.glGetBooleani_v(GL11.GL_COLOR_WRITEMASK, 0, mask);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL30.glColorMaski(0, true, true, true, true);
             GL30.glClearBufferfv(GL11.GL_COLOR, 0, ZERO_COLOR);
             GL30.glColorMaski(0, mask.get(0) != 0, mask.get(1) != 0, mask.get(2) != 0, mask.get(3) != 0);
         } finally {
-            setEnabled(GL11.GL_SCISSOR_TEST, scissor);
+            if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
         }
         distortionStencil = GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
         GL11.glDisable(GL11.GL_STENCIL_TEST); // Copied depth is valid; stencil was deliberately not copied.
@@ -253,16 +339,17 @@ public final class FxSceneCapture {
         GL11.glViewport(sourceViewport[0], sourceViewport[1], sourceViewport[2], sourceViewport[3]);
         int oldProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int oldVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-        int oldActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        int oldActiveTexture = com.mojang.blaze3d.platform.GlStateManager._getActiveTexture();
         for (int i = 0; i < 2; i++) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + i);
             textures[i] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             samplers[i] = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, i);
         }
-        if (drawBuffers == null) drawBuffers = new int[GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS)];
+        if (maxDrawBuffers < 0) maxDrawBuffers = Math.max(1, GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS));
+        if (drawBuffers == null) drawBuffers = new int[maxDrawBuffers];
         for (int i = 0; i < drawBuffers.length; i++) drawBuffers[i] = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0 + i);
         for (int i = 0; i < COMPOSITE_CAPABILITIES.length; i++) enabled[i] = GL11.glIsEnabled(COMPOSITE_CAPABILITIES[i]);
-        boolean depthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        boolean depthWrite = SurfaceGlState.mirrorDepthMask();
         boolean blend = GL30.glIsEnabledi(GL11.GL_BLEND, 0);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer mask = stack.malloc(4);
@@ -294,11 +381,12 @@ public final class FxSceneCapture {
                 for (int i = 0; i < COMPOSITE_CAPABILITIES.length; i++) setEnabled(COMPOSITE_CAPABILITIES[i], enabled[i]);
                 for (int i = 0; i < 2; i++) {
                     GL13.glActiveTexture(GL13.GL_TEXTURE0 + i);
-                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, textures[i]);
+                    SurfaceGlState.safeBindTexture2D(textures[i]);
                     GL33.glBindSampler(i, samplers[i]);
                 }
                 GL13.glActiveTexture(oldActiveTexture);
                 GL30.glBindVertexArray(oldVao);
+                com.mojang.blaze3d.platform.GlStateManager._glUseProgram(oldProgram);
                 GL20.glUseProgram(oldProgram);
                 distortionActive = false;
             }
@@ -343,7 +431,8 @@ public final class FxSceneCapture {
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sceneFbo);
         int oldReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sourceDrawFbo);
-        if (drawBuffers == null) drawBuffers = new int[GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS)];
+        if (maxDrawBuffers < 0) maxDrawBuffers = Math.max(1, GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS));
+        if (drawBuffers == null) drawBuffers = new int[maxDrawBuffers];
         for (int i = 0; i < drawBuffers.length; i++) drawBuffers[i] = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0 + i);
         try {
             GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
@@ -369,6 +458,25 @@ public final class FxSceneCapture {
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sourceDrawFbo);
         GL11.glViewport(sourceViewport[0], sourceViewport[1], sourceViewport[2], sourceViewport[3]);
         active = distortionActive = afterHandTarget = colorReady = false;
+        depthDemandThisFrame = false;
+        colorDemandThisFrame = false;
+    }
+
+    private static int inspectDepthCached(int fbo, int w, int h) {
+        if (fbo == inspectedFbo && w == inspectedW && h == inspectedH && inspectedFormat != 0) {
+            return inspectedFormat;
+        }
+        int fmt = inspectDepth(w, h);
+        if (fmt != 0) {
+            inspectedFbo = fbo;
+            inspectedW = w;
+            inspectedH = h;
+            inspectedFormat = fmt;
+        } else {
+            inspectedFbo = -1;
+            inspectedFormat = 0;
+        }
+        return fmt;
     }
 
     /** The native texture/renderbuffer must have exactly the requested size and known depth format. */
@@ -428,9 +536,11 @@ public final class FxSceneCapture {
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, object);
             format = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_INTERNAL_FORMAT);
         }
-        LOG.info("[FXScene] sourceFbo={} viewport={}x{} colorAttachment={} colorObject={} colorType={} colorFormat={} componentType={} depthObject={} depthType={} depthFormat={} copiedDepthFormat={} targetColorFormat={} error={}",
-                sourceDrawFbo, w, h, colorAttachment, object, type, format, component,
-                capturedDepthObject, capturedDepthType, capturedDepthFormat, depthFormat, GL30.GL_RGBA16F, error);
+        if (com.example.taczmeshloader.util.TmlDebug.ENABLED || error != 0) {
+            LOG.info("[FXScene] sourceFbo={} viewport={}x{} colorAttachment={} colorObject={} colorType={} colorFormat={} componentType={} depthObject={} depthType={} depthFormat={} copiedDepthFormat={} targetColorFormat={} error={}",
+                    sourceDrawFbo, w, h, colorAttachment, object, type, format, component,
+                    capturedDepthObject, capturedDepthType, capturedDepthFormat, depthFormat, GL30.GL_RGBA16F, error);
+        }
     }
 
     private static void reloadProgram() {
@@ -560,6 +670,8 @@ public final class FxSceneCapture {
         sceneFbo = distortionFbo = sceneColor = sceneDepth = distortionColor = 0;
         width = height = depthFormat = 0;
         lastTargetUse = 0;
+        inspectedFbo = -1;
+        inspectedFormat = 0;
     }
 
     private static boolean unsupported(String reason) {

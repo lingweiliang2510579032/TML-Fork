@@ -1,37 +1,108 @@
 package com.example.taczmeshloader.render;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterShadersEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.lwjgl.opengl.GL11;
+
 import java.io.IOException;
 
 /** Unlit source material operations; HDR color and SubUV mixing happen before blending. */
 @Mod.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class FxSourceShader {
     public static final int RELEASE_OF_MAGIC = 4;
-    private static ShaderInstance additiveShader, alphaShader;
+    public static final int LINE_TRANSLUCENT = 6;
+    public static final int HAND_DEPTH_PREPASS = 7;
+    public static final int SCREEN_REFRACT = 8;
+
+    private static final ResourceLocation WHITE_LOC = new ResourceLocation("taczmeshloader", "textures/fx/procedural_white.png");
+    private static ShaderInstance additiveShader, alphaShader, maskedShader, lineTranslucentShader;
+    private static int ldrOutputOverride = 1;
+
     private FxSourceShader() {}
 
-    @SubscribeEvent public static void register(RegisterShadersEvent event) throws IOException {
+    @SubscribeEvent
+    public static void register(RegisterShadersEvent event) throws IOException {
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),
                 new ResourceLocation("taczmeshloader", "fx_source"), DefaultVertexFormat.NEW_ENTITY,
                 FxShaderInstance.Blend.ADDITIVE), s -> additiveShader = s);
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),
                 new ResourceLocation("taczmeshloader", "fx_source_alpha"), DefaultVertexFormat.NEW_ENTITY,
                 FxShaderInstance.Blend.ALPHA), s -> alphaShader = s);
+        event.registerShader(new FxShaderInstance(event.getResourceProvider(),
+                new ResourceLocation("taczmeshloader", "fx_source_masked"), DefaultVertexFormat.NEW_ENTITY,
+                FxShaderInstance.Blend.MASKED), s -> maskedShader = s);
+        event.registerShader(new FxShaderInstance(event.getResourceProvider(),
+                new ResourceLocation("taczmeshloader", "fx_line_translucent"), DefaultVertexFormat.NEW_ENTITY,
+                FxShaderInstance.Blend.ALPHA), s -> lineTranslucentShader = s);
+    }
+
+    public static void setLdrOutput(boolean ldr) {
+        ldrOutputOverride = ldr ? 1 : 0;
+    }
+
+    public static boolean isLdrOutput() {
+        return ldrOutputOverride != 0;
+    }
+
+    private static int fallbackWhiteTextureId() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getTextureManager() == null) return 0;
+            AbstractTexture tex = mc.getTextureManager().getTexture(WHITE_LOC);
+            int id = tex == null ? 0 : tex.getId();
+            return (id > 0 && GL11.glIsTexture(id)) ? id : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     public static ShaderInstance get(boolean additive, int operation, float scale, float power, boolean srgb) {
-        ShaderInstance shader = additive ? additiveShader : alphaShader;
+        ShaderInstance shader = operation == LINE_TRANSLUCENT ? lineTranslucentShader
+                : operation == 5 ? maskedShader : additive ? additiveShader : alphaShader;
         if (shader != null) {
             shader.safeGetUniform("MaterialOperation").set(operation);
             shader.safeGetUniform("TextureScale").set(scale);
             shader.safeGetUniform("TexturePower").set(power);
             shader.safeGetUniform("TextureSrgb").set(srgb ? 1 : 0);
+            shader.safeGetUniform("LdrOutput").set(ldrOutputOverride);
+            if (operation == SCREEN_REFRACT) {
+                int snapId = FxSceneSnapshot.captureCurrentColor();
+                int whiteId = fallbackWhiteTextureId();
+                int s1 = (snapId > 0 && GL11.glIsTexture(snapId)) ? snapId : whiteId;
+                if (s1 > 0) {
+                    RenderSystem.setShaderTexture(1, s1);
+                    shader.setSampler("Sampler1", s1);
+                }
+                if (whiteId > 0) {
+                    int s2 = RenderSystem.getShaderTexture(2);
+                    if (s2 <= 0 || !GL11.glIsTexture(s2)) {
+                        RenderSystem.setShaderTexture(2, whiteId);
+                    }
+                    shader.setSampler("Sampler2", RenderSystem.getShaderTexture(2));
+                }
+            } else if (operation != RELEASE_OF_MAGIC && operation != LINE_TRANSLUCENT && operation != 5) {
+                int whiteId = fallbackWhiteTextureId();
+                if (whiteId > 0) {
+                    int s1 = RenderSystem.getShaderTexture(1);
+                    if (s1 <= 0 || !GL11.glIsTexture(s1)) {
+                        RenderSystem.setShaderTexture(1, whiteId);
+                    }
+                    int s2 = RenderSystem.getShaderTexture(2);
+                    if (s2 <= 0 || !GL11.glIsTexture(s2)) {
+                        RenderSystem.setShaderTexture(2, whiteId);
+                    }
+                    shader.setSampler("Sampler1", RenderSystem.getShaderTexture(1));
+                    shader.setSampler("Sampler2", RenderSystem.getShaderTexture(2));
+                }
+            }
         }
         return shader;
     }

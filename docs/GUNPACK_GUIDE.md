@@ -1,0 +1,1211 @@
+# TML-Fork 枪包制作与配置指南
+
+本指南面向希望手工制作 **TaCZ 高精度三角网格（Mesh）枪包** 的创作者。你不需要懂 Java 或模组开发，只要会基本的 3D 建模（Blender / Blockbench）和 JSON 编辑，就可以按本指南从零做出一套能够正常进游戏使用的网格枪包，并按需开启皮肤、自发光、粒子特效、武器挂饰、终结击杀特效、击杀图标及蓄力多弹种武器等扩展能力。
+
+---
+
+## 目录
+
+- [第 1 章：开始之前（环境与工作原理）](#第-1-章开始之前环境与工作原理)
+- [第 2 章：从零搭出第一把可运行的网格枪](#第-2-章从零搭出第一把可运行的网格枪)
+- [第 3 章：手工制作、对齐与导出 `poly_mesh` 模型](#第-3-章手工制作对齐与导出-poly_mesh-模型)
+- [第 4 章：骨骼级扩展标记（贴图、发光、换皮、PBR 材质）](#第-4-章骨骼级扩展标记贴图发光换皮pbr-材质)
+- [第 5 章：模型顶层 `extras` 视觉与特效配置](#第-5-章模型顶层-extras-视觉与特效配置)
+- [第 6 章：多皮肤系统、瞄具联动换皮与工作台皮肤卡](#第-6-章多皮肤系统瞄具联动换皮与工作台皮肤卡)
+- [第 7 章：武器挂饰、终结击杀特效与击杀图标](#第-7-章武器挂饰终结击杀特效与击杀图标)
+- [第 8 章：进阶玩法配置与近战 / 投掷物支持](#第-8-章进阶玩法配置与近战--投掷物支持)
+- [第 9 章：打包发布规范、游戏内配置与常见问题排查](#第-9-章打包发布规范游戏内配置与常见问题排查)
+
+---
+
+## 第 1 章：开始之前（环境与工作原理）
+
+### 1.1 运行环境要求
+
+| 组件 | 要求版本 | 说明 |
+|---|---|---|
+| Minecraft | `1.20.1` | 仅支持 1.20.1 |
+| Forge | `47.x`（建议 `47.4.10` 或以上） | 常规 Forge 客户端与服务端 |
+| **TaCZ（永恒枪械工坊：零）** | `1.1.7` ~ `1.2.0-hotfix` | 推荐使用 `1.2.0-hotfix`；不兼容 `1.1.6` 及更早版本 |
+| **TML-Fork** | `0.1.30` | 需安装经过重混淆构建的正式 `.jar` 产物 |
+| LRTactical（可选） | `0.4.3` ~ `0.4.4` | 仅当制作近战武器或投掷物网格扩展包时需要 |
+| Oculus 光影（可选） | `1.8.0` 及兼容版本 | 用于开启光影及 labPBR 质感 |
+
+> **重要提醒**：游戏目录的 `mods/` 文件夹中**只能放一份** `taczmeshloader` 模组文件。如果同时放了原版 TaCZ Mesh Loader 与 TML-Fork，或放了两个不同版本的 `.jar`，Forge 启动时会只加载其中一个，导致你修改的内容看似没有生效。
+
+### 1.2 TaCZ 与 TML-Fork 各自负责什么
+
+制作和排错时，先分清两者的边界会省去大量时间：
+
+- **TaCZ 本体**：负责枪械物品注册、合成配方、射击与换弹逻辑、动画状态机、视角定位（`idle_view` / `iron_view`）、手部位置、配件系统与常规音效。
+- **TML-Fork**：负责读取骨骼上的 `poly_mesh` 任意三角网格、GPU 缓冲缓存、光影兼容、皮肤/挂饰/终结特效/击杀图标系统，以及模型中通过 `extras` 声明的材质、粒子与玩法扩展。
+- **你的枪包**：存放全部模型、贴图、动画、音效与 JSON 参数。TML-Fork 是纯数据驱动的通用前置，无需修改模组代码即可实现单把枪的专属效果。
+
+### 1.3 方块模型与网格模型可以混用
+
+TaCZ 默认渲染每个骨骼里的 `cubes`（方块集合），而开启 TML-Fork 网格模式后，每个骨骼可以额外携带 `poly_mesh`（任意三角面或四边面网格）。两者**互不排斥**——你可以在枪身使用精细的 `poly_mesh`，同时把隐藏定位骨或部分配件保留为普通 `cubes`。
+
+### 1.4 修改文件后何时热重载、何时重启游戏
+
+| 修改的内容 | 是否需要重启游戏 | 推荐刷新方式 |
+|---|---|---|
+| 枪械数值 `data/`、配方 `recipes/`、语言 `lang/` | 通常不需要 | 游戏内执行 `/tacz reload` |
+| 贴图 `.png` / `.jpg`、普通音效 `.ogg` | 通常不需要 | 按 `F3 + T` 重载资源包，必要时再执行 `/tacz reload` |
+| 网格模型 `_geo.json` 结构、皮肤表、新增挂饰/击杀特效定义 | **建议完整重启客户端** | 重启游戏以确保模型缓存、预热索引与物品栏列表全部刷新 |
+
+---
+
+## 第 2 章：从零搭出第一把可运行的网格枪
+
+不要一上来就堆满特效。最稳妥的办法是先用一套最小文件结构把枪在游戏里正常刷出来、能开枪、能换弹，然后再逐步加皮肤、发光和粒子。
+
+### 2.1 标准枪包目录结构
+
+把你的枪包文件夹放到游戏实例的 `tacz/<你的枪包文件夹>/` 下即可进行开发测试（打包成 `.zip` 时，压缩包顶层直接放下面这四个一级条目，**不要外面多套一层文件夹**）：
+
+```text
+my_gunpack/
+├─ gunpack.meta.json                                 # 枪包元信息（必填）
+├─ assets/
+│  └─ mypack/                                        # 你的命名空间（全小写字母、数字、下划线）
+│     ├─ gunpack_info.json                           # 枪包名称、作者、版本信息（必填）
+│     ├─ display/
+│     │  ├─ guns/
+│     │  │  └─ my_rifle_display.json                 # 枪械显示配置（此处开启 mesh 模式）
+│     │  └─ attachments/
+│     │     └─ my_scope_display.json                 # 配件显示配置（可选）
+│     ├─ geo_models/
+│     │  ├─ gun/
+│     │  │  └─ my_rifle_geo.json                     # 枪械网格模型（poly_mesh + extras）
+│     │  └─ attachment/
+│     │     └─ my_scope_geo.json                     # 配件网格模型（可选）
+│     ├─ animations/
+│     │  └─ my_rifle.animation.json                  # 枪械动画文件
+│     ├─ textures/
+│     │  └─ gun/
+│     │     ├─ uv/
+│     │     │  ├─ my_rifle.png                       # 枪身主贴图（支持 .png 或 .jpg）
+│     │     │  ├─ my_rifle_n.png                     # 可选：法线贴图（labPBR）
+│     │     │  └─ my_rifle_s.png                     # 可选：光滑度/金属度贴图（labPBR）
+│     │     ├─ slot/
+│     │     │  └─ my_rifle.png                       # 背包与快捷栏槽位图标（建议 256x128 等常见比例）
+│     │     └─ hud/
+│     │        └─ my_rifle.png                       # 右下角 HUD 剪影图标
+│     ├─ lang/
+│     │  └─ zh_cn.json                               # 中文名称与描述
+│     ├─ tacz_sounds/
+│     │  └─ my_rifle/
+│     │     ├─ shoot.ogg                             # 枪械音效（Ogg Vorbis 格式）
+│     │     └─ reload.ogg
+│     └─ tml/                                        # TML-Fork 扩展定义目录（按需创建）
+│        ├─ charms/                                  # 武器挂饰定义 *.json
+│        ├─ killfx/                                  # 终结击杀特效定义 *.json
+│        └─ killicons/                               # 击杀图标定义 *.json
+├─ data/
+│  └─ mypack/
+│     ├─ index/
+│     │  └─ guns/
+│     │     └─ my_rifle.json                         # 枪械注册索引
+│     ├─ data/
+│     │  └─ guns/
+│     │     └─ my_rifle_data.json                    # 枪械战斗数值
+│     ├─ recipes/
+│     │  └─ gun/
+│     │     └─ my_rifle.json                         # 枪械工作台合成配方
+│     └─ tacz_tags/
+│        └─ attachments/
+│           └─ allow_attachments/
+│              └─ my_rifle.json                      # 允许安装的配件列表
+└─ tacz_sounds/                                      # 建议在包根目录同步保留一份相同音效
+   └─ my_rifle/
+      ├─ shoot.ogg
+      └─ reload.ogg
+```
+
+> **提示**：命名空间（上例中的 `mypack`）与所有文件名请严格使用**全小写英文字母、数字和下划线**，避免空格和大写字母，否则 Minecraft 的 `ResourceLocation` 会直接报错。
+
+### 2.2 最小可运行文件模板
+
+以下所有 JSON 均为严格合法格式，你可以直接复制并把 `mypack`、`my_rifle` 替换为自己的命名空间和武器名。
+
+#### 1) `gunpack.meta.json`
+
+```json
+{
+  "namespace": "mypack"
+}
+```
+
+#### 2) `assets/mypack/gunpack_info.json`
+
+```json
+{
+  "version": "1.0.0",
+  "name": "mypack.pack.name",
+  "desc": "mypack.pack.desc",
+  "license": "All Rights Reserved",
+  "authors": ["YourName"],
+  "date": "2026-12-07"
+}
+```
+
+#### 3) `assets/mypack/lang/zh_cn.json`
+
+```json
+{
+  "mypack.pack.name": "示例网格枪包",
+  "mypack.pack.desc": "基于 TML-Fork 制作的自定义网格枪包",
+  "mypack.gun.my_rifle.name": "示例突击步枪",
+  "mypack.gun.my_rifle.desc": "使用 poly_mesh 网格渲染的突击步枪"
+}
+```
+
+#### 4) `data/mypack/index/guns/my_rifle.json`
+
+```json
+{
+  "name": "mypack.gun.my_rifle.name",
+  "display": "mypack:my_rifle_display",
+  "data": "mypack:my_rifle_data",
+  "tooltip": "mypack.gun.my_rifle.desc",
+  "type": "rifle"
+}
+```
+
+#### 5) `data/mypack/data/guns/my_rifle_data.json`
+
+```json
+{
+  "ammo": "tacz:556x45",
+  "ammo_amount": 30,
+  "bolt": "closed_bolt",
+  "rpm": 650,
+  "bullet": {
+    "life": 0.8,
+    "bullet_amount": 1,
+    "damage": 7.5,
+    "tracer_count_interval": 0,
+    "extra_damage": {
+      "armor_ignore": 0.25,
+      "head_shot_multiplier": 1.75,
+      "damage_adjust": [
+        { "distance": 30, "damage": 7.5 },
+        { "distance": 80, "damage": 5.5 },
+        { "distance": "infinite", "damage": 4.0 }
+      ]
+    },
+    "speed": 260,
+    "gravity": 0.0245,
+    "knockback": 0,
+    "friction": 0.01,
+    "ignite": false,
+    "pierce": 1
+  },
+  "reload": {
+    "type": "magazine",
+    "feed": {
+      "empty": 1.8,
+      "tactical": 1.4
+    },
+    "cooldown": {
+      "empty": 2.4,
+      "tactical": 1.9
+    }
+  },
+  "draw_time": 0.55,
+  "put_away_time": 0.35,
+  "aim_time": 0.2,
+  "sprint_time": 0.2,
+  "fire_mode": ["auto", "semi"],
+  "recoil": {
+    "pitch": [
+      { "time": 0, "value": [0.4, 0.4] },
+      { "time": 0.25, "value": [0.4, 0.4] },
+      { "time": 0.45, "value": [-0.1, -0.1] },
+      { "time": 0.65, "value": [0, 0] }
+    ],
+    "yaw": [
+      { "time": 0, "value": [-0.2, 0.2] },
+      { "time": 0.35, "value": [0, 0] }
+    ]
+  },
+  "inaccuracy": {
+    "stand": 3.5,
+    "move": 5.0,
+    "sneak": 2.5,
+    "lie": 1.5,
+    "aim": 0.15
+  }
+}
+```
+
+#### 6) `assets/mypack/display/guns/my_rifle_display.json`（关键：开启 `mesh`）
+
+```json
+{
+  "model_type": "mesh",
+  "model": "mypack:gun/my_rifle_geo",
+  "texture": "mypack:gun/uv/my_rifle",
+  "hud": "mypack:gun/hud/my_rifle",
+  "slot": "mypack:gun/slot/my_rifle",
+  "animation": "mypack:my_rifle",
+  "use_default_animation": "rifle",
+  "third_person_animation": "default",
+  "transform": {
+    "scale": {
+      "thirdperson": [0.6, 0.6, 0.6],
+      "ground": [0.6, 0.6, 0.6],
+      "fixed": [1.2, 1.2, 1.2]
+    }
+  },
+  "muzzle_flash": {
+    "texture": "tacz:flash/common_muzzle_flash",
+    "scale": 0.75
+  },
+  "shell": {
+    "initial_velocity": [5, 2, 1],
+    "random_velocity": [1, 1, 0.25],
+    "acceleration": [0.0, -10, 0.0],
+    "angular_velocity": [360, -1200, 90],
+    "living_time": 1.0
+  },
+  "sounds": {
+    "shoot": "mypack:my_rifle/shoot",
+    "shoot_3p": "mypack:my_rifle/shoot",
+    "reload_empty": "mypack:my_rifle/reload",
+    "reload_tactical": "mypack:my_rifle/reload",
+    "dry_fire": "tacz:dry_fire",
+    "fire_select": "tacz:fire_select"
+  },
+  "offhand_show": {
+    "pos": [1, 19, 4],
+    "rotate": [0, 0, 50],
+    "scale": [0.5, 0.5, 0.5]
+  },
+  "hotbar_show": {
+    "0": {
+      "pos": [-1, 19, 3],
+      "rotate": [-180, 0, 130],
+      "scale": [0.5, 0.5, 0.5]
+    }
+  }
+}
+```
+
+> **最关键的一行**：`"model_type": "mesh"`。如果不写这一行，TaCZ 会按默认方块模型加载器处理，完全忽略骨骼里的 `poly_mesh` 数据。
+
+#### 7) `assets/mypack/geo_models/gun/my_rifle_geo.json`（最小骨架与 `poly_mesh` 结构）
+
+```json
+{
+  "format_version": "1.12.0",
+  "minecraft:geometry": [
+    {
+      "description": {
+        "identifier": "geometry.my_rifle",
+        "texture_width": 1024,
+        "texture_height": 1024,
+        "visible_bounds_width": 6,
+        "visible_bounds_height": 3,
+        "visible_bounds_offset": [0, 0.5, 0]
+      },
+      "bones": [
+        { "name": "root", "pivot": [0, 8, 8] },
+        { "name": "idle_view", "parent": "root", "pivot": [0, 11.5, 16] },
+        { "name": "iron_view", "parent": "root", "pivot": [0, 10.6, 13] },
+        { "name": "lefthand_pos", "parent": "root", "pivot": [-2, 6, 4] },
+        { "name": "righthand_pos", "parent": "root", "pivot": [2, 6, 10] },
+        {
+          "name": "gun",
+          "parent": "root",
+          "pivot": [0, 8, 8],
+          "poly_mesh": {
+            "normalized_uvs": true,
+            "positions": [
+              [-1.0, 7.0, 2.0],
+              [1.0, 7.0, 2.0],
+              [1.0, 9.0, 2.0],
+              [-1.0, 9.0, 2.0]
+            ],
+            "normals": [
+              [0.0, 0.0, -1.0]
+            ],
+            "uvs": [
+              [0.0, 0.0],
+              [1.0, 0.0],
+              [1.0, 1.0],
+              [0.0, 1.0]
+            ],
+            "polys": [
+              [[0, 0, 0], [1, 0, 1], [2, 0, 2]],
+              [[0, 0, 0], [2, 0, 2], [3, 0, 3]]
+            ]
+          }
+        },
+        { "name": "muzzle_flash", "parent": "gun", "pivot": [0, 8.5, -10] },
+        { "name": "shell", "parent": "gun", "pivot": [1.0, 8.5, 5.0] },
+        { "name": "bolt", "parent": "gun", "pivot": [0, 8.5, 5.0] },
+        { "name": "magazine", "parent": "gun", "pivot": [0, 5.5, 6.0] }
+      ]
+    }
+  ]
+}
+```
+
+### 2.3 进游戏做首次验证
+
+1. 将准备好的 `my_gunpack` 文件夹放入游戏目录的 `tacz/` 下。
+2. 启动游戏，进入单人创造模式世界。
+3. 打开创造模式物品栏的 TaCZ 枪械分页，找到你的枪并取出。
+4. 检查四件事：手持第一人称看得到模型、按左键能开枪并有声音、按右键能进入机瞄、按 `R` 能触发换弹动画。
+
+只要这四步全部正常，你的网格枪包骨架就已经跑通了。
+
+---
+
+## 第 3 章：手工制作、对齐与导出 `poly_mesh` 模型
+
+### 3.1 推荐的建模与对齐流程（Blender + Blockbench）
+
+手工做网格枪最怕**大小不对、方向反了、拿在手里歪斜**。最省力的标准做法是以 **TaCZ 官方自带枪** 作为参照：
+
+1. **取一把同类官方参照枪**：从 TaCZ 默认枪包的 `assets/tacz/geo_models/gun/` 中选一把与你目标武器同类型的模型（步枪参考 `ak47_geo.json` 或 `m4a1_geo.json`，狙击枪参考 `ai_awp_geo.json`），用 **Blockbench** 打开后导出为 `.obj` 作为参照体。
+2. **在 Blender 中导入参照枪与你的模型**：按 **朝向 → 大小 → 位置** 的顺序对齐，千万不要打乱顺序：
+   - **朝向**：与参照枪枪口方向一致、枪身竖直不倾斜。
+   - **大小**：将你的模型等比缩放，让枪身总长、握把粗细、瞄具导轨高度与参照枪基本一致。
+   - **位置**：优先让**右手握把、扳机、枪口轴线、机瞄瞄准线**与参照枪贴合。
+   - 对齐完成后在 Blender 中按 `Ctrl + A` 应用全部变换（位置、旋转、缩放），确保最终缩放为 `[1, 1, 1]`。
+3. **拆分活动部件**：把需要独立运动的零件按骨骼拆分成独立对象：
+   - 静止枪身主体 → `gun`
+   - 弹匣 → `magazine`（如需要换弹时出现第二弹匣则拆 `additional_magazine`）
+   - 枪栓 / 抛壳窗盖 → `bolt`
+   - 扳机 / 保险 / 枪管等其他活动件 → 按对应动画骨骼名拆分
+   - 若打算做独立瞄具配件，把瞄具单独拆出做成配件模型，不要留在裸枪主体里。
+4. **导出网格数据写入 `_geo.json`**：把每个部件的顶点、法线、UV、三角面写入对应骨骼的 `poly_mesh` 对象中（可通过 Blender Python 导出脚本或现有的 OBJ 转 Bedrock `poly_mesh` 转换工具批量生成）。
+
+### 3.2 坐标系与 `pivot` 避坑法则
+
+理解这两条规则能避免 90% 的“模型飞天 / 零件错位”问题：
+
+1. **尺寸单位**：`_geo.json` 使用 Bedrock 模型像素单位，**`1 格（1 米） = 16 像素`**。
+2. **`positions` 与 `pivot` 都写模型绝对像素坐标**：
+   - TML-Fork 烘焙每个骨骼的 `poly_mesh` 顶点时，会自动执行 `(顶点坐标 - 本骨 pivot) / 16`（其中 Y 轴翻转），而动画骨骼层级渲染时又会把各级相对 `pivot` 逐层加回来。
+   - **直接结论**：写入 `positions` 时直接写该顶点在模型空间中的绝对像素坐标；写入 `pivot` 时写该骨骼自身的旋转中心绝对像素坐标。静止状态下两者自然抵消，零件会精准停留在你建模的位置，**切勿手动给顶点再加减父骨骼偏移**。
+
+### 3.3 `poly_mesh` 字段详解
+
+```json
+{
+  "poly_mesh": {
+    "normalized_uvs": true,
+    "smooth_normals": false,
+    "positions": [
+      [-1.0, 7.0, 2.0],
+      [1.0, 7.0, 2.0],
+      [1.0, 9.0, 2.0]
+    ],
+    "normals": [
+      [0.0, 0.0, -1.0]
+    ],
+    "uvs": [
+      [0.0, 0.0],
+      [1.0, 0.0],
+      [1.0, 1.0]
+    ],
+    "polys": [
+      [[0, 0, 0], [1, 0, 1], [2, 0, 2]]
+    ]
+  }
+}
+```
+
+| 字段 | 必填 | 说明与注意事项 |
+|---|---|---|
+| `positions` | 是 | 嵌套数组 `[[x, y, z], ...]`，模型空间像素坐标。不能写成扁平一维数组。 |
+| `normals` | 是 | 嵌套数组 `[[nx, ny, nz], ...]`。即使未开启平滑法线，解析器仍会读取该数组，**至少要提供一个有效法线**（例如 `[[0, 1, 0]]`）且索引不能越界。 |
+| `uvs` | 是 | 嵌套数组 `[[u, v], ...]`。支持超过 `[0, 1]` 的平铺 UV。 |
+| `normalized_uvs` | 否 | 设为 `true` 时，`uvs` 按 `0.0 ~ 1.0` 归一化坐标读取；不写或为 `false` 时，按像素坐标除以 `texture_width` / `texture_height` 计算。**强烈建议统一设为 `true`**，更不易因改贴图分辨率而错位。 |
+| `polys` | 是 | 面索引列表。每个顶点三元组顺序固定为 **`[顶点索引, 法线索引, UV索引]`**——注意第 2 位是法线、第 3 位是 UV，写反会导致整把枪贴图花掉。 |
+| `smooth_normals` | 否 | 默认 `false`（平面着色，支持三角面或四边面）。设为 `true` 时使用 `normals` 提供的逐顶点平滑法线，曲面光影更圆润，但**要求 `polys` 中每个面都必须是三角面（3 个顶点）**。 |
+
+> **UV 的 V 轴方向提醒**：TML-Fork 内部开启了 `FLIP_UV_V = true`（即渲染时会把 `v` 翻转为 `1 - v`）。如果你从 Blender（UV 原点在左下角）直接导出 `u, v`，通常直接匹配；如果进游戏发现贴图**整张上下颠倒**，只需要在导出脚本中把 `v` 改成 `1.0 - v` 即可。
+
+> **混用 `cubes` 时的必填项**：如果同一个 `_geo.json` 里保留了方块 `cubes`（例如占位方块），每个 cube **必须写 `"uv"` 字段**（如 `"uv": [0, 0]`），缺少 `"uv"` 会导致 TaCZ 加载模型时直接报错。
+
+### 3.4 贴图格式与光影 PBR 支持
+
+- **图片格式**：TML-Fork 原生支持 **`.png`** 与 **`.jpg` / `.jpeg`**。高分辨率贴图（如 2K 写实底图）在无需透明通道时可以使用 `.jpg` 显著减小枪包体积。
+- **Oculus / Iris 光影 labPBR 贴图**：只需在与主贴图同目录下放置同名伴生图即可被光影识别与预热：
+  - 主贴图：`my_rifle.png`
+  - 法线贴图：`my_rifle_n.png`
+  - 高光/光滑度/金属度贴图：`my_rifle_s.png`
+
+---
+
+## 第 4 章：骨骼级扩展标记（贴图、发光、换皮、PBR 材质）
+
+以下字段全部直接写在 `minecraft:geometry[0].bones[]` 的**单个骨骼对象**上（与 `"name"`、`"pivot"`、`"poly_mesh"` 同级）。
+
+### 4.1 特殊骨骼命名约定
+
+无需额外配置，只要骨骼名符合以下约定，TML-Fork 就会自动走对应渲染通道：
+
+| 骨骼名特征 | 生效效果 |
+|---|---|
+| 名称包含 `translucent`（不区分大小写） | 走半透明渲染通道（适合玻璃、全息镜片、能量罩等带半透明 Alpha 的部件） |
+| 名称以 `_illuminated` 结尾 | 强制满亮度渲染（不受环境明暗影响，该标志会继承给子骨骼） |
+| `ocular` / `ocular_sight` / `ocular_scope` | 瞄具镜片模板区域（由 TaCZ 瞄具通道控制） |
+| `ocular_ring` | 瞄具外圈区域 |
+| `division` / `division_2` 等 | 瞄具分划平面（非开镜时自动隐藏，仅在开镜模板内渲染） |
+| `magazine` / `additional_magazine` | 弹匣与副弹匣网格，自动联动 TaCZ 换弹显隐控制 |
+
+### 4.2 逐骨扩展字段一览
+
+#### 1) `"texture"`：单根骨骼独立贴图（支持按皮肤切换）
+
+可以让某个零件（例如全息屏幕、独立发光件、特殊配件）使用单独的贴图，而不用和主枪挤在同一张 UV 里：
+
+```json
+{
+  "name": "energy_core",
+  "parent": "gun",
+  "pivot": [0, 8, 4],
+  "texture": "mypack:gun/uv/energy_core",
+  "poly_mesh": { }
+}
+```
+
+也可以写成对象，按当前皮肤 ID 切换不同贴图（未命中时回退 `"default"`）：
+
+```json
+{
+  "name": "energy_core",
+  "parent": "gun",
+  "pivot": [0, 8, 4],
+  "texture": {
+    "base": "mypack:gun/uv/core_blue",
+    "gold": "mypack:gun/uv/core_gold",
+    "default": "mypack:gun/uv/core_blue"
+  },
+  "poly_mesh": { }
+}
+```
+
+#### 2) `"glow"`：逐骨叠加发光与滚动能量条
+
+给单个骨骼叠加一层全亮加法混合（Additive）发光，常用于呼吸灯、能量管、瞄具刻线：
+
+```json
+{
+  "name": "energy_strip",
+  "parent": "gun",
+  "pivot": [0, 8, 0],
+  "texture": "mypack:gun/uv/energy_mask",
+  "glow": {
+    "speed_u": -0.35,
+    "speed_v": 0.0,
+    "alpha": 0.65,
+    "tint": {
+      "base": [0.2, 0.85, 1.0],
+      "gold": [1.0, 0.8, 0.25]
+    }
+  },
+  "poly_mesh": { }
+}
+```
+
+- 简单用法可以直接写 `"glow": true`。
+- `speed_u` / `speed_v`：UV 滚动速度（单位：UV/秒），设为非零即可做出流光效果。
+- `alpha`：亮度/透明度系数（默认 `1.0`；亮底遮罩图建议 `0.4 ~ 0.7` 防止过曝）。
+- `tint`：染色 RGB，可写 `[r, g, b]` 供全皮肤共用，或按皮肤 ID 写成映射对象。
+
+#### 3) `"starflow": true`：参与星流流动叠加层
+
+标上 `"starflow": true` 的骨骼会在正常渲染之外，额外叠画一层在顶层 `extras.starflow`（或皮肤 `starflow`）配置的流动星空纹理。未标记的骨骼（例如透明镜片）不会叠加。
+
+#### 4) `"skins"`：按皮肤显示/隐藏替换部件
+
+不同皮肤拥有不同外观建模时，把专属零件挂在独立骨骼上并标明所属皮肤 ID：
+
+```json
+{
+  "name": "dragon_fin",
+  "parent": "gun",
+  "pivot": [0, 9, 2],
+  "skins": ["gold", "mythic"],
+  "poly_mesh": { }
+}
+```
+
+只在当前皮肤为 `gold` 或 `mythic` 时显示；未写 `"skins"` 的骨骼在所有皮肤下都会显示。
+
+#### 5) `"nbt_match"`：按武器物品 NBT 条件显隐部件
+
+适合根据弹种、形态或自定义 NBT 标签切换模型外观（例如复合弓根据当前选中箭头切换箭头模型）：
+
+```json
+{
+  "name": "arrow_head_flame",
+  "parent": "magazine",
+  "pivot": [0, 8, 0],
+  "nbt_match": {
+    "key": "TmlChargeAmmo",
+    "values": ["mypack:arrow_flame"],
+    "default_when_missing": false
+  },
+  "poly_mesh": { }
+}
+```
+
+#### 6) `"inspect_hide": true` 与 `"scale": [0, 0, 0]`
+
+- `"inspect_hide": true`：配合顶层 `extras.inspect_hide` 的时间窗，在检视动画指定时间段内只隐藏**本骨骼自身的网格**，**不影响子骨骼**。
+- `"scale": [0, 0, 0]`：设置骨骼静止默认缩放为 0（平时隐藏），动画轨道把缩放拉回 `[1, 1, 1]` 时再显现（例如检视时展开的隐藏翼片）。
+
+> **隐藏机制重要提醒**：通过动画把骨骼缩放设为 `<= 0.0001` 或隐藏父骨骼时，会**连带隐藏整棵子树**（包含挂载其下的所有子骨骼）。因此皮肤替换件、常驻特效锚点骨，应尽量直接挂在常驻父骨（如 `gun`）下，避免被父骨连带隐藏。
+
+#### 7) `"surface_material"`：通用 PBR 表面材质着色器
+
+当普通漫反射 + labPBR 不够用，或者希望在**不开光影**时也有完整的法线/粗糙度/金属度/自发光/双层流动贴图表现，可以在骨骼上配置 `"surface_material"`（注意：配置了 `"surface_material"` 的骨骼**不要同时写旧版 `"texture"` 字段**）：
+
+```json
+{
+  "name": "receiver_pbr",
+  "parent": "gun",
+  "pivot": [0, 8, 8],
+  "surface_material": {
+    "enabled": true,
+    "alpha_mode": "opaque",
+    "textures": {
+      "diffuse": "mypack:gun/uv/my_rifle_albedo",
+      "normal": "mypack:gun/uv/my_rifle_normal",
+      "orm": "mypack:gun/uv/my_rifle_orm",
+      "emissive": "mypack:gun/uv/my_rifle_emissive"
+    },
+    "skins": {
+      "gold": {
+        "diffuse": "mypack:gun/uv/my_rifle_gold_albedo",
+        "emissive": "mypack:gun/uv/my_rifle_gold_emissive"
+      }
+    },
+    "dual_flow": {
+      "enabled": true,
+      "texture": "mypack:gun/uv/energy_flow"
+    }
+  },
+  "poly_mesh": { }
+}
+```
+
+- `textures` 支持语义键名：`diffuse`（漫反射）、`normal`（法线）、`roughness`（独立粗糙度）或 `orm` / `rma` / `arm`（通道打包图）、`metallic`（金属度）、`ao`（环境光遮蔽）、`emissive`（自发光）、`dual_flow`（双层流动图）。
+- `alpha_mode` 支持：`"opaque"`（不透明）、`"mask"` / `"cutout"`（镂空剔除）、`"blend"` / `"translucent"`（半透明混合）。
+
+---
+
+## 第 5 章：模型顶层 `extras` 视觉与特效配置
+
+在 `_geo.json` 根节点（与 `"format_version"`、`"minecraft:geometry"` 同级）添加 `"extras": { ... }` 即可启用整枪级别的渲染增强与数据驱动特效。不写某一项即保持关闭，零性能开销。
+
+### 5.1 光照上限、自发光、星流、检视隐藏与换弹抛壳
+
+```json
+{
+  "format_version": "1.12.0",
+  "extras": {
+    "light_limit": {
+      "sky": 12,
+      "block": 14,
+      "keep": 0.35
+    },
+    "emissive": {
+      "enabled": true,
+      "texture": "mypack:gun/uv/my_rifle_emissive",
+      "tint": [0.3, 0.9, 1.0],
+      "alpha": 0.85,
+      "pulse_hz": 0.8,
+      "pulse_amount": 0.25
+    },
+    "starflow": {
+      "enabled": true,
+      "texture": "mypack:gun/uv/starfield",
+      "speed_u": 0.03,
+      "speed_v": 0.015,
+      "scale_u": 1.5,
+      "scale_v": 1.5,
+      "tint": [0.7, 0.9, 1.2],
+      "alpha": 0.8
+    },
+    "inspect_hide": {
+      "from": 1.4,
+      "to": 5.8
+    },
+    "reload_eject": {
+      "action": "reload_empty",
+      "from": 1.15,
+      "to": 1.35,
+      "velocity": [3.5, 2.2, 0.8]
+    }
+  },
+  "minecraft:geometry": []
+}
+```
+
+| 配置项 | 用途 | 关键参数说明 |
+|---|---|---|
+| `light_limit` | 压制强光过曝（尤其在开启光影正对太阳时） | `sky`/`block` 为 0~15 光照上限（`-1` 不限）；`keep` 为超出部分的保留比例（`0` 硬截断，`0.35` 柔和压缩） |
+| `emissive` | 全枪自发光叠加层（不依赖光影包） | `texture` 贴图路径（黑色区域不发光）；`pulse_hz` > 0 时按频率呼吸，`pulse_amount` 为 0~1 振幅 |
+| `starflow` | 流动星空叠加层（仅作用于标了 `"starflow": true` 的骨骼） | `speed_u`/`speed_v` 滚动速度，`scale_u`/`scale_v` UV 缩放倍率 |
+| `inspect_hide` | 检视隐藏时间窗（秒） | 检视动画进度位于 `[from, to]` 时隐藏标了 `"inspect_hide": true` 的骨骼网格 |
+| `reload_eject` | 换弹拉栓时抛出真实弹壳 | 在 `action` 动画进度进入 `[from, to]` 秒区间时触发一次抛壳，`velocity` 为 `[vx, vy, vz]` 初速 |
+
+### 5.2 简易原版粒子开火特效（`shot_fx`）
+
+如果你想快速实现开火时枪口火花 + 沿弹道飞向命中点的粒子链，无需准备额外特效贴图，直接用 `extras.shot_fx`：
+
+```json
+"shot_fx": {
+  "enabled": true,
+  "muzzle_bone": "muzzle_flash",
+  "aim_threshold": 0.5,
+  "hip_particle": "minecraft:electric_spark",
+  "hip_count": 20,
+  "hip_speed": 0.35,
+  "chain_particle": "minecraft:electric_spark",
+  "chain_spacing": 0.4,
+  "chain_waves": 3,
+  "chain_range": 64.0,
+  "chain_jitter": 0.05
+}
+```
+
+### 5.3 数据驱动粒子、光束、拖尾与网格特效（`fx.emitters`）
+
+对于复杂的自定义贴图粒子（枪口火焰、电弧火花、枪身常驻能量光、检视特效、剑气/光束/拖尾），在 `extras.fx.emitters` 数组中按发射器逐条声明。
+
+#### 常用发射器字段说明
+
+| 字段 | 类型 / 默认值 | 说明 |
+|---|---|---|
+| `name` | 字符串 | 发射器名称，方便辨识与引用 |
+| `bone` | 字符串（必填） | 挂载骨骼名（实时读取该骨骼渲染位置） |
+| `texture` | 字符串（必填） | 特效贴图 ID，例如 `mypack:fx/spark`（指向 `textures/fx/spark.png`） |
+| `type` | `"sprite"` / `"beam"` / `"ribbon"` / `"mesh"` | 粒子类型：公告板面片、光束、运动拖尾或 3D 网格 |
+| `blend` | `"additive"` / `"alpha"` / `"cutout"` | 混合模式；发光火花常用 `additive`，烟雾常用 `alpha` |
+| `trigger` | `"shot"` / `"always"` / `"held"` / `"inspect"` / `"animation"` | 触发时机：开火爆发、常驻持续、手持周期、检视时刻、指定动画 |
+| `count` / `rate` | 整数 / 浮点 | `shot` 用 `count`（单次爆发颗数）；`always`/`held` 用 `rate`（每秒颗数） |
+| `life` | `[min, max]` | 粒子存活时间（秒） |
+| `size` | `[min, max]` | 粒子边长（MC 像素，16 px = 1 格） |
+| `size_curve` | `[[t, mult], ...]` | 随归一化寿命 `t ∈ [0, 1]` 的尺寸倍率曲线 |
+| `color_curve` | `[[t, r, g, b], ...]` | 随寿命的 RGB 颜色曲线（`0.0 ~ 1.0`） |
+| `alpha_curve` | `[[t, a], ...]` | 随寿命的不透明度曲线 |
+| `velocity` | `[min, max]` | 随机三维初速（方块/秒） |
+| `gravity` / `drag` | 浮点 | 重力加速度（方块/秒²，向下为正）与空气阻力阻尼 |
+| `offset` | `[x, y, z]` | 发射点微调偏移（单位：方块） |
+| `bone_space` | 布尔（默认 `false`） | 设为 `true` 时 `offset` 按骨骼局部坐标系解释，推荐与 `follow_bone` 搭配 |
+| `follow_bone` | 布尔（默认 `false`） | 设为 `true` 时粒子持续跟随挂载骨骼移动（如枪身贴合光环/箭头光效） |
+| `subuv` / `subuv_blend` | `[cols, rows]` / 布尔 | 序列帧贴图切割行列数与相邻帧平滑混合 |
+| `ads` | `"show"` / `"hide"` / `"only"` | 开镜可见性：全显示、开镜隐藏（防挡准星）、仅开镜显示 |
+| `skins` | 字符串数组 | 可选皮肤白名单，仅在指定皮肤下生效 |
+| `nbt_match` | 对象 | 可选 NBT 条件匹配，结构同第 4 章骨骼级 `nbt_match` |
+| `bloom` / `bloom_intensity` | 布尔 / `0.0 ~ 1.0` | 是否送入泛光后处理通道及泛光强度 |
+| `animations` / `at` | 字符串数组 / 浮点 | 配合 `trigger: "animation"` 或 `"inspect"`，在指定动作与时刻（秒）触发 |
+
+#### 可直接参考的完整 `fx.emitters` 示例（开火枪口火花 + 常驻枪身光点）
+
+```json
+"fx": {
+  "enabled": true,
+  "emitters": [
+    {
+      "name": "muzzle_sparks",
+      "bone": "muzzle_flash",
+      "texture": "mypack:fx/spark_glow",
+      "type": "sprite",
+      "blend": "additive",
+      "trigger": "shot",
+      "ads": "hide",
+      "count": 10,
+      "life": [0.08, 0.16],
+      "size": [3.5, 6.0],
+      "size_curve": [[0.0, 1.0], [1.0, 0.1]],
+      "color_curve": [[0.0, 1.0, 0.9, 0.5], [1.0, 1.0, 0.35, 0.05]],
+      "alpha_curve": [[0.0, 1.0], [0.7, 0.8], [1.0, 0.0]],
+      "velocity": [0.6, 1.8],
+      "gravity": 0.4,
+      "drag": 2.0,
+      "bloom_intensity": 0.45
+    },
+    {
+      "name": "core_ambient_glow",
+      "bone": "energy_core",
+      "texture": "mypack:fx/soft_orb",
+      "type": "sprite",
+      "blend": "additive",
+      "trigger": "always",
+      "follow_bone": true,
+      "bone_space": true,
+      "offset": [0.0, 0.0, 0.0],
+      "rate": 8.0,
+      "life": [0.35, 0.55],
+      "size": [2.0, 3.0],
+      "color_curve": [[0.0, 0.2, 0.85, 1.0], [1.0, 0.1, 0.45, 1.0]],
+      "alpha_curve": [[0.0, 0.0], [0.3, 0.7], [1.0, 0.0]],
+      "gravity": 0.0,
+      "skins": ["gold"],
+      "bloom": true
+    }
+  ]
+}
+```
+
+### 5.4 网格溶解与全息边缘效果（`extras.dissolve`）
+
+如果希望在检视动画中做出“武器消散/扫描重组”效果，可在顶层配置 `extras.dissolve`，支持按时间曲线驱动的云雾遮罩溶解、平面扫掠溶解以及全息网格描边（`grid_glow`），并可按 `bones` 列表精确指定参与溶解的骨骼。
+
+---
+
+## 第 6 章：多皮肤系统、瞄具联动换皮与工作台皮肤卡
+
+TML-Fork 内置完整的武器皮肤系统，支持在 **TaCZ 改装界面（默认按 `Z` 键）** 像装配件一样插拔皮肤卡，并会自动向 TaCZ 配件工作台追加一个 **「皮肤」** 页签。
+
+### 6.1 在枪械 `_geo.json` 中声明多套皮肤
+
+在枪械 `_geo.json` 顶层 `extras` 中添加 `skins` 数组：
+
+- **第 1 项必须为默认原皮**（推荐 `id` 写 `"base"`）。
+- 皮肤数组**至少包含 2 项**时，该武器才会在改装界面激活皮肤槽，且模组会自动在创造模式「皮肤」分页为第 2 项及之后的每套皮肤生成对应的皮肤卡物品。
+
+```json
+"extras": {
+  "skin_nbt_key": "MeshSkin",
+  "skin_group": "mypack",
+  "skin_sort": 10,
+  "skins": [
+    {
+      "id": "base",
+      "name": "默认原皮",
+      "texture": "mypack:gun/uv/my_rifle",
+      "sort": 0
+    },
+    {
+      "id": "gold",
+      "name": "鎏金典藏",
+      "texture": "mypack:gun/uv/my_rifle_gold",
+      "icon": "mypack:gun/skin_icon/my_rifle_gold",
+      "slot": "mypack:gun/slot/my_rifle_gold",
+      "sort": 10,
+      "emissive": {
+        "texture": "mypack:gun/uv/my_rifle_gold_emissive",
+        "tint": [1.0, 0.85, 0.3],
+        "alpha": 0.9,
+        "pulse_hz": 0.6,
+        "pulse_amount": 0.2
+      },
+      "starflow": {
+        "texture": "mypack:gun/uv/gold_stars",
+        "speed_u": 0.03,
+        "speed_v": 0.01,
+        "tint": [1.0, 0.9, 0.5],
+        "alpha": 0.75
+      }
+    }
+  ]
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 皮肤唯一标识，写入枪械 NBT（默认键 `MeshSkin`） |
+| `name` | 否 | 显示名称（支持中文或语言键，缺省显示 `id`） |
+| `texture` | 是 | 该皮肤使用的主贴图 ID |
+| `icon` | 否 | 该皮肤卡物品本身的自定义图标贴图 |
+| `slot` | 否 | 换上该皮肤后，武器在背包/快捷栏中显示的专属槽位图标 |
+| `sort` | 否 | 皮肤在创造栏中的排序权重（越小越靠前） |
+| `emissive` / `starflow` | 否 | 覆盖该皮肤专属的自发光或星流参数 |
+| `skin_group` / `skin_sort` | 否 | 写在 `extras` 顶层，控制同一枪包内各武器皮肤卡在创造栏的分组与排序 |
+
+### 6.2 瞄具与配件随主枪自动换皮
+
+在网格瞄具的 `_geo.json` 顶层 `extras` 中写入与主枪**相同 `id`** 的 `skins[]`，安装到枪上后，主枪切皮肤时瞄具会自动跟着切换贴图与星流效果。瞄具还支持以下专属扩展字段：
+
+```json
+"extras": {
+  "light_limit": { "sky": 12, "block": 14, "keep": 0.35 },
+  "ads_body": "show",
+  "ads_starflow": true,
+  "ads_sound": {
+    "open": "mypack:scope/ads_open",
+    "close": "mypack:scope/ads_close"
+  },
+  "skins": [
+    { "id": "base", "texture": "mypack:attachment/uv/my_scope", "starflow": false },
+    {
+      "id": "gold",
+      "texture": "mypack:attachment/uv/my_scope_gold",
+      "ads_starflow": true,
+      "starflow": {
+        "texture": "mypack:gun/uv/gold_stars",
+        "speed_u": 0.025,
+        "speed_v": 0.01,
+        "tint": [1.0, 0.9, 0.5],
+        "alpha": 0.7
+      }
+    }
+  ]
+}
+```
+
+- `ads_body`: 设为 `"show"` 时，开镜合成阶段也会在镜孔之外画出镜筒/镜体，让金属镜框更有立体感（不影响镜内分划）。
+- `ads_starflow`: 设为 `true` 时，开镜画面中镜孔外的镜框也会叠加星流层（严格裁剪在镜孔外，绝不挡分划）。
+- `ads_sound`: 指定开镜（`open`）与关镜（`close`）时播放的音效 ID。
+
+### 6.3 生存模式合成皮肤卡配方
+
+在 `data/mypack/recipes/skin/my_rifle_gold_skin.json` 写入 TaCZ 枪械工作台配方，将 `result.group` 设为 `"taczmeshloader:skin"`，配方会自动出现在 TaCZ 配件工作台的「皮肤」页签中：
+
+```json
+{
+  "type": "tacz:gun_smith_table_crafting",
+  "materials": [
+    {
+      "item": { "item": "minecraft:gold_ingot" },
+      "count": 8
+    },
+    {
+      "item": { "item": "minecraft:diamond" },
+      "count": 2
+    }
+  ],
+  "result": {
+    "type": "custom",
+    "group": "taczmeshloader:skin",
+    "item": {
+      "item": "taczmeshloader:skin_card",
+      "count": 1,
+      "nbt": {
+        "GunId": "mypack:my_rifle",
+        "Skin": "gold"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 第 7 章：武器挂饰、终结击杀特效与击杀图标
+
+这三套外观系统同样接入了 TaCZ 的 **`Z` 键改装界面** 与 **配件工作台页签**，并且全部与枪包解耦，可以跨武器自由搭配。
+
+### 7.1 武器挂饰（Charm）
+
+#### 第一步：在枪械 `_geo.json` 的 `extras` 中声明挂饰挂点
+
+```json
+"extras": {
+  "charm_socket": {
+    "bone": "gun",
+    "offset": [-0.08, 0.02, -0.12],
+    "rotation_deg": [0.0, 0.0, 0.0],
+    "scale": 1.0,
+    "skin_overrides": {
+      "gold": {
+        "bone": "gun",
+        "offset": [-0.09, 0.03, -0.12],
+        "rotation_deg": [0.0, 0.0, 0.0],
+        "scale": 1.1
+      }
+    }
+  }
+}
+```
+
+只要枪械配置了 `charm_socket`，按 `Z` 改装时就会自动出现挂饰槽位。
+
+#### 第二步：创建挂饰定义文件 `assets/mypack/tml/charms/lucky_star.json`
+
+```json
+{
+  "display_name_key": "charm.mypack.lucky_star.name",
+  "icon": "mypack:textures/charm/lucky_star_icon.png",
+  "model": "mypack:geo_models/charm/lucky_star_geo.json",
+  "texture": "mypack:textures/charm/lucky_star.png",
+  "emissive_texture": "mypack:textures/charm/lucky_star_emissive.png",
+  "scale": 1.0,
+  "spring_chain": {
+    "root_bone": "charm_root",
+    "bones": ["charm_link", "charm_body"],
+    "gravity": -14.0,
+    "stiffness": 42.0,
+    "damping": 7.5,
+    "cone_limit_deg": 25.0,
+    "parent_velocity_scale": 1.0,
+    "reset_distance": 2.0
+  }
+}
+```
+
+配置 `spring_chain` 后，挂饰会随跑动、转身和开火后坐力自然物理晃动；不需要物理摆动时可省略 `spring_chain`。
+
+#### 第三步：挂饰工作台配方（可选）
+
+使用物品 `taczmeshloader:weapon_charm`，NBT 为 `{"CharmId": "mypack:lucky_star"}`，`result.group` 填 `"taczmeshloader:charm"`。
+
+---
+
+### 7.2 终结击杀特效（KillFX）
+
+#### 第一步：在枪械 `_geo.json` 的 `extras` 中开启终结特效槽
+
+```json
+"extras": {
+  "killfx_slot": true
+}
+```
+
+#### 第二步：创建终结特效定义 `assets/mypack/tml/killfx/thunder_strike.json`
+
+```json
+{
+  "display_name_key": "killfx.mypack.thunder_strike.name",
+  "icon": "mypack:textures/killfx/thunder_strike_icon.png",
+  "trigger": {
+    "rules": ["boss", "elite", "streak", "last_hostile"],
+    "last_hostile_radius": 24.0,
+    "streak_count": 3,
+    "streak_window_ticks": 100,
+    "cooldown_ticks": 100,
+    "broadcast_radius": 48.0,
+    "elite_min_health": 40.0,
+    "boss_min_health": 150.0
+  },
+  "summon_model": {
+    "geo": "mypack:geo_models/killfx/thunder_pillar_geo.json",
+    "texture": "mypack:textures/killfx/thunder_pillar.png",
+    "emissive_texture": "mypack:textures/killfx/thunder_pillar_emissive.png",
+    "animation": "mypack:animations/thunder_pillar.animation.json",
+    "clip": "lastkill",
+    "duration_sec": 2.5,
+    "scale": 1.0,
+    "y_offset": 0.0,
+    "face_killer": true
+  },
+  "sound": "mypack:killfx/thunder_strike",
+  "sound_volume": 1.2,
+  "sound_pitch": 1.0,
+  "variants": {
+    "gold": {
+      "texture": "mypack:textures/killfx/thunder_pillar_gold.png",
+      "color_scale": [1.2, 0.95, 0.4]
+    }
+  }
+}
+```
+
+- `summon_model` 可在敌人死亡位置召唤带骨骼动画的 3D 模型，也可搭配 `emitters` 发射世界粒子。
+- `variants` 允许同一终结特效根据当前武器皮肤 ID 自动变色或换贴图。
+
+#### 第三步：终结特效卡工作台配方（可选）
+
+使用物品 `taczmeshloader:killfx_card`，NBT 为 `{"KillFxId": "mypack:thunder_strike"}`，`result.group` 填 `"taczmeshloader:killfx"`。
+
+---
+
+### 7.3 击杀图标（KillIcon）
+
+击杀图标与 3D 终结特效相互独立，可在击杀敌对目标时在屏幕下方弹出自定义击杀徽章（支持普通、爆头与多杀递增贴图）。
+
+#### 第一步：在枪械 `_geo.json` 的 `extras` 中开启击杀图标槽
+
+```json
+"extras": {
+  "killicon_slot": true
+}
+```
+
+#### 第二步：创建击杀图标定义 `assets/mypack/tml/killicons/crimson_mark.json`
+
+```json
+{
+  "display_name_key": "killicon.mypack.crimson_mark.name",
+  "icon": "mypack:textures/killicon/crimson_mark_icon.png",
+  "texture": "mypack:textures/killicon/kill_1.png",
+  "headshot_texture": "mypack:textures/killicon/kill_headshot.png",
+  "streak_textures": {
+    "2": "mypack:textures/killicon/kill_2.png",
+    "3": "mypack:textures/killicon/kill_3.png",
+    "4": "mypack:textures/killicon/kill_4.png",
+    "5": "mypack:textures/killicon/kill_5.png"
+  },
+  "width": 84,
+  "height": 64,
+  "y_percent": 0.82,
+  "duration_sec": 2.2,
+  "sound": "mypack:killicon/kill_ding",
+  "sound_volume": 0.8,
+  "sound_pitch": 1.0
+}
+```
+
+#### 第三步：击杀图标卡工作台配方（可选）
+
+使用物品 `taczmeshloader:killicon_card`，NBT 为 `{"KillIconId": "mypack:crimson_mark"}`，`result.group` 填 `"taczmeshloader:killicon"`。
+
+---
+
+## 第 8 章：进阶玩法配置与近战 / 投掷物支持
+
+### 8.1 枪械数据 `script_param` 通用增强项
+
+以下参数写在 **`data/<ns>/data/guns/<枪>_data.json`** 的 `"script_param"` 对象中：
+
+#### 1) 腰射长按连发 + 开镜单发（`hip_auto_shoot`）
+
+适合带半自动/连发差异手感的特殊武器：
+
+```json
+"script_param": {
+  "hip_auto_shoot": true
+}
+```
+
+#### 2) 手动拉栓武器切枪自动上膛（`draw_bolt_feed_time`）
+
+适合掏枪动画里自带拉栓动作的手动栓动枪械。填入掏枪动画中拉栓上膛完成的时刻（单位：秒），玩家切出武器完成该时刻后会自动推弹上膛，避免切枪后再重复拉一次栓：
+
+```json
+"script_param": {
+  "draw_bolt_feed_time": 0.4
+}
+```
+
+### 8.2 蓄力多弹种武器引擎（复合弓等：`tml_charge_weapon`）
+
+如果你想制作类似**现代复合弓、电磁蓄力炮**这类「按住蓄力 → 松手发射、支持随时切换多种元素弹药、普通箭矢钉地/击杀可回收且带回收耐久上限」的武器，只需在 `data/<ns>/data/guns/<武器>_data.json` 的 `script_param` 中配置 `tml_charge_weapon`：
+
+```json
+"script_param": {
+  "tml_charge_weapon": {
+    "charge_time_sec": 0.85,
+    "cooldown_sec": 0.45,
+    "hud_charge_style": "bow_arc",
+    "hud_arc_color": "#30FCE2",
+    "hud_crosshair_bars": true,
+    "damage_curve": {
+      "min": 8.0,
+      "max": 34.0,
+      "headshot_multiplier": 2.2
+    },
+    "speed_curve": { "min": 1.1, "max": 4.5 },
+    "gravity_curve": { "min": 0.06, "max": 0.013 },
+    "spread_curve": { "min": 1.5, "max": 0.06 },
+    "sounds": {
+      "charge": "mypack:my_bow/draw",
+      "full_charge": "mypack:my_bow/full",
+      "switch_ammo": "mypack:my_bow/switch"
+    },
+    "skins": {
+      "triple_shot": {
+        "charge_time_sec": 0.9,
+        "shot_count": 3,
+        "spread_deg": 4.5,
+        "fan_mode": "horizontal",
+        "consume_per_arrow": true,
+        "damage_scale": 0.85
+      }
+    },
+    "ammo_types": [
+      {
+        "id": "mypack:arrow_normal",
+        "name_key": "ammo.mypack.arrow_normal.name",
+        "hud_color": "#E8ECF2",
+        "arrow_variant": "normal",
+        "damage_scale": 1.0,
+        "speed_scale": 1.0,
+        "pierce": 1,
+        "armor_ignore": 0.15,
+        "shoot_sound": "mypack:my_bow/shoot_normal",
+        "recoverable": true,
+        "max_recover_count": 5,
+        "max_recover_per_shot": 2,
+        "recover_lifetime_ticks": 1200,
+        "recover_from_entities": true,
+        "effect": { "type": "normal" }
+      },
+      {
+        "id": "mypack:arrow_explode",
+        "name_key": "ammo.mypack.arrow_explode.name",
+        "hud_color": "#FF6A2B",
+        "arrow_variant": "explosion",
+        "damage_scale": 0.9,
+        "pierce": 1,
+        "shoot_sound": "mypack:my_bow/shoot_explode",
+        "impact_sound": "mypack:my_bow/impact_explode",
+        "recoverable": false,
+        "effect": {
+          "type": "explosion",
+          "radius": 3.8,
+          "delay_ticks": 8,
+          "aoe_damage": 20.0,
+          "knockback": 0.7
+        }
+      }
+    ]
+  }
+}
+```
+
+关键说明：
+- **元素效果类型 `effect.type`**：支持 `normal`（普通）、`penetrate`（破甲贯穿与高亮）、`explosion`（延时爆炸）、`burn`（燃烧区域）、`ice`（冰霜减速与冻结）、`venom`（毒雾持续伤害）。
+- **可回收弹药**：设置 `"recoverable": true` 后，箭矢命中方块会以 3D 弹体钉入表面，走近即可拾取回收；`max_recover_count` 控制单支箭最大回收次数（`0` 为不限，磨损箭会显示原版样式耐久条且禁止塞入弹药盒洗白耐久）；`max_recover_per_shot` 限制多发齐射时单次最多可回收几支；`recover_from_entities` 控制击杀目标后是否原位掉落回收。
+- **HUD 样式**：`hud_charge_style` 支持 `"bar"`（横条）与 `"bow_arc"`（弯弓蓄力弧）。
+- **配合模型切换箭头外观**：当前选中的弹药 ID 会保存在武器 NBT（默认键 `TmlChargeAmmo`）中，可直接使用第 4 章的骨骼 `"nbt_match"` 与第 5 章发射器的 `"nbt_match"` 实现不同箭头模型与特效自动切换。
+
+### 8.3 搭配 LRTactical 制作近战与投掷物网格武器
+
+安装 LRTactical 后，TML-Fork 会自动扫描并注入 `assets/<ns>/geo_models/melee/*.json` 与 `assets/<ns>/geo_models/throwable/*.json` 中的 `poly_mesh` 网格、皮肤表与粒子特效，无需在 display 中额外切换特殊模式。
+
+> **近战制作必填项**：LRTactical 近战武器的 display JSON 中**必须填写 `"state_machine"` 字段**（例如 `"state_machine": "lrtactical:default_melee_state_machine"`），漏写会导致启动加载报错。
+
+---
+
+## 第 9 章：打包发布规范、游戏内配置与常见问题排查
+
+### 9.1 打包 `.zip` 发布核对清单
+
+发给玩家之前，逐条核对以下 5 项：
+
+1. **压缩包层级正确**：直接选中 `gunpack.meta.json`、`assets/`、`data/`、`tacz_sounds/` 打包成 `.zip`。打开压缩包第一眼就应该看到 `gunpack.meta.json`，**不能多套一层同名文件夹**。
+2. **文件洁净**：删除开发期的临时备份（`*.bak`）、说明草稿或未用到的工程源文件，只保留 `.json`、`.lua`、`.ogg`、`.png`、`.jpg` 等正式资源。
+3. **JSON 严格合法**：统一保存为 **UTF-8（无 BOM）** 编码，不要留尾随逗号或注释，避免解析失败。
+4. **音效双份一致**：`tacz_sounds/` 与 `assets/<ns>/tacz_sounds/` 保持文件一致，且音频格式为标准 Ogg Vorbis（建议 `44.1 kHz`）。
+5. **独立分发前置**：不要把 `TML-Fork.jar` 塞进枪包 `.zip` 里；提醒玩家把 `.jar` 放进 `mods/`，把枪包 `.zip` 放进 `tacz/`。
+
+### 9.2 游戏内模组配置项
+
+玩家可以打开游戏主菜单或暂停菜单的 **「Mod → TML-Fork → 配置」** 实时修改（也可直接编辑 `config/` 下对应的 `.toml` 文件）：
+
+- **客户端配置 `config/taczmeshloader-client.toml`**：
+  - `starflow.enabled`（默认 `true`）：是否开启星流流动叠加层；低配显卡可关闭省去一层全模型绘制。
+  - `aim.cycle_zoom_on_aim_key`（默认 `false`）：在 TaCZ 切换式开镜模式下，单按开镜键依次循环「开镜 → 切换倍率 → 关镜」。
+- **通用配置 `config/taczmeshloader-common.toml`**：
+  - `killfx.kills_per_trigger`（默认 `3`）：每击杀多少名符合条件的敌人触发一次终结击杀特效（`0` 关闭，`1` 每次必触发）。
+  - `killfx.always_trigger_on_boss`（默认 `true`）：击杀 Boss 是否跳过计数立即触发终结特效。
+  - `killfx.cooldown_ticks_override`（默认 `-1`）：全局覆盖终结特效冷却（单位 tick，20 ticks = 1 秒；`-1` 使用各特效自身配置）。
+  - `projectile_effects.explosion_destroy_blocks`（默认 `false`）：爆炸弹头是否破坏地形方块。
+  - `projectile_effects.burn_ignite_blocks`（默认 `false`）：燃烧弹头是否在地面生成火焰方块。
+
+### 9.3 高频问题排查表
+
+| 症状 | 常见原因 | 解决办法 |
+|---|---|---|
+| 枪在游戏里看不见，或者仍是旧方块 | display 里漏写 `"model_type": "mesh"`，或者 `mods/` 里装了原版 TML / 多份冲突 `.jar` | 检查 `display/guns/*_display.json` 含 `"model_type": "mesh"`；清理 `mods/` 只留一份 `TML-Fork` |
+| 模型呈紫黑格子 | 贴图路径写错、文件扩展名缺失或含大写字母/中文 | 检查路径全小写；确认资源位于 `assets/<ns>/textures/...` 下；修改 `geo` 贴图后重启游戏 |
+| 整把枪贴图上下颠倒 | 导出工具的 UV V 轴方向与 `FLIP_UV_V` 相反 | 导出时对所有 UV 执行 `v = 1.0 - v`；同时检查 `polys` 索引顺序是否为 `[顶点, 法线, UV]` |
+| 配件或皮肤替换件莫名跟着消失 | 该骨骼挂在了会被动画缩放为 0 或被隐藏的父骨骼下面 | 将替换件直接挂到常驻父骨骼（如 `gun`）下，不要挂在会整体隐藏的子树中 |
+| 开镜时看不到分划，或镜体挡住准星 | 分划骨骼未命名为 `division`，或镜体没有正确划分 `ocular` | 按 TaCZ 规范建立 `ocular`、`ocular_ring`、`division` 骨骼；如需保留外镜框，在瞄具 `extras` 加 `"ads_body": "show"` |
+| 开光影后枪身在阳光下惨白过曝 | 独立模型贴图缺少对应光影 PBR 衰减，直射天空光满值 `15` | 在模型 `extras` 中添加 `"light_limit": { "sky": 12, "block": 14, "keep": 0.35 }` |
+| 按 `Z` 看不到皮肤槽，或皮肤卡不出现 | `extras.skins` 少于 2 套，或 JSON 语法有错（含 BOM / 尾随逗号） | 确认 `skins` 至少包含原皮 + 1 套扩展皮，校验 JSON 为无 BOM 合法格式并重启客户端 |
+| 枪械或近战武器加载时崩溃 | 混用的 `cubes` 缺少 `"uv"` 字段，或 LRTactical 近战 display 缺少 `"state_machine"` | 给所有保留的占位 cube 补上 `"uv": [0, 0]`；近战 display 补全 `"state_machine"` |
+| 开枪或换弹没有声音 | 音效未转为 `.ogg`，或包根 `tacz_sounds/` 缺少对应文件 | 转换为 Ogg Vorbis 编码并确保 `tacz_sounds/` 与 `assets/<ns>/tacz_sounds/` 两处均有文件 |
+| 切枪或高面数模型掉帧 | 单把枪面数过高（建议常规控制在数万三角面以内），或低配机同时开启多重星流/高密度粒子 | 适度精简不可见的内部面；合理控制发射器 `count` / `rate`；低配端可在设置中关闭星流层 |

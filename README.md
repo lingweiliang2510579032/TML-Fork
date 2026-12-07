@@ -1,38 +1,60 @@
 # TML-Fork
 
-Minecraft 1.20.1 / Forge 的网格、动画和特效扩展，基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 1.20.1 分支。原作者为 VellEagle；这是独立维护的修改版本，不代表上游项目。
+面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`0.1.30`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
-## 许可
+> **枪包制作教程**：如果你想手工制作支持 TML-Fork 的网格枪包（模型对齐、`poly_mesh` 写法、皮肤、自发光、粒子、挂饰、终结击杀特效、蓄力弓等），请直接阅读 **[TML-Fork 枪包制作与配置指南](docs/GUNPACK_GUIDE.md)**。
 
-TML 代码采用 **GPL-3.0-only**，完整条款见 [LICENSE.txt](LICENSE.txt)。保留原有版权与贡献者声明，修改说明见 [MODIFICATIONS.md](MODIFICATIONS.md)。不附加禁止商用或禁止再分发条款。第三方依赖保留各自许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+## 环境兼容
 
-## 功能
+- **Minecraft**：`1.20.1`
+- **Forge**：`47.x`（推荐 `47.4.10` 或以上）
+- **TaCZ**：`1.1.7` ~ `1.2.0-hotfix`（推荐 `1.2.0-hotfix`）
+- **LRTactical**（可选）：`0.4.3` ~ `0.4.4`（用于近战/投掷物网格扩展）
+- 兼容 Oculus 光影、Embeddium 及 Accelerated Rendering
 
-- 网格模型、骨骼变换、附件、材质与动画扩展。
-- 数据驱动的粒子、网格特效、生命周期及材质混合。
-- 场景深度、屏幕扭曲、HDR 中间合成与按需泛光接口。
-- 渲染缓存、顶点预算和可选性能诊断。
-- 基于资源配置的皮肤与界面扩展。
+## 主要功能
 
-## 构建
+- **高精度网格与渲染优化**：支持骨骼级 `poly_mesh`（含可选平滑法线 `smooth_normals` 与权重蒙皮）、单 VBO 动态光照渲染、异步贴图与模型预热、原生 `.png`/`.jpg` 贴图加载以及 Oculus 光影兼容。
+- **材质与着色器扩展**：逐骨独立贴图与发光滚动层、星流叠加层、自发光呼吸层、光照上限压制、通用 PBR 表面材质（`surface_material`）、检视溶解效果（`dissolve`）与屏幕空间折射。
+- **数据驱动特效系统**：支持公告板粒子、光束、运动拖尾与 3D 网格粒子，内置生命周期曲线、序列帧、阻力/吸引子、皮肤与 NBT 过滤及按需 HDR 泛光后处理。
+- **外观改装系统**：武器多皮肤（含瞄具联动换皮）、物理摆动挂饰（Charm）、3D 终结击杀特效（KillFX）与 HUD 击杀图标（KillIcon），均自动接入 TaCZ 改装界面与配件工作台页签。
+- **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制，以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
 
-需要 JDK 17；Gradle Wrapper 为 8.8，Forge 构建版本为 47.4.10。首次构建需要网络。
+## 从源码构建
+
+需要 **JDK 17**，Gradle Wrapper 版本为 `8.8`。
+
+### 1. 准备本地编译依赖
+
+本仓库不分发第三方模组 `.jar`。请按 `build.gradle` 中的版本坐标，将对应文件放入项目根目录的 `libs/` 或 `compile_deps/` 文件夹：
+
+- `tacz-forge-1.20.1-1.2.0-hotfix.jar`
+- `lrtactical-forge-1.20.1-0.4.4.jar`
+- `oculus-1.8.0.jar`
+- `embeddium-0.3.31.jar`
+- `ysm-2.6.5.jar`
+- `luaj-core-3.0.8-figura.jar`
+- `luaj-jse-3.0.8-figura.jar`
+- `MixinExtras-0.3.6.jar`
+
+（`SimpleBedrockModel 2.6.2`、`JEI API`、`Accelerated Rendering` 与 `Mixin` 会由 Gradle 自动从远程仓库解析。）
+
+### 2. 执行构建
 
 Windows PowerShell：
 
 ```powershell
-./Get-Dependencies.ps1
-./gradlew.bat reobfJar
+.\gradlew.bat compileJava reobfJar --no-daemon
 ```
 
-其他平台：按 `dependencies.json` 下载依赖到 `libs/` 并校验 SHA256，然后执行 `sh ./gradlew reobfJar`。
+Linux / macOS：
 
-构建输出在 `build/libs/`；应使用经过 `reobfJar` 处理的产物。运行时按模组元数据安装 Forge、TaCZ 1.1.8 兼容版本及相关依赖，不保证兼容更旧的 API。
+```bash
+./gradlew compileJava reobfJar --no-daemon
+```
 
-特效材质使用中性配置键，例如 `spark_center`、`red_smoke`、`spark_streak`、`directional_spark`、`magnetic_field`、`radial_glow`、`boost_out`、`boost_core`、`boost_center`。不承诺非公开配置别名兼容性。
+构建产物位于 `build/libs/`，请使用经过 `reobfJar` 处理的 `.jar` 文件投入游戏运行。
 
-## 版本与源码对应
+## 许可协议
 
-本次公开的是 2026-10-07 整理的开发源码快照，未发布游戏内验收过的二进制版本。构建成功不代表全部运行场景已经验证，也不承诺特效没有性能成本。
-
-今后每次二进制发布应固定源码 commit/tag，同时提供对应源码、依赖版本及构建说明。不能将当前分支直接当作任意历史二进制的对应源码。
+本仓库代码采用 **GPL-3.0-only** 开源协议，完整条款见 [LICENSE.txt](LICENSE.txt)。保留原作者版权与贡献者声明（[CREDITS.txt](CREDITS.txt)），主要变更说明见 [MODIFICATIONS.md](MODIFICATIONS.md)，第三方依赖说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

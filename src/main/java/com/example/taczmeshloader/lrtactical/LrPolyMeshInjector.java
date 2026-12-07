@@ -1,14 +1,33 @@
 package com.example.taczmeshloader.lrtactical;
 
+import com.example.taczmeshloader.client.TmlTextureQuality;
+import com.example.taczmeshloader.core.PolyMesh;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.tacz.guns.client.resource.ClientAssetsManager;
 import com.tacz.guns.client.resource.pojo.model.BedrockModelPOJO;
 import com.tacz.guns.client.resource.pojo.model.BedrockVersion;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
+import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * LrDisplayInstanceMixin から呼ばれる静的ヘルパークラス。
@@ -18,12 +37,95 @@ import java.lang.reflect.Field;
  * ヘルパーロジックをMixinパッケージの外であるこのクラスに分離している。</p>
  */
 @OnlyIn(Dist.CLIENT)
+@Mod.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class LrPolyMeshInjector {
 
     private static final org.apache.logging.log4j.Logger LOG =
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader");
 
+    private static final ConcurrentHashMap<ResourceLocation, JsonObject> GEO_JSON_CACHE = new ConcurrentHashMap<>();
+
     private LrPolyMeshInjector() {}
+
+    @SubscribeEvent
+    public static void registerReloadListener(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener(new SimplePreparableReloadListener<Void>() {
+            @Override
+            protected Void prepare(ResourceManager resources, ProfilerFiller profiler) {
+                GEO_JSON_CACHE.clear();
+                PolyMesh.clearBakeCache();
+                var found = resources.listResources("geo_models", id -> {
+                    String path = id.getPath();
+                    return path.endsWith(".json")
+                            && (path.startsWith("geo_models/melee/") || path.startsWith("geo_models/throwable/"));
+                });
+                List<CompletableFuture<Void>> futures = new ArrayList<>(found.size());
+                for (var entry : found.entrySet()) {
+                    ResourceLocation id = entry.getKey();
+                    TmlTextureQuality.registerNamespace(id.getNamespace());
+                    futures.add(CompletableFuture.runAsync(() -> {
+                        try (var reader = new InputStreamReader(entry.getValue().open(), StandardCharsets.UTF_8)) {
+                            JsonObject obj = JsonParser.parseReader(reader).getAsJsonObject();
+                            GEO_JSON_CACHE.put(id, obj);
+                            prebakeGeoMeshes(obj);
+                        } catch (Exception ex) {
+                            LOG.warn("[MeshyLoader] Failed async geo prepare for {}", id, ex);
+                        }
+                    }, Util.backgroundExecutor()));
+                }
+                CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+                return null;
+            }
+
+            @Override
+            protected void apply(Void unused, ResourceManager resources, ProfilerFiller profiler) {
+                // Prepared asynchronously; LrPolyMeshModel reuses cached JsonObjects and baked PolyMesh buffers.
+            }
+        });
+    }
+
+    private static void prebakeGeoMeshes(JsonObject rawJson) {
+        try {
+            if (!rawJson.has("minecraft:geometry") || !rawJson.get("minecraft:geometry").isJsonArray()) return;
+            var geomArr = rawJson.getAsJsonArray("minecraft:geometry");
+            if (geomArr.isEmpty()) return;
+            JsonObject geo = geomArr.get(0).getAsJsonObject();
+            JsonObject desc = geo.has("description") && geo.get("description").isJsonObject()
+                    ? geo.getAsJsonObject("description") : null;
+            float texW = desc != null && desc.has("texture_width") ? desc.get("texture_width").getAsFloat() : 64f;
+            float texH = desc != null && desc.has("texture_height") ? desc.get("texture_height").getAsFloat() : 64f;
+            if (!geo.has("bones") || !geo.get("bones").isJsonArray()) return;
+            for (JsonElement boneEl : geo.getAsJsonArray("bones")) {
+                if (!boneEl.isJsonObject()) continue;
+                JsonObject bone = boneEl.getAsJsonObject();
+                if (!bone.has("poly_mesh") || !bone.get("poly_mesh").isJsonObject()) continue;
+                float[] pivot = new float[]{0f, 0f, 0f};
+                if (bone.has("pivot") && bone.get("pivot").isJsonArray()) {
+                    var p = bone.getAsJsonArray("pivot");
+                    if (p.size() >= 3) {
+                        pivot[0] = p.get(0).getAsFloat();
+                        pivot[1] = p.get(1).getAsFloat();
+                        pivot[2] = p.get(2).getAsFloat();
+                    }
+                }
+                new PolyMesh(bone.getAsJsonObject("poly_mesh"), texW, texH, pivot);
+            }
+        } catch (Throwable ignored) {
+            // Fall back cleanly if any exotic bone schema does not match standard pivot/texture rules.
+        }
+    }
+
+    public static JsonObject getOrParseGeoJson(ResourceLocation geoPath, ResourceManager resources) throws IOException {
+        TmlTextureQuality.registerNamespace(geoPath.getNamespace());
+        JsonObject cached = GEO_JSON_CACHE.get(geoPath);
+        if (cached != null) return cached;
+        var resource = resources.getResource(geoPath).orElseThrow();
+        try (var reader = new InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
+            JsonObject parsed = JsonParser.parseReader(reader).getAsJsonObject();
+            JsonObject raced = GEO_JSON_CACHE.putIfAbsent(geoPath, parsed);
+            return raced != null ? raced : parsed;
+        }
+    }
 
     /**
      * DisplayInstance の model フィールドを LrPolyMeshModel に差し替える。
@@ -64,6 +166,9 @@ public final class LrPolyMeshInjector {
         ResourceLocation texture = rawTexLocation == null ? null
                 : new ResourceLocation(rawTexLocation.getNamespace(),
                                        "textures/" + rawTexLocation.getPath() + ".png");
+
+        if (texture != null) TmlTextureQuality.registerNamespace(texture.getNamespace());
+        TmlTextureQuality.registerNamespace(geoPath.getNamespace());
 
         LrPolyMeshModel polyModel = new LrPolyMeshModel(modelPOJO, version);
         polyModel.loadPolyMesh(geoPath, texture);

@@ -10,6 +10,7 @@
     {"name": "MaterialOperation", "type": "int", "count": 1, "values": [0]},
     {"name": "TextureScale", "type": "float", "count": 1, "values": [1]},
     {"name": "TexturePower", "type": "float", "count": 1, "values": [1]},
-    {"name": "TextureSrgb", "type": "int", "count": 1, "values": [0]}
+    {"name": "TextureSrgb", "type": "int", "count": 1, "values": [0]},
+    {"name": "LdrOutput", "type": "int", "count": 1, "values": [1]}
   ]
 }

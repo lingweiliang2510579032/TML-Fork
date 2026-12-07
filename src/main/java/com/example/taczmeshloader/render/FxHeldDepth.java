@@ -47,6 +47,7 @@ public final class FxHeldDepth {
         if (!FxDiagnostics.particlesEnabled() || weight <= 0 || !Float.isFinite(fovScale) || fovScale <= 0) return;
         Minecraft mc = Minecraft.getInstance();
         if (!input.validLocalOwner(mc) || ScreenRenderTracker.isRenderingScreen()) return;
+        int timerTok = GpuStageTimer.push(GpuStageTimer.Stage.SCENE_CAP);
         int oldDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int oldRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int oldTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -103,10 +104,11 @@ public final class FxHeldDepth {
         } finally {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oldRead);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, oldDraw);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, oldTexture);
+            SurfaceGlState.safeBindTexture2D(oldTexture);
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, oldRenderbuffer);
             GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, oldUnpack);
             if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GpuStageTimer.pop(timerTok);
         }
     }
 
@@ -167,9 +169,9 @@ public final class FxHeldDepth {
         if (!savedSampler) return;
         int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager._activeTexture(GL13.GL_TEXTURE6);
-        GlStateManager._bindTexture(oldTexture6);
-        GL33.glBindSampler(6, oldSampler6);
-        RenderSystem.setShaderTexture(6, oldLogical6);
+        SurfaceGlState.safeBindTexture2DState(oldTexture6);
+        GL33.glBindSampler(6, (oldSampler6 > 0 && GL33.glIsSampler(oldSampler6)) ? oldSampler6 : 0);
+        RenderSystem.setShaderTexture(6, (oldLogical6 > 0 && GL11.glIsTexture(oldLogical6)) ? oldLogical6 : 0);
         GlStateManager._activeTexture(active);
         savedSampler = false;
     }

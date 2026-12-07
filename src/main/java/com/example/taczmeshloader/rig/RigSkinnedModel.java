@@ -1,58 +1,42 @@
 package com.example.taczmeshloader.rig;
 
+import com.example.taczmeshloader.render.SmoothMeshRenderTypes;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
-import org.joml.Quaternionf;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 
 import javax.annotation.Nullable;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * rig 真蒙皮渲染：网格顶点来自 tacz.blend 原对象，权重来自原顶点组，
- * 每帧按 rig 骨架逐骨做线性混合蒙皮。
+ * 每帧按 rig 骨架逐骨做线性混合蒙皮（O(1) 骨索引查找、权重归一化校验、
+ * 多轨混合与 crossfade，以及纯 TRIANGLES 提交）。
  */
 public class RigSkinnedModel {
 
-    private static class Track {
-        float[] times;
-        float[] px, py, pz;
-        float[] qx, qy, qz, qw;
-    }
+    private final RigPoseModel.RigPoseEvaluator evaluator = new RigPoseModel.RigPoseEvaluator();
 
-    private static class Action {
-        float[] times;
-        Map<String, Track> tracks = new LinkedHashMap<>();
-    }
-
-    private static class PoseBone {
-        String name;
-        float originX, originY, originZ;
-        float tx, ty, tz;
-        Quaternionf quat = new Quaternionf();
-        Track track;
-        float r00, r01, r02, r10, r11, r12, r20, r21, r22;
-    }
-
-    private final Map<String, Action> actions = new HashMap<>();
-    private final Map<String, PoseBone> bones = new LinkedHashMap<>();
-
-    private float[] restX, restY, restZ;
-    private float[] uvU, uvV;
-    private int[] influenceCount;
-    private int[][] influenceBone;
-    private float[][] influenceWeight;
-    private float[] skinX, skinY, skinZ;
+    private float[] restX = new float[0], restY = new float[0], restZ = new float[0];
+    @Nullable private float[] restNX, restNY, restNZ;
+    private float[] uvU = new float[0], uvV = new float[0];
+    private int[] influenceCount = new int[0];
+    private int[][] influenceBone = new int[0][];
+    private float[][] influenceWeight = new float[0][];
+    private float[] skinX = new float[0], skinY = new float[0], skinZ = new float[0];
+    @Nullable private float[] skinNX, skinNY, skinNZ;
 
     public void load(ResourceLocation meshLocation, ResourceLocation rigLocation) throws Exception {
         Minecraft mc = Minecraft.getInstance();
@@ -68,212 +52,374 @@ public class RigSkinnedModel {
                 StandardCharsets.UTF_8)) {
             rig = JsonParser.parseReader(reader).getAsJsonObject();
         }
+        loadFromJson(mesh, rig);
+    }
 
-        JsonArray names = mesh.getAsJsonArray("bones");
-        JsonArray origins = mesh.getAsJsonArray("origins");
-        for (int i = 0; i < names.size(); i++) {
-            PoseBone b = new PoseBone();
-            b.name = names.get(i).getAsString();
-            JsonArray o = origins.get(i).getAsJsonArray();
-            b.originX = o.get(0).getAsFloat();
-            b.originY = o.get(1).getAsFloat();
-            b.originZ = o.get(2).getAsFloat();
-            b.tx = b.originX;
-            b.ty = b.originY;
-            b.tz = b.originZ;
-            bones.put(b.name, b);
+    /**
+     * Loads skinned mesh and rig actions from parsed JSON objects (also usable offline in tests).
+     */
+    public void loadFromJson(JsonObject mesh, @Nullable JsonObject rig) {
+        evaluator.actions.clear();
+        evaluator.boneList.clear();
+        evaluator.boneByName.clear();
+        evaluator.boneIndexByName.clear();
+
+        JsonArray names = mesh != null ? mesh.getAsJsonArray("bones") : null;
+        JsonArray origins = mesh != null ? mesh.getAsJsonArray("origins") : null;
+        int boneCount = names != null ? names.size() : 0;
+        for (int i = 0; i < boneCount; i++) {
+            String boneName = names.get(i).getAsString();
+            RigPoseModel.BoneState b = evaluator.addOrGetBone(boneName);
+            if (origins != null && i < origins.size() && origins.get(i).isJsonArray()) {
+                JsonArray o = origins.get(i).getAsJsonArray();
+                if (o.size() >= 3) {
+                    b.baseX = b.px = finiteOr(o.get(0).getAsFloat(), 0f);
+                    b.baseY = b.py = finiteOr(o.get(1).getAsFloat(), 0f);
+                    b.baseZ = b.pz = finiteOr(o.get(2).getAsFloat(), 0f);
+                }
+            }
         }
+        evaluator.finalizeBones();
 
-        JsonArray verts = mesh.getAsJsonArray("verts");
-        int n = verts.size();
-        restX = new float[n]; restY = new float[n]; restZ = new float[n];
-        uvU = new float[n]; uvV = new float[n];
+        JsonArray verts = mesh != null ? mesh.getAsJsonArray("verts") : null;
+        int n = verts != null ? verts.size() : 0;
+        restX = new float[n];
+        restY = new float[n];
+        restZ = new float[n];
+        uvU = new float[n];
+        uvV = new float[n];
         influenceCount = new int[n];
         influenceBone = new int[n][];
         influenceWeight = new float[n][];
-        skinX = new float[n]; skinY = new float[n]; skinZ = new float[n];
+        skinX = new float[n];
+        skinY = new float[n];
+        skinZ = new float[n];
+
+        boolean hasVertexNormals = n > 0 && verts.get(0).isJsonObject() && verts.get(0).getAsJsonObject().has("n");
+        if (hasVertexNormals) {
+            restNX = new float[n];
+            restNY = new float[n];
+            restNZ = new float[n];
+            skinNX = new float[n];
+            skinNY = new float[n];
+            skinNZ = new float[n];
+        } else {
+            restNX = restNY = restNZ = null;
+            skinNX = skinNY = skinNZ = null;
+        }
+
+        int[] tmpBoneBuf = new int[Math.max(1, Math.min(boneCount, 16))];
+        float[] tmpWeightBuf = new float[Math.max(1, Math.min(boneCount, 16))];
+
         for (int i = 0; i < n; i++) {
             JsonObject v = verts.get(i).getAsJsonObject();
             JsonArray p = v.getAsJsonArray("p");
-            restX[i] = p.get(0).getAsFloat();
-            restY[i] = p.get(1).getAsFloat();
-            restZ[i] = p.get(2).getAsFloat();
+            if (p != null && p.size() >= 3) {
+                restX[i] = finiteOr(p.get(0).getAsFloat(), 0f);
+                restY[i] = finiteOr(p.get(1).getAsFloat(), 0f);
+                restZ[i] = finiteOr(p.get(2).getAsFloat(), 0f);
+            }
+            if (hasVertexNormals) {
+                JsonArray na = v.getAsJsonArray("n");
+                if (na != null && na.size() >= 3) {
+                    float nx = finiteOr(na.get(0).getAsFloat(), 0f);
+                    float ny = finiteOr(na.get(1).getAsFloat(), 1f);
+                    float nz = finiteOr(na.get(2).getAsFloat(), 0f);
+                    float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (len > 1e-6f) {
+                        restNX[i] = nx / len;
+                        restNY[i] = ny / len;
+                        restNZ[i] = nz / len;
+                    } else {
+                        restNX[i] = 0f;
+                        restNY[i] = 1f;
+                        restNZ[i] = 0f;
+                    }
+                } else {
+                    restNX[i] = 0f;
+                    restNY[i] = 1f;
+                    restNZ[i] = 0f;
+                }
+            }
             JsonArray uv = v.getAsJsonArray("uv");
-            uvU[i] = uv.get(0).getAsFloat();
-            uvV[i] = uv.get(1).getAsFloat();
-            JsonArray w = v.getAsJsonArray("w");
-            int cnt = w.size();
-            influenceCount[i] = cnt;
-            influenceBone[i] = new int[cnt];
-            influenceWeight[i] = new float[cnt];
-            for (int j = 0; j < cnt; j++) {
-                JsonArray inf = w.get(j).getAsJsonArray();
-                influenceBone[i][j] = inf.get(0).getAsInt();
-                influenceWeight[i][j] = inf.get(1).getAsFloat();
+            if (uv != null && uv.size() >= 2) {
+                uvU[i] = finiteOr(uv.get(0).getAsFloat(), 0f);
+                uvV[i] = finiteOr(uv.get(1).getAsFloat(), 0f);
             }
-        }
 
-        parseActions(rig.getAsJsonObject("actions"));
-    }
-
-    private void parseActions(JsonObject actionsJson) {
-        if (actionsJson == null) return;
-        for (String actionName : actionsJson.keySet()) {
-            JsonObject aObj = actionsJson.getAsJsonObject(actionName);
-            Action action = new Action();
-            action.times = floats(aObj.getAsJsonArray("times"));
-            JsonObject tracks = aObj.getAsJsonObject("tracks");
-            for (String boneName : tracks.keySet()) {
-                JsonObject tObj = tracks.getAsJsonObject(boneName);
-                Track track = new Track();
-                track.times = action.times;
-                track.px = splitAxis(tObj.getAsJsonArray("pos"), 0, 3);
-                track.py = splitAxis(tObj.getAsJsonArray("pos"), 1, 3);
-                track.pz = splitAxis(tObj.getAsJsonArray("pos"), 2, 3);
-                track.qw = splitAxis(tObj.getAsJsonArray("quat"), 0, 4);
-                track.qx = splitAxis(tObj.getAsJsonArray("quat"), 1, 4);
-                track.qy = splitAxis(tObj.getAsJsonArray("quat"), 2, 4);
-                track.qz = splitAxis(tObj.getAsJsonArray("quat"), 3, 4);
-                PoseBone b = bones.get(boneName);
-                if (b != null) b.track = track;
-                action.tracks.put(boneName, track);
+            JsonArray wArr = v.getAsJsonArray("w");
+            int rawCnt = wArr != null ? wArr.size() : 0;
+            if (rawCnt > tmpBoneBuf.length) {
+                tmpBoneBuf = new int[rawCnt];
+                tmpWeightBuf = new float[rawCnt];
             }
-            actions.put(actionName, action);
-        }
-    }
+            int validCnt = 0;
+            float weightSum = 0f;
+            for (int j = 0; j < rawCnt; j++) {
+                JsonElement infEl = wArr.get(j);
+                if (infEl == null || !infEl.isJsonArray()) continue;
+                JsonArray inf = infEl.getAsJsonArray();
+                if (inf.size() < 2) continue;
 
-    private static float[] floats(JsonArray arr) {
-        float[] out = new float[arr.size()];
-        for (int i = 0; i < out.length; i++) out[i] = arr.get(i).getAsFloat();
-        return out;
-    }
+                int boneIdx = resolveBoneIndex(inf.get(0), boneCount);
+                if (boneIdx < 0 || boneIdx >= boneCount) continue;
 
-    private static float[] splitAxis(JsonArray arr, int axis, int dim) {
-        float[] out = new float[arr.size()];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = arr.get(i).getAsJsonArray().get(axis).getAsFloat();
-        }
-        return out;
-    }
+                float rawWeight = inf.get(1).getAsFloat();
+                if (!Float.isFinite(rawWeight) || rawWeight <= 0f) continue;
+                float clamped = Math.min(1f, rawWeight);
 
-    public void update(@Nullable String actionName, float progress) {
-        Action action = actionName == null ? null : actions.get(actionName);
-        for (PoseBone b : bones.values()) {
-            b.quat.identity();
-            b.tx = b.originX;
-            b.ty = b.originY;
-            b.tz = b.originZ;
-            b.track = action != null ? action.tracks.get(b.name) : null;
-            if (b.track == null) {
-                setRotation(b, 0, 0, 0, 1);
-                continue;
+                tmpBoneBuf[validCnt] = boneIdx;
+                tmpWeightBuf[validCnt] = clamped;
+                weightSum += clamped;
+                validCnt++;
             }
-            Track t = b.track;
-            if (t.times.length == 0) {
-                setRotation(b, 0, 0, 0, 1);
-                continue;
-            }
-            int n = t.times.length;
-            if (progress <= t.times[0]) {
-                applyFrame(b, 0);
-            } else if (progress >= t.times[n - 1]) {
-                applyFrame(b, n - 1);
+
+            if (validCnt > 0 && weightSum > 1e-6f) {
+                influenceCount[i] = validCnt;
+                influenceBone[i] = new int[validCnt];
+                influenceWeight[i] = new float[validCnt];
+                float invSum = 1f / weightSum;
+                for (int j = 0; j < validCnt; j++) {
+                    influenceBone[i][j] = tmpBoneBuf[j];
+                    influenceWeight[i][j] = tmpWeightBuf[j] * invSum;
+                }
             } else {
-                int idx = 0;
-                while (idx + 1 < n && t.times[idx + 1] < progress) idx++;
-                int j = Math.min(idx + 1, n - 1);
-                float a = (t.times[j] <= t.times[idx]) ? 0 : (progress - t.times[idx]) / (t.times[j] - t.times[idx]);
-                b.tx = b.originX + lerp(t.px[idx], t.px[j], a);
-                b.ty = b.originY + lerp(t.py[idx], t.py[j], a);
-                b.tz = b.originZ + lerp(t.pz[idx], t.pz[j], a);
-                Quaternionf q0 = new Quaternionf(t.qx[idx], t.qy[idx], t.qz[idx], t.qw[idx]);
-                Quaternionf q1 = new Quaternionf(t.qx[j], t.qy[j], t.qz[j], t.qw[j]);
-                q0.slerp(q1, a);
-                setRotation(b, q0.x, q0.y, q0.z, q0.w);
+                influenceCount[i] = 0;
+                influenceBone[i] = new int[0];
+                influenceWeight[i] = new float[0];
             }
         }
+
+        if (rig != null) {
+            evaluator.parseActions(rig.getAsJsonObject("actions"), false);
+        }
+        evaluator.resetUninitializedRest();
         skin();
     }
 
-    private void applyFrame(PoseBone b, int i) {
-        Track t = b.track;
-        b.tx = b.originX + t.px[i];
-        b.ty = b.originY + t.py[i];
-        b.tz = b.originZ + t.pz[i];
-        setRotation(b, t.qx[i], t.qy[i], t.qz[i], t.qw[i]);
+    private int resolveBoneIndex(JsonElement elem, int boneCount) {
+        if (elem == null || !elem.isJsonPrimitive()) return -1;
+        var prim = elem.getAsJsonPrimitive();
+        if (prim.isNumber()) {
+            int idx = prim.getAsInt();
+            return (idx >= 0 && idx < boneCount) ? idx : -1;
+        }
+        if (prim.isString()) {
+            Integer idx = evaluator.boneIndexByName.get(prim.getAsString());
+            return idx != null ? idx : -1;
+        }
+        return -1;
     }
 
-    private static float lerp(float a, float b, float f) {
-        return a + (b - a) * f;
+    public void setCrossfadeSeconds(float crossfadeSec) {
+        evaluator.crossfadeSec = Float.isFinite(crossfadeSec) ? Math.max(0f, crossfadeSec) : 0f;
     }
 
-    private void setRotation(PoseBone b, float x, float y, float z, float w) {
-        b.quat.set(x, y, z, w).normalize();
-        x = b.quat.x; y = b.quat.y; z = b.quat.z; w = b.quat.w;
-        float xx = x * x, yy = y * y, zz = z * z;
-        float xy = x * y, xz = x * z, yz = y * z;
-        float wx = w * x, wy = w * y, wz = w * z;
-        b.r00 = 1 - 2 * (yy + zz); b.r01 = 2 * (xy - wz); b.r02 = 2 * (xz + wy);
-        b.r10 = 2 * (xy + wz); b.r11 = 1 - 2 * (xx + zz); b.r12 = 2 * (yz - wx);
-        b.r20 = 2 * (xz - wy); b.r21 = 2 * (yz + wx); b.r22 = 1 - 2 * (xx + yy);
+    public float getCrossfadeSeconds() {
+        return evaluator.crossfadeSec;
+    }
+
+    public boolean isCrossfading() {
+        return evaluator.isCrossfading();
+    }
+
+    public void setIdentity() {
+        evaluator.setIdentity();
+        skin();
+    }
+
+    public int getBoneCount() {
+        return evaluator.bones.length;
+    }
+
+    public int getVertexCount() {
+        return restX.length;
+    }
+
+    @Nullable
+    public RigPoseModel.BoneState getBoneState(String name) {
+        return evaluator.boneByName.get(name);
+    }
+
+    public boolean copyBoneTransform(String boneName, Matrix4f dest) {
+        RigPoseModel.BoneState b = evaluator.boneByName.get(boneName);
+        if (b == null || dest == null) return false;
+        dest.identity()
+                .translate(b.px, b.py, b.pz)
+                .rotate(b.quat)
+                .scale(b.sx, b.sy, b.sz);
+        return true;
+    }
+
+    public void update(@Nullable String actionName, float progress) {
+        update(actionName, progress, evaluator.computeAutoDtSec());
+    }
+
+    public void update(@Nullable String actionName, float progress, float dtSec) {
+        evaluator.updateSingle(actionName, progress, dtSec, false);
+        skin();
+    }
+
+    public void updateTracks(@Nullable List<RigPoseModel.TrackLayer> layers) {
+        updateTracks(layers, evaluator.computeAutoDtSec(), false);
+    }
+
+    public void updateTracks(@Nullable List<RigPoseModel.TrackLayer> layers, float dtSec, boolean forceCrossfade) {
+        evaluator.updateTracks(layers, dtSec, forceCrossfade);
+        skin();
     }
 
     private void skin() {
-        for (int i = 0; i < restX.length; i++) {
-            float sx = 0, sy = 0, sz = 0;
-            for (int j = 0; j < influenceCount[i]; j++) {
-                PoseBone b = getBone(influenceBone[i][j]);
-                if (b == null) continue;
-                float dx = restX[i] - b.originX;
-                float dy = restY[i] - b.originY;
-                float dz = restZ[i] - b.originZ;
-                float rx = b.r00 * dx + b.r01 * dy + b.r02 * dz;
-                float ry = b.r10 * dx + b.r11 * dy + b.r12 * dz;
-                float rz = b.r20 * dx + b.r21 * dy + b.r22 * dz;
-                float w = influenceWeight[i][j];
-                sx += w * (rx + b.tx);
-                sy += w * (ry + b.ty);
-                sz += w * (rz + b.tz);
+        RigPoseModel.BoneState[] boneArray = evaluator.bones;
+        for (int b = 0; b < boneArray.length; b++) {
+            boneArray[b].updateSkinMatrix();
+        }
+
+        int vertCount = restX.length;
+        boolean hasVertNormals = restNX != null && skinNX != null;
+        for (int i = 0; i < vertCount; i++) {
+            int infCnt = influenceCount[i];
+            if (infCnt <= 0 || boneArray.length == 0) {
+                skinX[i] = restX[i];
+                skinY[i] = restY[i];
+                skinZ[i] = restZ[i];
+                if (hasVertNormals) {
+                    skinNX[i] = restNX[i];
+                    skinNY[i] = restNY[i];
+                    skinNZ[i] = restNZ[i];
+                }
+                continue;
             }
-            skinX[i] = sx;
-            skinY[i] = sy;
-            skinZ[i] = sz;
+
+            float sx = 0f, sy = 0f, sz = 0f;
+            float snx = 0f, sny = 0f, snz = 0f;
+            float wSum = 0f;
+            int[] bonesForVert = influenceBone[i];
+            float[] weightsForVert = influenceWeight[i];
+            float rx0 = restX[i], ry0 = restY[i], rz0 = restZ[i];
+            float rnx0 = hasVertNormals ? restNX[i] : 0f;
+            float rny0 = hasVertNormals ? restNY[i] : 0f;
+            float rnz0 = hasVertNormals ? restNZ[i] : 0f;
+
+            for (int j = 0; j < infCnt; j++) {
+                int bIdx = bonesForVert[j];
+                if (bIdx < 0 || bIdx >= boneArray.length) continue;
+                float w = weightsForVert[j];
+                if (w <= 0f) continue;
+
+                RigPoseModel.BoneState b = boneArray[bIdx];
+                float dx = rx0 - b.baseX;
+                float dy = ry0 - b.baseY;
+                float dz = rz0 - b.baseZ;
+                float tx = b.r00 * dx + b.r01 * dy + b.r02 * dz + b.px;
+                float ty = b.r10 * dx + b.r11 * dy + b.r12 * dz + b.py;
+                float tz = b.r20 * dx + b.r21 * dy + b.r22 * dz + b.pz;
+                sx += w * tx;
+                sy += w * ty;
+                sz += w * tz;
+                if (hasVertNormals) {
+                    snx += w * (b.r00 * rnx0 + b.r01 * rny0 + b.r02 * rnz0);
+                    sny += w * (b.r10 * rnx0 + b.r11 * rny0 + b.r12 * rnz0);
+                    snz += w * (b.r20 * rnx0 + b.r21 * rny0 + b.r22 * rnz0);
+                }
+                wSum += w;
+            }
+
+            if (wSum <= 1e-6f) {
+                skinX[i] = rx0;
+                skinY[i] = ry0;
+                skinZ[i] = rz0;
+                if (hasVertNormals) {
+                    skinNX[i] = rnx0;
+                    skinNY[i] = rny0;
+                    skinNZ[i] = rnz0;
+                }
+            } else {
+                if (Math.abs(wSum - 1f) > 1e-4f) {
+                    float inv = 1f / wSum;
+                    sx *= inv;
+                    sy *= inv;
+                    sz *= inv;
+                }
+                skinX[i] = sx;
+                skinY[i] = sy;
+                skinZ[i] = sz;
+                if (hasVertNormals) {
+                    float nLen = (float) Math.sqrt(snx * snx + sny * sny + snz * snz);
+                    if (nLen > 1e-6f) {
+                        skinNX[i] = snx / nLen;
+                        skinNY[i] = sny / nLen;
+                        skinNZ[i] = snz / nLen;
+                    } else {
+                        skinNX[i] = 0f;
+                        skinNY[i] = 1f;
+                        skinNZ[i] = 0f;
+                    }
+                }
+            }
         }
     }
 
-    private PoseBone getBone(int idx) {
-        int i = 0;
-        for (PoseBone b : bones.values()) {
-            if (i++ == idx) return b;
-        }
-        return null;
+    /**
+     * Renders using a pure {@code TRIANGLES} cutout RenderType ({@link SmoothMeshRenderTypes#cutout}).
+     */
+    public void render(PoseStack ps, MultiBufferSource buffer, ResourceLocation texture, int light, int overlay) {
+        render(ps, buffer, SmoothMeshRenderTypes.cutout(texture), light, overlay);
     }
 
-    public void render(PoseStack ps, MultiBufferSource buffer,
-                       net.minecraft.client.renderer.RenderType renderType,
-                       int light, int overlay) {
-        var consumer = buffer.getBuffer(renderType);
-        var pose = ps.last().pose();
-        var normalPose = ps.last().normal();
-        for (int i = 0; i < skinX.length; i += 3) {
-            float ax = skinX[i], ay = skinY[i], az = skinZ[i];
-            float bx = skinX[i+1], by = skinY[i+1], bz = skinZ[i+1];
-            float cx = skinX[i+2], cy = skinY[i+2], cz = skinZ[i+2];
-            float ux = bx-ax, uy = by-ay, uz = bz-az;
-            float vx = cx-ax, vy = cy-ay, vz = cz-az;
-            float nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
-            float len = (float) Math.sqrt(nx*nx+ny*ny+nz*nz);
-            if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; }
-            emit(consumer, pose, normalPose, i, light, overlay, nx, ny, nz);
-            emit(consumer, pose, normalPose, i+1, light, overlay, nx, ny, nz);
-            emit(consumer, pose, normalPose, i+2, light, overlay, nx, ny, nz);
+    /**
+     * Submits skinned triangles cleanly: 3 vertices per triangle for {@code TRIANGLES} modes
+     * (never emits degenerate 4th-vertex quads under triangle modes), and pads to 4 vertices
+     * only if the caller explicitly supplies a {@code QUADS} RenderType.
+     */
+    public void render(PoseStack ps, MultiBufferSource buffer, RenderType renderType, int light, int overlay) {
+        if (ps == null || buffer == null || renderType == null || skinX.length < 3) return;
+        VertexConsumer consumer = buffer.getBuffer(renderType);
+        Matrix4f pose = ps.last().pose();
+        Matrix3f normalPose = ps.last().normal();
+        boolean quadMode = renderType.mode() == VertexFormat.Mode.QUADS;
+        boolean hasVertNormals = skinNX != null;
+
+        int triLimit = (skinX.length / 3) * 3;
+        for (int i = 0; i < triLimit; i += 3) {
+            if (hasVertNormals) {
+                emit(consumer, pose, normalPose, i, light, overlay, skinNX[i], skinNY[i], skinNZ[i]);
+                emit(consumer, pose, normalPose, i + 1, light, overlay, skinNX[i + 1], skinNY[i + 1], skinNZ[i + 1]);
+                emit(consumer, pose, normalPose, i + 2, light, overlay, skinNX[i + 2], skinNY[i + 2], skinNZ[i + 2]);
+                if (quadMode) {
+                    emit(consumer, pose, normalPose, i + 2, light, overlay, skinNX[i + 2], skinNY[i + 2], skinNZ[i + 2]);
+                }
+            } else {
+                float ax = skinX[i], ay = skinY[i], az = skinZ[i];
+                float bx = skinX[i + 1], by = skinY[i + 1], bz = skinZ[i + 1];
+                float cx = skinX[i + 2], cy = skinY[i + 2], cz = skinZ[i + 2];
+                float ux = bx - ax, uy = by - ay, uz = bz - az;
+                float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                float nx = uy * vz - uz * vy;
+                float ny = uz * vx - ux * vz;
+                float nz = ux * vy - uy * vx;
+                float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (len > 1e-6f) {
+                    nx /= len;
+                    ny /= len;
+                    nz /= len;
+                } else {
+                    nx = 0f;
+                    ny = 1f;
+                    nz = 0f;
+                }
+                emit(consumer, pose, normalPose, i, light, overlay, nx, ny, nz);
+                emit(consumer, pose, normalPose, i + 1, light, overlay, nx, ny, nz);
+                emit(consumer, pose, normalPose, i + 2, light, overlay, nx, ny, nz);
+                if (quadMode) {
+                    emit(consumer, pose, normalPose, i + 2, light, overlay, nx, ny, nz);
+                }
+            }
         }
     }
 
-    private void emit(com.mojang.blaze3d.vertex.VertexConsumer consumer,
-                      org.joml.Matrix4f pose, org.joml.Matrix3f normalPose,
-                      int i, int light, int overlay,
-                      float nx, float ny, float nz) {
+    private void emit(VertexConsumer consumer, Matrix4f pose, Matrix3f normalPose,
+                      int i, int light, int overlay, float nx, float ny, float nz) {
         consumer.vertex(pose, skinX[i], skinY[i], skinZ[i])
                 .color(1f, 1f, 1f, 1f)
                 .uv(uvU[i], uvV[i])
@@ -282,4 +428,13 @@ public class RigSkinnedModel {
                 .normal(normalPose, nx, ny, nz)
                 .endVertex();
     }
+
+    private static float finiteOr(float v, float fallback) {
+        return Float.isFinite(v) ? v : fallback;
+    }
+
+    // Read-only coordinate helpers for verification & tests
+    float getSkinnedX(int index) { return skinX[index]; }
+    float getSkinnedY(int index) { return skinY[index]; }
+    float getSkinnedZ(int index) { return skinZ[index]; }
 }

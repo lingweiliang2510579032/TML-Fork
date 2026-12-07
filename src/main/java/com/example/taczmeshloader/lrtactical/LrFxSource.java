@@ -33,6 +33,7 @@ public final class LrFxSource implements FxParticleSource {
     private final String skinKey;
     private final boolean heldDepthOcclusion;
     private final boolean heldProjectionMatch;
+    private final boolean fxWorldOcclusion;
     private final Matrix4f heldToWorld = new Matrix4f(), projectionScratch = new Matrix4f();
     private final Matrix4f worldProjection = new Matrix4f(), worldView = new Matrix4f(), handView = new Matrix4f();
     private final Matrix4f handProjection = new Matrix4f();
@@ -54,6 +55,7 @@ public final class LrFxSource implements FxParticleSource {
         skinKey = extras.has("skin_nbt_key") ? extras.get("skin_nbt_key").getAsString() : "MeshSkin";
         heldDepthOcclusion = !extras.has("held_depth_occlusion") || extras.get("held_depth_occlusion").getAsBoolean();
         heldProjectionMatch = extras.has("held_projection_match") && extras.get("held_projection_match").getAsBoolean();
+        fxWorldOcclusion = !extras.has("fx_world_occlusion") || extras.get("fx_world_occlusion").getAsBoolean();
         List<GunConfig.FxEmitter> emitters = GunConfig.parse(extras).fxEmitters;
         Set<String> ids = new LinkedHashSet<>();
         ids.add("base");
@@ -128,7 +130,7 @@ public final class LrFxSource implements FxParticleSource {
         // Keep the legacy inspect weight only for packs that have not opted into this path.
         float normalWeight = hasHeld && heldProjectionMatch ? 1f : depthWeight;
         normalPoseWeight = normalWeight;
-        com.example.taczmeshloader.render.FxPreHandDepth.request(this, heldProjectionMatch && normalWeight > 0f);
+        com.example.taczmeshloader.render.FxPreHandDepth.request(this, heldProjectionMatch && normalWeight > 0f, fxWorldOcclusion);
         matchedProjection = false;
         matchedProjectionFrame = -1;
         handProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
@@ -152,10 +154,10 @@ public final class LrFxSource implements FxParticleSource {
         long now = System.nanoTime();
         float dt = heldDepthLastNs == 0 ? 0f : Math.min(.15f, (now-heldDepthLastNs)/1e9f);
         heldDepthLastNs = now;
-        var display = LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
+        var stateMachine = stateMachine();
         boolean inspecting = false;
-        if (display != null && display.getModel() == model && display.getStateMachine() != null) {
-            var controller = display.getStateMachine().getAnimationController();
+        if (stateMachine != null) {
+            var controller = stateMachine.getAnimationController();
             for (int i=0; i<animations.length; i++) {
                 var runner = controller.getAnimation(i);
                 // Both sides of a transition can still contribute to the rendered pose.
@@ -168,6 +170,14 @@ public final class LrFxSource implements FxParticleSource {
         return heldDepthWeight;
     }
 
+    private com.tacz.guns.api.client.animation.statemachine.LuaAnimationStateMachine<?> stateMachine() {
+        var melee = LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
+        if (melee != null && melee.getModel() == model) return melee.getStateMachine();
+        var throwable = LrTacticalAPI.getThrowableDisplay(stack).orElse(null);
+        if (throwable != null && throwable.getModel() == model) return throwable.getStateMachine();
+        return null;
+    }
+
     private static boolean inspectPose(ObjectAnimationRunner runner) {
         return runner != null && (!runner.isStopped() || runner.isTransitioning()) && runner.getAnimation().name.startsWith("inspect");
     }
@@ -177,8 +187,7 @@ public final class LrFxSource implements FxParticleSource {
                 || mc.getCameraEntity() != mc.player || !mc.options.getCameraType().isFirstPerson()
                 || (!hasHeld && !allowTransientFx(mc)) || stack.isEmpty()
                 || RenderedHand.stack() != stack || selected(stack) != active || active.isEmpty()) return false;
-        var display = LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
-        return display != null && display.getModel() == model;
+        return stateMachine() != null;
     }
 
     @Override public Object ownershipToken() { return stack; }
@@ -201,9 +210,9 @@ public final class LrFxSource implements FxParticleSource {
 
     private void sampleAnimations(boolean applySkinBlocks) {
         Arrays.fill(animations, null);
-        var display = LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
-        if (display == null || display.getModel() != model || display.getStateMachine() == null) return;
-        var controller = display.getStateMachine().getAnimationController();
+        var stateMachine = stateMachine();
+        if (stateMachine == null) return;
+        var controller = stateMachine.getAnimationController();
         for (int i = 0; i < animations.length; i++) {
             var runner = controller.getAnimation(i);
             if (runner != null && runner.getTransitionTo() != null) runner = runner.getTransitionTo();

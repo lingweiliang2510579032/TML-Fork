@@ -31,7 +31,7 @@ void main() {
     vec3 n=normalize(normalView);
     vec3 dp1=dFdx(positionView),dp2=dFdy(positionView);
     vec2 dt1=dFdx(uv),dt2=dFdy(uv);
-    // UV V is inverted by the existing source-to-Bedrock loader; derive orientation from actual UVs.
+    // UV V is inverted by the bedrock poly_mesh loader; derive orientation from actual UVs.
     vec3 q1=cross(dp2,n),q2=cross(n,dp1);
     vec3 tangent=q1*dt1.x+q2*dt2.x, bitangent=q1*dt1.y+q2*dt2.y;
     float tangentScale=inversesqrt(max(max(dot(tangent,tangent),dot(bitangent,bitangent)),1e-12));
@@ -65,7 +65,7 @@ void main() {
         // Explicit blue-skin adapter only: retain nonemissive PBR and other skins verbatim.
         // Source EM.B supplies a continuous highlight mask; source RGB/global stay unchanged.
         float bladeHighlight=smoothstep(0.03,0.35,em.b);
-        // Narkowicz 2016 per-channel filmic fit (CC0/MIT), not a claim of source exposure.
+        // Narkowicz 2016 per-channel filmic fit (CC0/MIT), not a claim of source engine exposure.
         vec3 shoulder=clamp((hdr*(2.51*hdr+0.03))/(hdr*(2.43*hdr+0.59)+0.14),0.0,1.0);
         mapped=mix(mapped,shoulder,bladeHighlight);
     }

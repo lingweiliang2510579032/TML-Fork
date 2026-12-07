@@ -5,6 +5,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * 拦截 TaCZ 的"瞄准键按下"（默认鼠标右键）：
@@ -14,16 +15,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 于是同一个键就是「开镜 → 切倍率 → 关镜」。用长按的玩家或关掉开关时，这里什么都不做，
  * TaCZ 行为完全不变。</p>
  *
- * <p>★ {@code require = 0}：TaCZ 若改名/重构 {@code onAimPress}，注入静默失效（功能自动停用），
- * 不会抛 Mixin 错误。</p>
+ * <p>★ 显式描述符 + {@code require = 0}：同时兼容 TaCZ 1.1.x ({@code (Post)V}) 与 1.2.0+ ({@code ()Z})。</p>
  */
 @Mixin(value = com.tacz.guns.client.input.AimKey.class, remap = false)
 public class AimKeyMixin {
 
-    @Inject(method = "onAimPress", at = @At("HEAD"), cancellable = true, require = 0)
-    private static void tml$cycleZoomOnAimPress(InputEvent.MouseButton.Post event, CallbackInfo ci) {
+    @SuppressWarnings("target")
+    @Inject(method = "onAimPress(Lnet/minecraftforge/client/event/InputEvent$MouseButton$Post;)V",
+            at = @At("HEAD"), cancellable = true, require = 0)
+    private static void tml$cycleZoomOnAimPressLegacy(InputEvent.MouseButton.Post event, CallbackInfo ci) {
         if (com.example.taczmeshloader.client.AimCycle.interceptAimPress()) {
             ci.cancel();
+        }
+    }
+
+    @Inject(method = "onAimPress()Z",
+            at = @At("HEAD"), cancellable = true, require = 0)
+    private static void tml$cycleZoomOnAimPress(CallbackInfoReturnable<Boolean> cir) {
+        if (com.example.taczmeshloader.client.AimCycle.interceptAimPress()) {
+            cir.setReturnValue(false);
         }
     }
 }

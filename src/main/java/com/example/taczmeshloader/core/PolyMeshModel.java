@@ -1,7 +1,9 @@
 package com.example.taczmeshloader.core;
 
+import com.example.taczmeshloader.animation.SocketPoseProvider;
 import com.example.taczmeshloader.api.IPolyMeshBone;
 import com.example.taczmeshloader.render.SmoothMeshRenderTypes;
+import com.example.taczmeshloader.util.TmlDebug;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import com.google.gson.JsonArray;
@@ -22,6 +24,7 @@ import java.util.function.Function;
 @OnlyIn(Dist.CLIENT)
 public class PolyMeshModel {
     private final IPolyMeshBone root;
+    private final BoneNameIndex<IPolyMeshBone> boneIndex;
     private final Map<String, List<PolyMesh>> meshMap = new HashMap<>();
     private boolean hasSmoothMeshes;
     private final Set<String> translucentBones = new HashSet<>();
@@ -31,24 +34,43 @@ public class PolyMeshModel {
     /** geo bone に書かれた静的 scale（例: "scale":[0,0,0] でデフォルト非表示）。 */
     private final Map<String, float[]> staticScales = new HashMap<>();
 
-    /**
-     * 「このライト値については既に meshMap の全ボーンをアップロード済み」を
-     * 記録する集合。allVboReady() をボーンツリーの走査無しで O(1) 判定できる
-     * ようにするためのもの（詳細は allVboReady/ensureAllUploaded のコメント参照）。
-     */
-    private final Set<Integer> fullyUploadedLights = new HashSet<>();
+    /** Single-VBO upload readiness flag (light level is passed dynamically via vertex attribute). */
+    private boolean allVboUploaded = false;
     /** poly_mesh を持ち illuminated 扱いになるボーン名セット（祖先伝播考慮済み） */
     private final Set<String> illuminatedBones = new HashSet<>();
     /** 描画から除外するサブツリーのルートボーン名（additional_magazine 対応用） */
     private String excludeSubtreeRoot = null;
     /** excludeSubtreeRoot 配下のボーン名セット（毎回計算しないようキャッシュ） */
     private final Set<String> excludedBones = new HashSet<>();
+    /**
+     * TacZ のスコープ処理で「TacZ 側の描画タイミングで描く」必要があるボーンのグループ。
+     * 各グループは hidden フラグが true の間、通常描画パス（VBO / VertexConsumer 両方）から
+     * 除外され、{@link #renderSubtreeForStencil} からのみ描画される。
+     *   - ocularBones     : ocular / ocular_sight / ocular_scope（とその配下）
+     *   - ocularRingBones : ocular_ring（とその配下）
+     *   - divisionBones   : division / division_2 ...（とその配下）。TacZ はキューブの division を
+     *                       読み込み時に非表示にし、スコープ処理の中でしか描かないため、
+     *                       このグループは常に通常描画パスから除外する。
+     */
+    private final Set<String> ocularBones = new HashSet<>();
+    private final Set<String> ocularRingBones = new HashSet<>();
+    private final Set<String> divisionBones = new HashSet<>();
+    /**
+     * ocular 系・division 系の「ボーン本体」の名前（配下は含まない）。
+     * renderSubtreeForStencil で、描画対象の配下に別の ocular / division が
+     * ぶら下がっている場合にそれを描かないようにするために使う。
+     */
+    private final Set<String> specialRootBones = new HashSet<>();
+    private boolean ocularBonesHidden = false;
+    private boolean ocularRingBonesHidden = false;
+
+
 
     /** geo bone に "inspect_hide": true と書かれた骨名集合（検視アニメ中のみメッシュ非表示） */
     private final Set<String> inspectHideBones = new HashSet<>();
     /**
      * geo bone に "starflow": true と書かれた骨名集合。
-     * これらの骨のメッシュは通常パスに加えて「流动纹理オーバーレイパス」
+     * これらの骨のメッシュは通常パスに加えて「星流オーバーレイパス」
      * （additive + UV 滚动 + 無照明）でも描かれる（皮肤の星空流动表現）。
      */
     private final Set<String> starflowBones = new HashSet<>();
@@ -69,6 +91,30 @@ public class PolyMeshModel {
     private final java.util.Map<String, java.util.Map<String, float[]>> glowTint = new java.util.LinkedHashMap<>();
     /** 替换件骨 → 允许出现的皮肤 id 集合（geo 里 "skins": [...]；缺省=所有皮肤）。 */
     private final java.util.Map<String, java.util.Set<String>> boneSkins = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, NbtRule> boneNbtRules = new java.util.LinkedHashMap<>();
+
+    public static final class NbtRule {
+        public final String key;
+        public final java.util.Set<String> values;
+        public final boolean defaultWhenMissing;
+
+        public NbtRule(String key, java.util.Set<String> values, boolean defaultWhenMissing) {
+            this.key = key;
+            this.values = java.util.Collections.unmodifiableSet(values);
+            this.defaultWhenMissing = defaultWhenMissing;
+        }
+
+        public boolean matches(net.minecraft.world.item.ItemStack stack) {
+            String v = "";
+            if (stack != null && !stack.isEmpty() && stack.getTag() != null && stack.getTag().contains(key)) {
+                v = stack.getTag().getString(key);
+            }
+            if (v == null || v.isEmpty()) {
+                return defaultWhenMissing || values.contains("");
+            }
+            return values.contains(v);
+        }
+    }
     /** 逐骨贴图"按皮肤"覆盖：骨 → {皮肤 id → 贴图 id}（geo 里 "texture": {"base": "...", "xinghe": "..."}）。 */
     private final java.util.Map<String, java.util.Map<String, String>> boneTextureSkins = new java.util.LinkedHashMap<>();
     /**
@@ -80,22 +126,36 @@ public class PolyMeshModel {
     private volatile boolean inspectHideActive = false;
 
     /**
-     * FX 骨锚捕捉：渲染该骨自身的 mesh 前，复制其累计矩阵供粒子定位。
-     * 捕获发生在网格真正绘制的一瞬，因此粒子位置与可见模型严格同点
-     * （不受渲染基线/动画链二次计算差异影响）。
+     * Unified multi-consumer bone/socket pose provider (replaces destructive single-set FX capture).
+     * {@link #setFxCaptureBones} delegates under key {@code "fx_legacy"}.
      */
-    private final Set<String> fxCaptureBones = new HashSet<>();
-    private final Map<String, Matrix4f> fxCapturedPose = new java.util.concurrent.ConcurrentHashMap<>();
+    private final SocketPoseProvider socketPoseProvider = new SocketPoseProvider();
+    private long lastCapturePathVersion = -1L;
+
+    public SocketPoseProvider getSocketPoseProvider() {
+        return socketPoseProvider;
+    }
 
     public void setFxCaptureBones(java.util.Collection<String> names) {
+        socketPoseProvider.registerCaptureBones("fx_legacy", names);
+        syncCapturePathFromProvider();
+    }
+
+    private final Deque<String> capturePathScratch = new ArrayDeque<>();
+
+    private void syncCapturePathFromProvider() {
+        long ver = socketPoseProvider.getVersion();
+        if (ver == lastCapturePathVersion) return;
+        lastCapturePathVersion = ver;
         fxCapturePath.clear();
-        fxCaptureBones.clear();
-        if (names == null) return;
-        fxCaptureBones.addAll(names);
-        if (!fxCaptureBones.isEmpty()) {
+        if (socketPoseProvider.hasCaptureBones()) {
             // 锚点链（锚点 + 祖先）预先算好，遍历时对这条链不剪枝
-            rebuildFxCapturePath(root, new ArrayDeque<>());
-            dbgCapturePath(names);
+            capturePathScratch.clear();
+            rebuildFxCapturePath(root, capturePathScratch);
+            dbgCapturePath(socketPoseProvider.allCapturedBones());
+        }
+        if (poseCache != null) {
+            poseCache.updateFxCapturePath(fxCapturePath, socketPoseProvider);
         }
     }
 
@@ -107,7 +167,7 @@ public class PolyMeshModel {
 
     /** 诊断：锚点骨是否真在 TaCZ 模型树里、锚点链算了几个骨。 */
     private void dbgCapturePath(java.util.Collection<String> names) {
-        if (FX_DBG.getAndDecrement() <= 0) return;
+        if (!TmlDebug.ENABLED || names == null || names.isEmpty() || FX_DBG.getAndDecrement() <= 0) return;
         java.util.Set<String> tree = new java.util.HashSet<>();
         collectBoneNames(root, tree);
         String target = names.iterator().next();
@@ -122,22 +182,18 @@ public class PolyMeshModel {
 
     @Nullable
     public Matrix4f getFxCapturedPose(String bone) {
-        Matrix4f m = fxCapturedPose.get(bone);
-        return m == null ? null : new Matrix4f(m);
+        return socketPoseProvider.getCapturedPose(bone);
     }
 
     /** Copies into caller-owned scratch space for the per-frame particle anchor path. */
     public boolean copyFxCapturedPose(String bone, Matrix4f destination) {
-        Matrix4f m = fxCapturedPose.get(bone);
-        if (m == null) return false;
-        destination.set(m);
-        return true;
+        return socketPoseProvider.copyCapturedPose(bone, destination);
     }
 
     private void captureBonePose(IPolyMeshBone bone, PoseStack ps) {
-        if (!fxCaptureBones.isEmpty() && fxCaptureBones.contains(bone.getName())) {
-            fxCapturedPose.put(bone.getName(), new Matrix4f(ps.last().pose()));
-            if (CAP_DBG.getAndDecrement() > 0) {
+        if (socketPoseProvider.isCaptureBone(bone.getName())) {
+            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
+            if (TmlDebug.ENABLED && CAP_DBG.getAndDecrement() > 0) {
                 MESH_LOG.info("[FxDbg] 已捕获锚点骨矩阵: {}", bone.getName());
             }
         }
@@ -146,8 +202,36 @@ public class PolyMeshModel {
     private static final Function<ResourceLocation, RenderType> TRANSLUCENT_CULL =
             Util.memoize(RenderType::entityTranslucentCull);
 
+    private final PolyMeshPoseCache poseCache;
+    private final PoseStack leafScratchStack = new PoseStack();
+    private boolean flatLeafDispatch = false;
+    private int flatLeafBoneId = -1;
+    private final Map<String, Set<String>> skinHiddenCache = new HashMap<>();
+    private final Map<String, Map<String, String>> boneTexturesCache = new HashMap<>();
+    private final PolyMeshPoseCache.FxTraceCallback fxTraceCallback;
+
+    private void handleFxTrace(int id, String boneName, String phase) {
+        if (!TmlDebug.ENABLED) return;
+        int bit;
+        switch (phase) {
+            case "进入" -> bit = 1;
+            case "不可见" -> bit = 2;
+            case "不可见但仅捕获" -> bit = 4;
+            case "因不在网格/锚点路径被剪" -> bit = 8;
+            case "因 rig 排除被剪" -> bit = 16;
+            default -> bit = 32;
+        }
+        if ((poseCache.fxTraceBits(id) & bit) != 0) return;
+        poseCache.markFxTraceBit(id, bit);
+        if (FX_TRACE.add(boneName + "@" + phase)) {
+            MESH_LOG.info("[FxTrace] {} 骨={}{}", phase, boneName,
+                    "muzzle_pos".equals(boneName) ? "  ← 锚点本身" : "");
+        }
+    }
+
     public PolyMeshModel(IPolyMeshBone root, JsonObject rawJson) {
         this.root = root;
+        this.boneIndex = new BoneNameIndex<>(root, IPolyMeshBone::getName, IPolyMeshBone::getChildren);
         parsePolyMeshes(rawJson);
         for (String name : meshMap.keySet()) {
             if (name.toLowerCase().contains("translucent")) translucentBones.add(name);
@@ -155,6 +239,52 @@ public class PolyMeshModel {
         this.hasTranslucent = !translucentBones.isEmpty();
         buildMeshAncestors(this.root, new ArrayDeque<>());
         buildIlluminatedBones(this.root, false);
+        this.poseCache = new PolyMeshPoseCache(
+                this.root,
+                this.meshMap,
+                this.translucentBones,
+                this.illuminatedBones,
+                this.meshAncestorBones,
+                this.starflowBones,
+                this.inspectHideBones,
+                this.boneTextures,
+                this.boneTextureSkins,
+                this.gunSurfacePlan
+        );
+        this.fxTraceCallback = this::handleFxTrace;
+    }
+
+    public PolyMeshPoseCache getPoseCache() { return poseCache; }
+
+    public void beginPosePass() { poseCache.beginPosePass(); }
+
+    public void invalidatePoseCache() { poseCache.invalidatePoseCache(); }
+
+    private void ensurePoseEvaluated(PoseStack ps) {
+        boolean miss = poseCache.ensureSetup(
+                ps,
+                socketPoseProvider,
+                ocularBonesHidden,
+                ocularRingBonesHidden,
+                (TmlDebug.ENABLED && poseCache.hasFxPath()) ? fxTraceCallback : null
+        );
+        if (TmlDebug.ENABLED && miss && CAP_DBG.get() > 0 && socketPoseProvider.hasCaptureBones()) {
+            for (String cap : socketPoseProvider.allCapturedBones()) {
+                if (socketPoseProvider.getCapturedPose(cap) != null && CAP_DBG.getAndDecrement() > 0) {
+                    MESH_LOG.info("[FxDbg] 已捕获锚点骨矩阵: {}", cap);
+                }
+            }
+        }
+    }
+
+    private boolean hasDissolveConfig() {
+        return (Object) this instanceof com.example.taczmeshloader.render.dissolve.PolyMeshDissolveAccess acc
+                && acc.tml$getDissolveConfig() != null;
+    }
+
+    public boolean hasActiveDissolveThisFrame() {
+        return (Object) this instanceof com.example.taczmeshloader.render.dissolve.PolyMeshDissolveAccess acc
+                && acc.tml$hasActiveLayerThisFrame();
     }
 
     public boolean hasTranslucentMeshes() { return hasTranslucent; }
@@ -180,7 +310,11 @@ public class PolyMeshModel {
         }
     }
 
+    private com.example.taczmeshloader.render.GunSurfacePlan gunSurfacePlan;
+    public com.example.taczmeshloader.render.GunSurfacePlan getGunSurfacePlan(){return gunSurfacePlan;}
+
     private void parsePolyMeshes(JsonObject rawJson) {
+        gunSurfacePlan=com.example.taczmeshloader.render.GunSurfacePlan.parse(rawJson);
         JsonArray geometries = rawJson.has("minecraft:geometry") ? rawJson.getAsJsonArray("minecraft:geometry") : null;
         if (geometries == null || geometries.isEmpty()) return;
         JsonObject geo = geometries.get(0).getAsJsonObject();
@@ -237,7 +371,7 @@ public class PolyMeshModel {
                     }
                 }
             }
-            // "starflow": true（该骨的网格额外参与流动纹理叠加绘制；不影响正常绘制）
+            // "starflow": true（该骨的网格额外参与星流叠加绘制；不影响正常绘制）
             if (boneObj.has("starflow") && boneObj.get("starflow").isJsonPrimitive()
                     && boneObj.get("starflow").getAsBoolean()) {
                 starflowBones.add(name);
@@ -253,11 +387,23 @@ public class PolyMeshModel {
                 }
                 if (!allow.isEmpty()) boneSkins.put(name, allow);
             }
-            if (!boneObj.has("poly_mesh")) continue;
-            float pX=0, pY=0, pZ=0;
-            if (boneObj.has("pivot")) {
-                JsonArray p = boneObj.getAsJsonArray("pivot");
-                pX=p.get(0).getAsFloat(); pY=p.get(1).getAsFloat(); pZ=p.get(2).getAsFloat();
+            // "nbt_match": {"key":"...", "values":[...], "default_when_missing":false}
+            if (boneObj.has("nbt_match") && boneObj.get("nbt_match").isJsonObject()) {
+                JsonObject nm = boneObj.getAsJsonObject("nbt_match");
+                String key = nm.has("key") && nm.get("key").isJsonPrimitive() ? nm.get("key").getAsString() : "";
+                if (!key.isEmpty()) {
+                    java.util.Set<String> vals = new java.util.LinkedHashSet<>();
+                    if (nm.has("values") && nm.get("values").isJsonArray()) {
+                        for (JsonElement e : nm.getAsJsonArray("values")) {
+                            if (e.isJsonPrimitive()) vals.add(e.getAsString());
+                        }
+                    } else if (nm.has("value") && nm.get("value").isJsonPrimitive()) {
+                        vals.add(nm.get("value").getAsString());
+                    }
+                    boolean dflt = nm.has("default_when_missing") && nm.get("default_when_missing").isJsonPrimitive()
+                            && nm.get("default_when_missing").getAsBoolean();
+                    boneNbtRules.put(name, new NbtRule(key, vals, dflt));
+                }
             }
             if (boneObj.has("scale")) {
                 JsonArray sc = boneObj.getAsJsonArray("scale");
@@ -266,10 +412,33 @@ public class PolyMeshModel {
                             sc.get(0).getAsFloat(), sc.get(1).getAsFloat(), sc.get(2).getAsFloat()});
                 }
             }
-            PolyMesh mesh = new PolyMesh(boneObj.getAsJsonObject("poly_mesh"), texW, texH, new float[]{pX,pY,pZ});
+            if (!boneObj.has("poly_mesh")) continue;
+            float pX=0, pY=0, pZ=0;
+            if (boneObj.has("pivot")) {
+                JsonArray p = boneObj.getAsJsonArray("pivot");
+                pX=p.get(0).getAsFloat(); pY=p.get(1).getAsFloat(); pZ=p.get(2).getAsFloat();
+            }
+            JsonObject meshJson = boneObj.getAsJsonObject("poly_mesh");
+            PolyMesh mesh = meshJson.has("skin")
+                    ? new WeightedPolyMesh(meshJson, texW, texH, new float[]{pX,pY,pZ}, root, name)
+                    : new PolyMesh(meshJson, texW, texH, new float[]{pX,pY,pZ});
             if (mesh.getVertexCount() > 0) {
                 meshMap.computeIfAbsent(name, k -> new ArrayList<>()).add(mesh);
                 hasSmoothMeshes |= mesh.hasSmoothNormals();
+            }
+            if (meshJson.has("weighted_batches")) {
+                if (meshJson.has("skin")) throw new IllegalArgumentException("Nested weighted batches");
+                JsonArray weighted = meshJson.getAsJsonArray("weighted_batches");
+                if (weighted.size() > 16) throw new IllegalArgumentException("Weighted batch budget");
+                for (JsonElement entry : weighted) {
+                    JsonObject batch = entry.getAsJsonObject();
+                    if (!batch.has("skin") || batch.has("weighted_batches")) throw new IllegalArgumentException("Invalid weighted batch");
+                    PolyMesh skinned = new WeightedPolyMesh(batch, texW, texH, new float[]{pX,pY,pZ}, root, name);
+                    if (skinned.getVertexCount() > 0) {
+                        meshMap.computeIfAbsent(name, k -> new ArrayList<>()).add(skinned);
+                        hasSmoothMeshes |= skinned.hasSmoothNormals();
+                    }
+                }
             }
         }
     }
@@ -279,6 +448,8 @@ public class PolyMeshModel {
     }
 
     public boolean hasSmoothMeshes() { return hasSmoothMeshes; }
+
+    public boolean hasAnyPolyMeshes() { return !meshMap.isEmpty(); }
 
     /**
      * 検視隐藏ウィンドウの ON/OFF を設定する（TaczPolyMeshGunModel.render() から毎フレーム呼ぶ）。
@@ -368,6 +539,9 @@ public class PolyMeshModel {
 
     public void renderCutoutOnly(PoseStack ps, MultiBufferSource buf,
                                  ResourceLocation tex, int light, int overlay, boolean useVBO) {
+        syncCapturePathFromProvider();
+        socketPoseProvider.beginFrame();
+        poseCache.beginPosePass();
         lastCutoutDirectVbo = false;
         light = applyLightLimit(light);
         // Vanilla entity lighting consumes Normal directly; only the shader-pack path
@@ -375,12 +549,13 @@ public class PolyMeshModel {
         boolean useVboPath = useVBO && !forceImmediate
                 && (!hasSmoothMeshes || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
         if (useVboPath) {
-            int lightKey = quantizeLight(light);
-            if (allVboReady(lightKey)) {
+            if (!allVboReady(light)) {
+                ensureAllUploaded(light);
+            }
+            if (allVboReady(light)) {
                 lastCutoutDirectVbo = true;
-                renderVBO(ps, tex, lightKey, false);
+                renderVBO(ps, tex, light, false);
             } else {
-                ensureAllUploaded(lightKey);
                 renderBaseConsumer(ps, buf, tex, light, overlay, false);
             }
         } else {
@@ -391,15 +566,17 @@ public class PolyMeshModel {
     public void renderTranslucentOnly(PoseStack ps, MultiBufferSource buf,
                                       ResourceLocation tex, int light, int overlay, boolean useVBO) {
         if (!hasTranslucent) return;
+        syncCapturePathFromProvider();
         light = applyLightLimit(light);
         boolean useVboPath = useVBO && !forceImmediate
                 && (!hasSmoothMeshes || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
         if (useVboPath) {
-            int lightKey = quantizeLight(light);
-            if (allVboReady(lightKey)) {
-                renderVBO(ps, tex, lightKey, true);
+            if (!allVboReady(light)) {
+                ensureAllUploaded(light);
+            }
+            if (allVboReady(light)) {
+                renderVBO(ps, tex, light, true);
             } else {
-                ensureAllUploaded(lightKey);
                 renderBaseConsumer(ps, buf, tex, light, overlay, true);
             }
         } else {
@@ -448,75 +625,228 @@ public class PolyMeshModel {
      */
     private boolean allVboReady(int light) {
         if (meshMap.isEmpty()) return false;
-        return fullyUploadedLights.contains(light);
+        return allVboUploaded;
+    }
+
+    public boolean isAllVboUploaded() {
+        return meshMap.isEmpty() || allVboUploaded;
+    }
+
+    /**
+     * Incrementally builds and uploads PolyMesh VBOs within {@code deadlineNs}.
+     *
+     * @return next bone index cursor if time budget expired, or {@code -1} when all VBOs are ready.
+     */
+    public int preuploadVboStep(int startIndex, long deadlineNs) {
+        if (meshMap.isEmpty() || allVboUploaded) return -1;
+        int[] ids = poseCache.meshBoneIds();
+        for (int i = Math.max(0, startIndex); i < ids.length; i++) {
+            PolyMesh[] meshes = poseCache.meshes(ids[i]);
+            if (meshes != null) {
+                for (int m = 0; m < meshes.length; m++) {
+                    meshes[m].ensureUploaded(0);
+                }
+            }
+            if (i + 1 < ids.length && System.nanoTime() >= deadlineNs) {
+                return i + 1;
+            }
+        }
+        allVboUploaded = true;
+        return -1;
     }
 
     private void ensureAllUploaded(int light) {
-        // 描画され得る骨骼（meshAncestorBones）だけをアップロードする。
-        // 隠しっぱなしの代替パーツ等は draw 側でも描かないため、ここでスキップして
-        // メモリ/アップロードを削る（描画判定と条件を一致させること）。
-        for (Map.Entry<String, List<PolyMesh>> entry : meshMap.entrySet()) {
-            if (!meshAncestorBones.contains(entry.getKey())) continue;
-            int bakeLight = illuminatedBones.contains(entry.getKey()) ? 15728880 : light;
-            for (PolyMesh m : entry.getValue()) {
-                // 淘汰通知：某光照档的缓冲被 LRU 踢出时，把模型级"已就绪"标记同步移除，
-                // 否则 allVboReady() 误报真、drawVBO() 画空 → 该光照下整枪隐身。
-                m.setEvictCallback(l -> fullyUploadedLights.remove(l));
-                m.ensureUploaded(bakeLight);
+        int[] ids = poseCache.meshBoneIds();
+        for (int i = 0; i < ids.length; i++) {
+            PolyMesh[] meshes = poseCache.meshes(ids[i]);
+            if (meshes == null) continue;
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].ensureUploaded(0);
             }
         }
-        fullyUploadedLights.add(light);
+        allVboUploaded = true;
     }
 
-
     /**
-     * 全 PolyMesh の VBO キャッシュを破棄する。
-     *
-     * Oculus シェーダー切り替え時など、レンダリング状態が大きく変わった際に
-     * {@link com.example.taczmeshloader.render.ShaderStateTracker} から呼ばれる。
-     * 次フレームで VBO が再生成されるため、影の反転が解消される。
+     * Releases all cached PolyMesh VBOs (called on Oculus shader-pack state transitions).
      */
     public void invalidateVboCache() {
-        for (List<PolyMesh> meshes : meshMap.values()) {
-            for (PolyMesh m : meshes) m.invalidateVboCache();
+        int[] ids = poseCache.meshBoneIds();
+        for (int i = 0; i < ids.length; i++) {
+            PolyMesh[] meshes = poseCache.meshes(ids[i]);
+            if (meshes == null) continue;
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].invalidateVboCache();
+            }
         }
-        fullyUploadedLights.clear();
+        allVboUploaded = false;
     }
 
     // =========================================================================
     // VBO 描画パス
     // =========================================================================
 
-    /** Shader/state owned by the caller; only the currently visible opaque mesh, no player arms. */
-    public void renderSurfaceVbo(PoseStack ps) {
-        renderSurfaceRec(root, ps);
+    private static boolean isBoneScaleZero(IPolyMeshBone bone) {
+        return Math.abs(bone.getScaleX()) <= 1e-4f
+                || Math.abs(bone.getScaleY()) <= 1e-4f
+                || Math.abs(bone.getScaleZ()) <= 1e-4f;
     }
 
-    private void renderSurfaceRec(IPolyMeshBone bone, PoseStack ps) {
-        if (!bone.isVisible() || !meshAncestorBones.contains(bone.getName()) || isRigExcluded(bone.getName())) return;
-        ps.pushPose();
-        bone.applyTransform(ps);
-        if (!isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())
-                && !translucentBones.contains(bone.getName()) && !hasTextureOverride(bone.getName())) {
-            List<PolyMesh> meshes = meshMap.get(bone.getName());
-            if (meshes != null) for (PolyMesh mesh : meshes) {
-                // Shader receives lighting separately; fixed key avoids per-light VBO churn.
-                mesh.ensureUploaded(0);
-                mesh.drawVBO(ps.last().pose(), 0);
+    private static float maxAxisLengthSq(Matrix4f m) {
+        float c0 = m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02();
+        float c1 = m.m10() * m.m10() + m.m11() * m.m11() + m.m12() * m.m12();
+        float c2 = m.m20() * m.m20() + m.m21() * m.m21() + m.m22() * m.m22();
+        return Math.max(c0, Math.max(c1, c2));
+    }
+
+    private static boolean isMatrixScaleZero(Matrix4f m, float preScaleSq) {
+        float threshold = (Float.isFinite(preScaleSq) && preScaleSq > 1e-12f)
+                ? preScaleSq * 1e-8f
+                : 1e-8f;
+        float c0 = m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02();
+        if (c0 <= threshold) return true;
+        float c1 = m.m10() * m.m10() + m.m11() * m.m11() + m.m12() * m.m12();
+        if (c1 <= threshold) return true;
+        float c2 = m.m20() * m.m20() + m.m21() * m.m21() + m.m22() * m.m22();
+        return c2 <= threshold;
+    }
+
+    /** Shader/state owned by the caller; only the currently visible opaque mesh, no player arms. */
+    public void renderSurfaceSubsetVbo(PoseStack ps, java.util.Set<String> bones, int light) {
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int[] ids = poseCache.meshBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)) continue;
+            String name = poseCache.name(id);
+            if (!bones.contains(name)) continue;
+            if (dissolve ? isInspectHidden(name) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            Matrix4f mat = poseCache.worldPose(id);
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].ensureUploaded(light);
+                com.example.taczmeshloader.render.SurfaceOpaqueQueue.drawOrCapture(meshes[m], mat, light);
             }
         }
-        for (IPolyMeshBone child : bone.getChildren()) renderSurfaceRec(child, ps);
-        ps.popPose();
+    }
+
+    public void renderSurfaceSubsetConsumer(PoseStack ps, java.util.Set<String> bones, VertexConsumer vc, int light) {
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int[] ids = poseCache.meshBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)) continue;
+            String name = poseCache.name(id);
+            if (!bones.contains(name)) continue;
+            if (dissolve ? isInspectHidden(name) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            leafPose.pose().set(poseCache.worldPose(id));
+            leafPose.normal().set(poseCache.worldNormal(id));
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].compileConsumer(leafPose, vc, light,
+                        net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, 1f, 1f, 1f, 1f);
+            }
+        }
+    }
+
+    /** Renders every visible poly_mesh bone into {@code vc} (ignores per-bone texture overrides; used by charms/emissive overlays). */
+    public void renderAllPolyMeshesConsumer(PoseStack ps, VertexConsumer vc, int light, int overlay,
+                                            float r, float g, float b, float a) {
+        if (meshMap.isEmpty()) return;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int[] ids = poseCache.meshBoneIds();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)) continue;
+            if (inspectHideActive && poseCache.isInspectHide(id)) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            leafPose.pose().set(poseCache.worldPose(id));
+            leafPose.normal().set(poseCache.worldNormal(id));
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].compileConsumer(leafPose, vc, light, overlay, r, g, b, a);
+            }
+        }
+    }
+
+    public void renderSurfaceVbo(PoseStack ps) {
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int[] ids = poseCache.surfaceBaseBoneIds();
+        boolean dissolveCfg = hasDissolveConfig();
+        try (PolyMesh.BatchDrawSession batch = PolyMesh.BatchDrawSession.begin()) {
+            for (int i = 0; i < ids.length; i++) {
+                int id = ids[i];
+                if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                if (dissolveCfg ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                Matrix4f mat = poseCache.worldPose(id);
+                for (int m = 0; m < meshes.length; m++) {
+                    batch.draw(meshes[m], mat, 0);
+                }
+            }
+        }
     }
 
     private void renderVBO(PoseStack ps, ResourceLocation tex, int light, boolean translucentPass) {
+        ensurePoseEvaluated(ps);
         RenderType renderType = translucentPass
                 ? TRANSLUCENT_CULL.apply(tex)
                 : RenderType.entityCutoutNoCull(tex);
 
         renderType.setupRenderState();
-        renderBonesVBO(root, ps, light, translucentPass);
-        renderType.clearRenderState();
+        try {
+            int[] ids = translucentPass ? poseCache.translucentBoneIds() : poseCache.cutoutBoneIds();
+            boolean dissolveCfg = hasDissolveConfig();
+            boolean activeDissolve = dissolveCfg && hasActiveDissolveThisFrame();
+            if (!activeDissolve) {
+                try (PolyMesh.BatchDrawSession batch = PolyMesh.BatchDrawSession.begin()) {
+                    for (int i = 0; i < ids.length; i++) {
+                        int id = ids[i];
+                        if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                        if (dissolveCfg ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                        PolyMesh[] meshes = poseCache.meshes(id);
+                        if (meshes == null) continue;
+                        Matrix4f mat = poseCache.worldPose(id);
+                        int actualLight = poseCache.isIlluminated(id) ? 15728880 : light;
+                        for (int m = 0; m < meshes.length; m++) {
+                            batch.draw(meshes[m], mat, actualLight);
+                        }
+                    }
+                }
+            } else {
+                PoseStack.Pose leafPose = leafScratchStack.last();
+                this.flatLeafDispatch = true;
+                try {
+                    for (int i = 0; i < ids.length; i++) {
+                        int id = ids[i];
+                        if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                        if (isInspectHidden(poseCache.name(id))) continue;
+                        PolyMesh[] meshes = poseCache.meshes(id);
+                        if (meshes == null) continue;
+                        leafPose.pose().set(poseCache.worldPose(id));
+                        leafPose.normal().set(poseCache.worldNormal(id));
+                        this.flatLeafBoneId = id;
+                        renderBonesVBO(poseCache.bone(id), leafScratchStack, light, translucentPass);
+                    }
+                } finally {
+                    this.flatLeafDispatch = false;
+                    this.flatLeafBoneId = -1;
+                }
+            }
+        } finally {
+            renderType.clearRenderState();
+        }
     }
 
     /**
@@ -537,7 +867,7 @@ public class PolyMeshModel {
     /** 锚点集合变化时，重算一次"锚点 + 祖先"链（O(骨数)，每帧一次可忽略）。 */
     private boolean rebuildFxCapturePath(IPolyMeshBone bone, java.util.Deque<String> path) {
         path.addLast(bone.getName());
-        boolean hit = fxCaptureBones.contains(bone.getName());
+        boolean hit = socketPoseProvider.isCaptureBone(bone.getName());
         for (IPolyMeshBone child : bone.getChildren()) {
             if (rebuildFxCapturePath(child, path)) hit = true;
         }
@@ -557,13 +887,21 @@ public class PolyMeshModel {
      * 所以不可见但处在锚点链上时，走这条只捕获不绘制的分支。</p>
      */
     private void captureOnlyRec(IPolyMeshBone bone, PoseStack ps) {
+        if (isBoneScaleZero(bone)) return;
         ps.pushPose();
-        bone.applyTransform(ps);
-        captureBonePose(bone, ps);
-        for (IPolyMeshBone child : bone.getChildren()) {
-            captureOnlyRec(child, ps);
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
+            captureBonePose(bone, ps);
+            for (IPolyMeshBone child : bone.getChildren()) {
+                if (isFxCaptureTarget(child.getName())) {
+                    captureOnlyRec(child, ps);
+                }
+            }
+        } finally {
+            ps.popPose();
         }
-        ps.popPose();
     }
 
     private boolean handleInvisibleCaptureTarget(IPolyMeshBone bone, PoseStack ps) {
@@ -574,7 +912,7 @@ public class PolyMeshModel {
     }
 
     private void fxTrace(String bone, String phase) {
-        if (fxCapturePath.isEmpty() || !fxCapturePath.contains(bone)) return;
+        if (!TmlDebug.ENABLED || fxCapturePath.isEmpty() || !fxCapturePath.contains(bone)) return;
         if (FX_TRACE.add(bone + "@" + phase)) {
             MESH_LOG.info("[FxTrace] {} 骨={}{}", phase, bone,
                     "muzzle_pos".equals(bone) ? "  ← 锚点本身" : "");
@@ -582,47 +920,65 @@ public class PolyMeshModel {
     }
 
     private void renderBonesVBO(IPolyMeshBone bone, PoseStack ps, int light, boolean translucentPass) {
+        if (flatLeafDispatch) {
+            int id = flatLeafBoneId;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes != null) {
+                int actualLight = poseCache.isIlluminated(id) ? 15728880 : light;
+                Matrix4f mat = ps.last().pose();
+                for (int m = 0; m < meshes.length; m++) {
+                    meshes[m].drawVBO(mat, actualLight);
+                }
+            }
+            return;
+        }
         fxTrace(bone.getName(), bone.isVisible() ? "进入" : "不可见");
         if (!bone.isVisible()) {
             handleInvisibleCaptureTarget(bone, ps);   // 不可见但可能是 FX 锚点（枪口）：只捕获不绘制
             return;
         }
+        if (isBoneScaleZero(bone)) return;
         // 无网格的骨一般整棵子树跳过；但 FX 锚点（如枪口 muzzle_pos，只有 pivot 没有网格）
         // 必须继续遍历到捕获那一步，否则开火特效拿不到枪口矩阵（表现为"特效完全不出现"）。
         if (!meshAncestorBones.contains(bone.getName()) && !isFxCaptureTarget(bone.getName())) {
             fxTrace(bone.getName(), "因不在网格/锚点路径被剪");
             return;
         }
+        if (isScopePassHidden(bone.getName())) return;
         if (isRigExcluded(bone.getName())) {
             fxTrace(bone.getName(), "因 rig 排除被剪");
             return;
         }
         boolean skinHidden = isSkinHidden(bone.getName());     // 皮肤隐藏：只跳自己网格，子骨照画
-        if (VISIT_DBG.getAndDecrement() > 0 && fxCaptureBones.contains(bone.getName())) {
+        if (TmlDebug.ENABLED && VISIT_DBG.getAndDecrement() > 0 && socketPoseProvider.isCaptureBone(bone.getName())) {
             MESH_LOG.info("[FxDbg] 遍历(VBO)到达锚点骨: {}", bone.getName());
         }
         ps.pushPose();
-        bone.applyTransform(ps);
-        captureBonePose(bone, ps);
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
+            captureBonePose(bone, ps);
 
-        boolean isTranslucent = translucentBones.contains(bone.getName());
-        // 検視/皮肤隐藏中の骨は「この骨自身のメッシュ」だけ描画スキップ（子骨は通常描画）
-        if (!skinHidden && !isInspectHidden(bone.getName()) && isTranslucent == translucentPass
-                && !hasTextureOverride(bone.getName())) {
-            List<PolyMesh> meshes = meshMap.get(bone.getName());
-            if (meshes != null) {
-                int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
-                for (PolyMesh mesh : meshes) {
-                    mesh.drawVBO(ps.last().pose(), actualLight);
+            boolean isTranslucent = translucentBones.contains(bone.getName());
+            // 検視/皮肤隐藏中の骨は「この骨自身のメッシュ」だけ描画スキップ（子骨は通常描画）
+            if (!skinHidden && !isInspectHidden(bone.getName()) && isTranslucent == translucentPass
+                    && !hasTextureOverride(bone.getName())) {
+                List<PolyMesh> meshes = meshMap.get(bone.getName());
+                if (meshes != null) {
+                    int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
+                    for (PolyMesh mesh : meshes) {
+                        mesh.drawVBO(ps.last().pose(), actualLight);
+                    }
                 }
             }
-        }
 
-        for (IPolyMeshBone child : bone.getChildren()) {
-            renderBonesVBO(child, ps, light, translucentPass);
+            for (IPolyMeshBone child : bone.getChildren()) {
+                renderBonesVBO(child, ps, light, translucentPass);
+            }
+        } finally {
+            ps.popPose();
         }
-
-        ps.popPose();
     }
 
     // =========================================================================
@@ -631,14 +987,99 @@ public class PolyMeshModel {
 
     private void renderBaseConsumer(PoseStack ps, MultiBufferSource buffers, ResourceLocation texture,
                                     int light, int overlay, boolean translucentPass) {
+        ensurePoseEvaluated(ps);
+        int[] ids = translucentPass ? poseCache.translucentBoneIds() : poseCache.cutoutBoneIds();
+        boolean dissolveCfg = hasDissolveConfig();
+        boolean activeDissolve = dissolveCfg && hasActiveDissolveThisFrame();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+
         if (!hasSmoothMeshes) {
             VertexConsumer consumer = buffers.getBuffer(translucentPass
                     ? TRANSLUCENT_CULL.apply(texture) : RenderType.entityCutoutNoCull(texture));
-            renderBonesConsumer(root, ps, consumer, light, overlay, 1f, 1f, 1f, 1f, translucentPass);
+            if (!activeDissolve) {
+                for (int i = 0; i < ids.length; i++) {
+                    int id = ids[i];
+                    if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                    if (dissolveCfg ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                    PolyMesh[] meshes = poseCache.meshes(id);
+                    if (meshes == null) continue;
+                    leafPose.pose().set(poseCache.worldPose(id));
+                    leafPose.normal().set(poseCache.worldNormal(id));
+                    int actualLight = poseCache.isIlluminated(id) ? 15728880 : light;
+                    for (int m = 0; m < meshes.length; m++) {
+                        meshes[m].compileConsumer(leafPose, consumer, actualLight, overlay, 1f, 1f, 1f, 1f);
+                    }
+                }
+            } else {
+                this.flatLeafDispatch = true;
+                try {
+                    for (int i = 0; i < ids.length; i++) {
+                        int id = ids[i];
+                        if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                        if (isInspectHidden(poseCache.name(id))) continue;
+                        PolyMesh[] meshes = poseCache.meshes(id);
+                        if (meshes == null) continue;
+                        leafPose.pose().set(poseCache.worldPose(id));
+                        leafPose.normal().set(poseCache.worldNormal(id));
+                        this.flatLeafBoneId = id;
+                        renderBonesConsumer(poseCache.bone(id), leafScratchStack, consumer, light, overlay,
+                                1f, 1f, 1f, 1f, translucentPass);
+                    }
+                } finally {
+                    this.flatLeafDispatch = false;
+                    this.flatLeafBoneId = -1;
+                }
+            }
             return;
         }
-        renderBonesConsumer(root, ps, null, light, overlay, 1f, 1f, 1f, 1f,
-                translucentPass, buffers, texture);
+
+        if (!activeDissolve) {
+            RenderType triType = translucentPass
+                    ? SmoothMeshRenderTypes.translucent(texture)
+                    : SmoothMeshRenderTypes.cutout(texture);
+            RenderType quadType = translucentPass
+                    ? TRANSLUCENT_CULL.apply(texture)
+                    : RenderType.entityCutoutNoCull(texture);
+            for (int i = 0; i < ids.length; i++) {
+                int id = ids[i];
+                if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                if (dissolveCfg ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                leafPose.pose().set(poseCache.worldPose(id));
+                leafPose.normal().set(poseCache.worldNormal(id));
+                int actualLight = poseCache.isIlluminated(id) ? 15728880 : light;
+                for (int m = 0; m < meshes.length; m++) {
+                    PolyMesh mesh = meshes[m];
+                    if (mesh.hasSmoothNormals()) {
+                        VertexConsumer triangles = buffers.getBuffer(triType);
+                        mesh.compileTrianglesConsumer(leafPose, triangles, actualLight, overlay, 1f, 1f, 1f, 1f);
+                    } else {
+                        VertexConsumer quads = buffers.getBuffer(quadType);
+                        mesh.compileConsumer(leafPose, quads, actualLight, overlay, 1f, 1f, 1f, 1f);
+                    }
+                }
+            }
+        } else {
+            this.flatLeafDispatch = true;
+            try {
+                for (int i = 0; i < ids.length; i++) {
+                    int id = ids[i];
+                    if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                    if (isInspectHidden(poseCache.name(id))) continue;
+                    PolyMesh[] meshes = poseCache.meshes(id);
+                    if (meshes == null) continue;
+                    leafPose.pose().set(poseCache.worldPose(id));
+                    leafPose.normal().set(poseCache.worldNormal(id));
+                    this.flatLeafBoneId = id;
+                    renderBonesConsumer(poseCache.bone(id), leafScratchStack, null, light, overlay,
+                            1f, 1f, 1f, 1f, translucentPass, buffers, texture);
+                }
+            } finally {
+                this.flatLeafDispatch = false;
+                this.flatLeafBoneId = -1;
+            }
+        }
     }
 
     private void renderBonesConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
@@ -651,56 +1092,98 @@ public class PolyMeshModel {
                                      int light, int overlay, float r, float g, float b, float a,
                                      boolean translucentPass, @Nullable MultiBufferSource routedBuffers,
                                      @Nullable ResourceLocation routedTexture) {
-        if (!bone.isVisible()) {
-            handleInvisibleCaptureTarget(bone, ps);
-            return;
-        }
-        if (!meshAncestorBones.contains(bone.getName()) && !isFxCaptureTarget(bone.getName())) return;
-        if (isRigExcluded(bone.getName())) return;
-        boolean skinHidden = isSkinHidden(bone.getName());     // 皮肤隐藏：只跳自己网格，子骨照画
-
-        ps.pushPose();
-        bone.applyTransform(ps);
-        captureBonePose(bone, ps);
-
-        boolean isTranslucent = translucentBones.contains(bone.getName());
-        // 検視/皮肤隐藏中の骨は「この骨自身のメッシュ」だけ描画スキップ（子骨は通常描画）
-        if (!skinHidden && !isInspectHidden(bone.getName()) && isTranslucent == translucentPass
-                && !hasTextureOverride(bone.getName())) {
-            List<PolyMesh> meshes = meshMap.get(bone.getName());
+        if (flatLeafDispatch) {
+            int id = flatLeafBoneId;
+            PolyMesh[] meshes = poseCache.meshes(id);
             if (meshes != null) {
-                int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
-                for (PolyMesh mesh : meshes) {
+                int actualLight = poseCache.isIlluminated(id) ? 15728880 : light;
+                PoseStack.Pose p = ps.last();
+                for (int m = 0; m < meshes.length; m++) {
+                    PolyMesh mesh = meshes[m];
                     if (routedBuffers != null) {
-                        // Fetch at the point of use: switching a nonfixed batch invalidates its old consumer.
                         if (mesh.hasSmoothNormals()) {
                             VertexConsumer triangles = routedBuffers.getBuffer(translucentPass
                                     ? SmoothMeshRenderTypes.translucent(routedTexture)
                                     : SmoothMeshRenderTypes.cutout(routedTexture));
-                            mesh.compileTrianglesConsumer(ps.last(), triangles, actualLight, overlay, r, g, b, a);
+                            mesh.compileTrianglesConsumer(p, triangles, actualLight, overlay, r, g, b, a);
                         } else {
                             VertexConsumer quads = routedBuffers.getBuffer(translucentPass
                                     ? TRANSLUCENT_CULL.apply(routedTexture) : RenderType.entityCutoutNoCull(routedTexture));
-                            mesh.compileConsumer(ps.last(), quads, actualLight, overlay, r, g, b, a);
+                            mesh.compileConsumer(p, quads, actualLight, overlay, r, g, b, a);
                         }
                     } else {
-                        mesh.compileConsumer(ps.last(), buf, actualLight, overlay, r, g, b, a);
+                        mesh.compileConsumer(p, buf, actualLight, overlay, r, g, b, a);
                     }
                 }
             }
+            return;
         }
-        for (IPolyMeshBone child : bone.getChildren()) {
-            renderBonesConsumer(child, ps, buf, light, overlay, r, g, b, a, translucentPass,
-                    routedBuffers, routedTexture);
+        if (!bone.isVisible()) {
+            handleInvisibleCaptureTarget(bone, ps);
+            return;
         }
+        if (isBoneScaleZero(bone)) return;
+        if (!meshAncestorBones.contains(bone.getName()) && !isFxCaptureTarget(bone.getName())) return;
+        if (isScopePassHidden(bone.getName())) return;
+        if (isRigExcluded(bone.getName())) return;
+        boolean skinHidden = isSkinHidden(bone.getName());     // 皮肤隐藏：只跳自己网格，子骨照画
 
-        ps.popPose();
+        ps.pushPose();
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
+            captureBonePose(bone, ps);
+
+            boolean isTranslucent = translucentBones.contains(bone.getName());
+            // 検視/皮肤隐藏中の骨は「この骨自身のメッシュ」だけ描画スキップ（子骨は通常描画）
+            if (!skinHidden && !isInspectHidden(bone.getName()) && isTranslucent == translucentPass
+                    && !hasTextureOverride(bone.getName())) {
+                List<PolyMesh> meshes = meshMap.get(bone.getName());
+                if (meshes != null) {
+                    int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
+                    for (PolyMesh mesh : meshes) {
+                        if (routedBuffers != null) {
+                            // Fetch at the point of use: switching a nonfixed batch invalidates its old consumer.
+                            if (mesh.hasSmoothNormals()) {
+                                VertexConsumer triangles = routedBuffers.getBuffer(translucentPass
+                                        ? SmoothMeshRenderTypes.translucent(routedTexture)
+                                        : SmoothMeshRenderTypes.cutout(routedTexture));
+                                mesh.compileTrianglesConsumer(ps.last(), triangles, actualLight, overlay, r, g, b, a);
+                            } else {
+                                VertexConsumer quads = routedBuffers.getBuffer(translucentPass
+                                        ? TRANSLUCENT_CULL.apply(routedTexture) : RenderType.entityCutoutNoCull(routedTexture));
+                                mesh.compileConsumer(ps.last(), quads, actualLight, overlay, r, g, b, a);
+                            }
+                        } else {
+                            mesh.compileConsumer(ps.last(), buf, actualLight, overlay, r, g, b, a);
+                        }
+                    }
+                }
+            }
+            for (IPolyMeshBone child : bone.getChildren()) {
+                renderBonesConsumer(child, ps, buf, light, overlay, r, g, b, a, translucentPass,
+                        routedBuffers, routedTexture);
+            }
+        } finally {
+            ps.popPose();
+        }
     }
 
     /** 按皮肤临时排除若干骨（换皮时替换件用，如换消声器）。传 null 或空集合=不排除。 */
     public void setSkinHiddenBones(java.util.Collection<String> bones) {
+        if (bones == null || bones.isEmpty()) {
+            if (skinHiddenBones.isEmpty()) return;
+            skinHiddenBones.clear();
+            poseCache.updateSkinHidden(skinHiddenBones);
+            return;
+        }
+        if (bones instanceof Set && bones.size() == skinHiddenBones.size() && skinHiddenBones.equals(bones)) {
+            return;
+        }
         skinHiddenBones.clear();
-        if (bones != null) skinHiddenBones.addAll(bones);
+        skinHiddenBones.addAll(bones);
+        poseCache.updateSkinHidden(skinHiddenBones);
     }
 
     /** 指定ボーン配下を通常描画から除外する（additional_magazine アニメーション中に使用） */
@@ -708,21 +1191,26 @@ public class PolyMeshModel {
         if (rootBoneName.equals(excludeSubtreeRoot)) return;
         excludeSubtreeRoot = rootBoneName;
         excludedBones.clear();
-        IPolyMeshBone bone = findBone(this.root, rootBoneName);
+        IPolyMeshBone bone = findBone(rootBoneName);
         if (bone != null) collectSubtreeBones(bone, excludedBones);
+        poseCache.updateRigExcluded(excludedBones);
     }
 
     public void addExcludeSubtree(String rootBoneName) {
-        IPolyMeshBone bone = findBone(this.root, rootBoneName);
+        IPolyMeshBone bone = findBone(rootBoneName);
         if (bone != null) {
             collectSubtreeBones(bone, excludedBones);
             excludeSubtreeRoot = null;
+            poseCache.updateRigExcluded(excludedBones);
         }
     }
 
     public void clearExcludeSubtree() {
         excludeSubtreeRoot = null;
-        excludedBones.clear();
+        if (!excludedBones.isEmpty()) {
+            excludedBones.clear();
+            poseCache.updateRigExcluded(excludedBones);
+        }
     }
 
     private void collectSubtreeBones(IPolyMeshBone bone, Set<String> result) {
@@ -732,17 +1220,27 @@ public class PolyMeshModel {
 
     public void renderSubtree(String rootBoneName, PoseStack ps, MultiBufferSource buf,
                               ResourceLocation tex, int light, int overlay, boolean useVBO) {
-        IPolyMeshBone targetBone = findBone(this.root, rootBoneName);
+        IPolyMeshBone targetBone = findBone(rootBoneName);
         if (targetBone == null) return;
         VertexConsumer vc = buf.getBuffer(RenderType.entityCutoutNoCull(tex));
         renderBonesConsumer(targetBone, ps, vc, light, overlay, 1f, 1f, 1f, 1f, false);
     }
 
     // =========================================================================
-    // 流动纹理オーバーレイパス（皮肤の星空流动）
+    // 星流オーバーレイパス（皮肤の星空流动）
     // =========================================================================
 
     public java.util.Map<String, String> getBoneTextures() { return getBoneTextures(null); }
+
+    /** Collects all distinct raw per-bone texture IDs across base and all skin variants (for priority warmup). */
+    public java.util.Set<String> getAllRawBoneTextureIds() {
+        if (boneTextures.isEmpty() && boneTextureSkins.isEmpty()) return java.util.Collections.emptySet();
+        java.util.Set<String> out = new java.util.LinkedHashSet<>(boneTextures.values());
+        for (java.util.Map<String, String> perSkin : boneTextureSkins.values()) {
+            out.addAll(perSkin.values());
+        }
+        return out;
+    }
 
     /**
      * 当前皮肤下每骨的生效贴图（骨 → 贴图 id）。
@@ -751,20 +1249,23 @@ public class PolyMeshModel {
      */
     public java.util.Map<String, String> getBoneTextures(String skinId) {
         if (boneTextureSkins.isEmpty()) return boneTextures;
+        String key = skinId == null ? "" : skinId;
+        Map<String, String> cached = boneTexturesCache.get(key);
+        if (cached != null) return cached;
         java.util.Map<String, String> out = new java.util.LinkedHashMap<>(boneTextures);
         for (java.util.Map.Entry<String, java.util.Map<String, String>> e : boneTextureSkins.entrySet()) {
-            String t = skinId == null || skinId.isEmpty() ? null : e.getValue().get(skinId);
+            String t = key.isEmpty() ? null : e.getValue().get(key);
             if (t == null || t.isEmpty()) t = e.getValue().get("default");
             if (t == null || t.isEmpty()) {
-                // 兜底：当前皮肤（或皮肤表读不到时）没有对应项 → 取表里第一个非空贴图。
-                // 不能留空：留空会导致这个骨在基础遍被跳过、发光遍又没贴图 ⇒ 部件直接消失（"透明"）。
                 for (String v : e.getValue().values()) {
                     if (v != null && !v.isEmpty()) { t = v; break; }
                 }
             }
             if (t != null && !t.isEmpty()) out.put(e.getKey(), t);
         }
-        return out;
+        Map<String, String> frozen = Collections.unmodifiableMap(out);
+        boneTexturesCache.put(key, frozen);
+        return frozen;
     }
 
     public boolean isGlowBone(String bone) { return glowBones.contains(bone); }
@@ -795,6 +1296,22 @@ public class PolyMeshModel {
 
     public boolean hasBoneOverrides() { return !boneTextures.isEmpty() || !boneTextureSkins.isEmpty(); }
     public boolean hasSkinFilteredBones() { return !boneSkins.isEmpty(); }
+    public boolean hasNbtFilteredBones() { return !boneNbtRules.isEmpty(); }
+
+    public java.util.Set<String> collectHiddenBones(String activeSkinId, net.minecraft.world.item.ItemStack stack) {
+        java.util.Set<String> baseHidden = collectSkinHidden(activeSkinId);
+        if (boneNbtRules.isEmpty()) return baseHidden;
+        java.util.Set<String> combined = null;
+        for (java.util.Map.Entry<String, NbtRule> e : boneNbtRules.entrySet()) {
+            if (!e.getValue().matches(stack)) {
+                if (combined == null) {
+                    combined = new java.util.HashSet<>(baseHidden);
+                }
+                combined.add(e.getKey());
+            }
+        }
+        return combined == null ? baseHidden : combined;
+    }
 
     /**
      * 当前皮肤下需要隐藏的骨（geo "skins" 白名单里不含该皮肤 id 的替换件）。
@@ -805,11 +1322,55 @@ public class PolyMeshModel {
         String id = activeSkinId == null ? "" : activeSkinId;
         // 皮肤表没读到 / 皮肤 id 未知时不要按 skins 白名单隐藏任何东西（否则 base+xinghe 两套替换件会一起消失）
         if (id.isEmpty()) return java.util.Collections.emptySet();
+        Set<String> cached = skinHiddenCache.get(id);
+        if (cached != null) return cached;
         java.util.Set<String> hidden = new java.util.HashSet<>();
         for (java.util.Map.Entry<String, java.util.Set<String>> e : boneSkins.entrySet()) {
             if (!e.getValue().contains(id)) hidden.add(e.getKey());
         }
-        return hidden;
+        Set<String> frozen = hidden.isEmpty()
+                ? Collections.emptySet()
+                : Collections.unmodifiableSet(hidden);
+        skinHiddenCache.put(id, frozen);
+        return frozen;
+    }
+
+    /**
+     * Batched GPU VBO pass for a pre-indexed per-bone texture group.
+     * Executes {@code renderType.setupRenderState()}, a single {@code shader.apply()} across all
+     * visible bones in {@code groupBoneIds}, and {@code renderType.clearRenderState()}.
+     */
+    public void renderBonesSubsetVbo(PoseStack ps, RenderType renderType,
+                                     int[] groupBoneIds, int groupBoneCount,
+                                     int light, float r, float g, float b, float a) {
+        if (groupBoneIds == null || groupBoneCount <= 0) return;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        if (!allVboUploaded) {
+            ensureAllUploaded(light);
+        }
+        boolean dissolveCfg = hasDissolveConfig();
+        renderType.setupRenderState();
+        try (PolyMesh.BatchDrawSession batch = PolyMesh.BatchDrawSession.begin()) {
+            for (int i = 0; i < groupBoneCount; i++) {
+                int id = groupBoneIds[i];
+                if (id < 0 || !poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)
+                        || !poseCache.hasTextureOverride(id)) {
+                    continue;
+                }
+                if (dissolveCfg ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) {
+                    continue;
+                }
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                Matrix4f mat = poseCache.worldPose(id);
+                for (int m = 0; m < meshes.length; m++) {
+                    batch.draw(meshes[m], mat, light, r, g, b, a);
+                }
+            }
+        } finally {
+            renderType.clearRenderState();
+        }
     }
 
     /**
@@ -819,43 +1380,101 @@ public class PolyMeshModel {
     public void renderBonesSubset(PoseStack ps, MultiBufferSource buf, RenderType renderType,
                                   java.util.Set<String> bones, int light, int overlay,
                                   float r, float g, float b, float a) {
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
         VertexConsumer vc = buf.getBuffer(renderType);
-        renderSubsetRec(root, ps, vc, bones, light, overlay, r, g, b, a);
+        int[] ids = poseCache.texOverrideBoneIds();
+        boolean dissolveCfg = hasDissolveConfig();
+        boolean activeDissolve = dissolveCfg && hasActiveDissolveThisFrame();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        if (!activeDissolve) {
+            for (int i = 0; i < ids.length; i++) {
+                int id = ids[i];
+                if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || !poseCache.hasTextureOverride(id)) continue;
+                String name = poseCache.name(id);
+                if (bones != null && !bones.contains(name)) continue;
+                if (dissolveCfg ? isInspectHidden(name) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                leafPose.pose().set(poseCache.worldPose(id));
+                leafPose.normal().set(poseCache.worldNormal(id));
+                for (int m = 0; m < meshes.length; m++) {
+                    meshes[m].compileConsumer(leafPose, vc, light, overlay, r, g, b, a);
+                }
+            }
+        } else {
+            this.flatLeafDispatch = true;
+            try {
+                for (int i = 0; i < ids.length; i++) {
+                    int id = ids[i];
+                    if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || !poseCache.hasTextureOverride(id)) continue;
+                    String name = poseCache.name(id);
+                    if (bones != null && !bones.contains(name)) continue;
+                    if (isInspectHidden(name)) continue;
+                    PolyMesh[] meshes = poseCache.meshes(id);
+                    if (meshes == null) continue;
+                    leafPose.pose().set(poseCache.worldPose(id));
+                    leafPose.normal().set(poseCache.worldNormal(id));
+                    this.flatLeafBoneId = id;
+                    renderSubsetRec(poseCache.bone(id), leafScratchStack, vc, bones, light, overlay, r, g, b, a);
+                }
+            } finally {
+                this.flatLeafDispatch = false;
+                this.flatLeafBoneId = -1;
+            }
+        }
     }
 
     private void renderSubsetRec(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
                                  java.util.Set<String> bones, int light, int overlay,
                                  float r, float g, float b, float a) {
-        if (!bone.isVisible()) return;
+        if (flatLeafDispatch) {
+            int id = flatLeafBoneId;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes != null) {
+                PoseStack.Pose p = ps.last();
+                for (int m = 0; m < meshes.length; m++) {
+                    meshes[m].compileConsumer(p, buf, light, overlay, r, g, b, a);
+                }
+            }
+            return;
+        }
+        if (!bone.isVisible() || isBoneScaleZero(bone)) return;
         if (!meshAncestorBones.contains(bone.getName())) return;
         if (isRigExcluded(bone.getName())) return;
         boolean skinHidden = isSkinHidden(bone.getName());     // 皮肤隐藏：只跳自己网格，子骨照画
         ps.pushPose();
-        bone.applyTransform(ps);
-        if (bones == null || bones.contains(bone.getName())) {
-            if (!skinHidden && !isInspectHidden(bone.getName()) && hasTextureOverride(bone.getName())) {
-                List<PolyMesh> meshes = meshMap.get(bone.getName());
-                if (meshes != null) {
-                    for (PolyMesh mesh : meshes) {
-                        mesh.compileConsumer(ps.last(), buf, light, overlay, r, g, b, a);
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
+            captureBonePose(bone, ps);
+            if (bones == null || bones.contains(bone.getName())) {
+                if (!skinHidden && !isInspectHidden(bone.getName()) && hasTextureOverride(bone.getName())) {
+                    List<PolyMesh> meshes = meshMap.get(bone.getName());
+                    if (meshes != null) {
+                        for (PolyMesh mesh : meshes) {
+                            mesh.compileConsumer(ps.last(), buf, light, overlay, r, g, b, a);
+                        }
                     }
                 }
             }
+            for (IPolyMeshBone child : bone.getChildren()) {
+                renderSubsetRec(child, ps, buf, bones, light, overlay, r, g, b, a);
+            }
+        } finally {
+            ps.popPose();
         }
-        for (IPolyMeshBone child : bone.getChildren()) {
-            renderSubsetRec(child, ps, buf, bones, light, overlay, r, g, b, a);
-        }
-        ps.popPose();
     }
 
     /** 基础绘制时跳过"有贴图覆盖的骨"（它们由各自的 pass 单独画）。 */
     private boolean hasTextureOverride(String bone) {
-        return boneTextures.containsKey(bone) || boneTextureSkins.containsKey(bone);
+        return (gunSurfacePlan!=null&&gunSurfacePlan.claims(bone)) || boneTextures.containsKey(bone) || boneTextureSkins.containsKey(bone);
     }
 
     /** rig 排除：整枝剪掉（语义 = 这套 rig 里根本不画这根骨及其子树）。 */
     private boolean isRigExcluded(String bone) {
-        return !excludedBones.isEmpty() && excludedBones.contains(bone);
+        return isScopePassHidden(bone) || (!excludedBones.isEmpty() && excludedBones.contains(bone));
     }
 
     /**
@@ -863,7 +1482,7 @@ public class PolyMeshModel {
      *
      * <p>不能剪整枝：被隐藏的原件子树里往往还有必须留着的东西——例如 `suppressor` 子树里
      * 挂着枪自带的狙击镜（`sup_sightbase → carry/carry_lens/carry_frame`），
-     * 换流动材质隐藏原皮消声器时若连子树一起剪，自带镜会凭空消失。</p>
+     * 换星河隐藏原皮消声器时若连子树一起剪，自带镜会凭空消失。</p>
      */
     private boolean isSkinHidden(String bone) {
         return !skinHiddenBones.isEmpty() && skinHiddenBones.contains(bone);
@@ -888,79 +1507,122 @@ public class PolyMeshModel {
                                    int light, int overlay, float r, float g, float b, float a,
                                    float uvOffU, float uvOffV) {
         if (starflowBones.isEmpty()) return;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
         VertexConsumer vc = buf.getBuffer(renderType);
-        renderStarflowBones(root, ps, vc, light, overlay, r, g, b, a, uvOffU, uvOffV);
+        int[] ids = poseCache.starflowBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+            if (dissolve ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            leafPose.pose().set(poseCache.worldPose(id));
+            leafPose.normal().set(poseCache.worldNormal(id));
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].compileConsumer(leafPose, vc, 15728880, overlay, r, g, b, a, uvOffU, uvOffV);
+            }
+        }
     }
 
     /**
-     * 流动纹理叠加层的 **VBO 路径**（等价于 {@link #renderStarflowOnly}，只画 starflow 骨）。
+     * 星流叠加层的 **VBO 路径**（等价于 {@link #renderStarflowOnly}，只画 starflow 骨）。
      *
      * <p>过滤规则与即时模式完全一致（可见性 / 网格祖先 / rig 排除 / 皮肤隐藏 / 有自己贴图的发光件不参与），
-     * 唯一区别是绘制走 VBO：顶点色与 UV 偏移烘进缓冲、量化键没变就零上传。</p>
+     * 唯一区别是绘制走 VBO：使用单 VBO 并由着色器属性传入 tint 与 UV 偏移。</p>
      *
      * @return true = 已用 VBO 画完；false = 当前环境（forceImmediate 等）需调用方走即时模式兜底
      */
     public boolean renderStarflowVbo(PoseStack ps, RenderType renderType, float r, float g, float b, float a,
                                      float uvOffU, float uvOffV) {
         if (forceImmediate || starflowBones.isEmpty()) return false;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
         com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset(uvOffU, uvOffV);
-        renderType.setupRenderState();                       // 与 renderVBO 同风格：状态在本方法内成对开关
-        renderStarflowVboRec(root, ps, r, g, b, a, uvOffU, uvOffV);
-        renderType.clearRenderState();
+        renderType.setupRenderState();
+        try (PolyMesh.BatchDrawSession batch = PolyMesh.BatchDrawSession.begin()) {
+            int[] ids = poseCache.starflowBoneIds();
+            boolean dissolve = hasDissolveConfig();
+            for (int i = 0; i < ids.length; i++) {
+                int id = ids[i];
+                if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+                if (dissolve ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                Matrix4f mat = poseCache.worldPose(id);
+                for (int m = 0; m < meshes.length; m++) {
+                    batch.draw(meshes[m], mat, 15728880, r, g, b, a);
+                }
+            }
+        } finally {
+            renderType.clearRenderState();
+        }
         return true;
     }
 
     private void renderStarflowVboRec(IPolyMeshBone bone, PoseStack ps, float r, float g, float b, float a,
                                       float uvOffU, float uvOffV) {
-        if (!bone.isVisible()) return;
+        if (!bone.isVisible() || isBoneScaleZero(bone)) return;
         if (!meshAncestorBones.contains(bone.getName())) return;
         if (isRigExcluded(bone.getName())) return;
         boolean skinHidden = isSkinHidden(bone.getName());
 
         ps.pushPose();
-        bone.applyTransform(ps);
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
 
-        if (!skinHidden && starflowBones.contains(bone.getName()) && !isInspectHidden(bone.getName())
-                && !hasTextureOverride(bone.getName())) {
-            List<PolyMesh> meshes = meshMap.get(bone.getName());
-            if (meshes != null) {
-                for (PolyMesh mesh : meshes) {
-                    mesh.ensureStarflowUploaded(r, g, b, a, 15728880);
-                    mesh.drawStarflowVbo(ps.last().pose());
+            if (!skinHidden && starflowBones.contains(bone.getName()) && !isInspectHidden(bone.getName())
+                    && !hasTextureOverride(bone.getName())) {
+                List<PolyMesh> meshes = meshMap.get(bone.getName());
+                if (meshes != null) {
+                    for (PolyMesh mesh : meshes) {
+                        mesh.ensureStarflowUploaded(r, g, b, a, 15728880);
+                        mesh.drawStarflowVbo(ps.last().pose());
+                    }
                 }
             }
+            for (IPolyMeshBone child : bone.getChildren()) {
+                renderStarflowVboRec(child, ps, r, g, b, a, uvOffU, uvOffV);
+            }
+        } finally {
+            ps.popPose();
         }
-        for (IPolyMeshBone child : bone.getChildren()) {
-            renderStarflowVboRec(child, ps, r, g, b, a, uvOffU, uvOffV);
-        }
-        ps.popPose();
     }
 
     private void renderStarflowBones(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
                                      int light, int overlay, float r, float g, float b, float a,
                                      float uvOffU, float uvOffV) {
-        if (!bone.isVisible()) return;
+        if (!bone.isVisible() || isBoneScaleZero(bone)) return;
         if (!meshAncestorBones.contains(bone.getName())) return;
         if (isRigExcluded(bone.getName())) return;
         boolean skinHidden = isSkinHidden(bone.getName());     // 皮肤隐藏：只跳自己网格，子骨照画
 
         ps.pushPose();
-        bone.applyTransform(ps);
+        try {
+            float preScaleSq = maxAxisLengthSq(ps.last().pose());
+            bone.applyTransform(ps);
+            if (isMatrixScaleZero(ps.last().pose(), preScaleSq)) return;
 
-        // 有自己贴图的骨（发光件）**不参与流动纹理叠加**：否则材质遮罩会把发光件盖住（用户 2026-09-13 要求）
-        if (!skinHidden && starflowBones.contains(bone.getName()) && !isInspectHidden(bone.getName())
-                && !hasTextureOverride(bone.getName())) {
-            List<PolyMesh> meshes = meshMap.get(bone.getName());
-            if (meshes != null) {
-                for (PolyMesh mesh : meshes) {
-                    mesh.compileConsumer(ps.last(), buf, 15728880, overlay, r, g, b, a, uvOffU, uvOffV);
+            // 有自己贴图的骨（发光件）**不参与星流叠加**：否则星云会把发光件盖住（用户 2026-09-13 要求）
+            if (!skinHidden && starflowBones.contains(bone.getName()) && !isInspectHidden(bone.getName())
+                    && !hasTextureOverride(bone.getName())) {
+                List<PolyMesh> meshes = meshMap.get(bone.getName());
+                if (meshes != null) {
+                    for (PolyMesh mesh : meshes) {
+                        mesh.compileConsumer(ps.last(), buf, 15728880, overlay, r, g, b, a, uvOffU, uvOffV);
+                    }
                 }
             }
+            for (IPolyMeshBone child : bone.getChildren()) {
+                renderStarflowBones(child, ps, buf, light, overlay, r, g, b, a, uvOffU, uvOffV);
+            }
+        } finally {
+            ps.popPose();
         }
-        for (IPolyMeshBone child : bone.getChildren()) {
-            renderStarflowBones(child, ps, buf, light, overlay, r, g, b, a, uvOffU, uvOffV);
-        }
-        ps.popPose();
     }
 
     /**
@@ -972,31 +1634,120 @@ public class PolyMeshModel {
      */
     public void renderSubtreeDirect(String rootBoneName, PoseStack ps,
                                     VertexConsumer vertexConsumer, int light, int overlay) {
-        IPolyMeshBone targetBone = findBone(this.root, rootBoneName);
+        IPolyMeshBone targetBone = findBone(rootBoneName);
         if (targetBone == null) return;
         renderBonesConsumer(targetBone, ps, vertexConsumer, light, overlay, 1f, 1f, 1f, 1f, false);
     }
 
+    // =========================================================================
+    // ステンシル専用ボーン（TacZ ocular 系）対応
+    // =========================================================================
+
+    /** ocular 系ボーン（とその配下）を登録する。モデル読み込み時に 1 回だけ呼ぶ想定。 */
+    public void setOcularSubtrees(Collection<String> rootBoneNames) {
+        collectSubtrees(rootBoneNames, ocularBones);
+        specialRootBones.addAll(rootBoneNames);
+        poseCache.updateScopeMasks(ocularBones, ocularRingBones, divisionBones);
+    }
+
+    /**
+     * division 系ボーン（とその配下）を登録する。モデル読み込み時に 1 回だけ呼ぶ想定。
+     * 登録したボーンは常に通常描画パスから除外される。
+     */
+    public void setDivisionSubtrees(Collection<String> rootBoneNames) {
+        collectSubtrees(rootBoneNames, divisionBones);
+        specialRootBones.addAll(rootBoneNames);
+        poseCache.updateScopeMasks(ocularBones, ocularRingBones, divisionBones);
+    }
+
+    /** ocular_ring ボーン（とその配下）を登録する。モデル読み込み時に 1 回だけ呼ぶ想定。 */
+    public void setOcularRingSubtrees(Collection<String> rootBoneNames) {
+        collectSubtrees(rootBoneNames, ocularRingBones);
+        poseCache.updateScopeMasks(ocularBones, ocularRingBones, divisionBones);
+    }
+
+    private void collectSubtrees(Collection<String> rootBoneNames, Set<String> result) {
+        result.clear();
+        for (String name : rootBoneNames) {
+            IPolyMeshBone bone = findBone(name);
+            if (bone != null) collectSubtreeBones(bone, result);
+        }
+    }
+
+    /** true にすると、ocular 系ボーンを通常描画パスから除外する */
+    public void setOcularBonesHidden(boolean hidden) {
+        this.ocularBonesHidden = hidden;
+    }
+
+    /** true にすると、ocular_ring ボーンを通常描画パスから除外する */
+    public void setOcularRingBonesHidden(boolean hidden) {
+        this.ocularRingBonesHidden = hidden;
+    }
+
+    /**
+     * TacZ の renderTempPart() から呼ばれ、指定ボーン配下のメッシュを
+     * 渡された VertexConsumer に書き込む。
+     *
+     * <p>キューブと同じ扱いにするため、isVisible()、excludedBones、各 hidden フラグ、
+     * translucent 分割はすべて無視する。GL のステンシル／カラーマスク／デプスマスク状態は
+     * TacZ 側が設定済みのものをそのまま使う（ここでは一切触らない）。</p>
+     *
+     * <p>poseStack には対象ボーンの「親まで」の変換が適用済みである前提。
+     * 対象ボーン自身の変換はここで適用する（BedrockPart.render() と同じ）。</p>
+     *
+     * <p>描画対象の配下に別の ocular / division ボーンがある場合、それは描かない
+     * （キューブの場合も、それらは TacZ によって非表示にされているため描かれない）。</p>
+     */
+    public void renderSubtreeForStencil(String rootBoneName, PoseStack ps,
+                                        VertexConsumer vc, int light, int overlay) {
+        IPolyMeshBone bone = findBone(rootBoneName);
+        if (bone == null) return;
+        renderBonesForStencil(bone, ps, vc, light, overlay, true);
+    }
+
+    private void renderBonesForStencil(IPolyMeshBone bone, PoseStack ps, VertexConsumer vc,
+                                       int light, int overlay, boolean isTop) {
+        if (!meshAncestorBones.contains(bone.getName())) return;
+        if (!isTop && specialRootBones.contains(bone.getName())) return;
+
+        ps.pushPose();
+        bone.applyTransform(ps);
+
+        List<PolyMesh> meshes = isSkinHidden(bone.getName()) || isInspectHidden(bone.getName())
+                ? null : meshMap.get(bone.getName());
+        if (meshes != null) {
+            int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
+            for (PolyMesh mesh : meshes) mesh.compileConsumer(ps.last(), vc, actualLight, overlay, 1f, 1f, 1f, 1f);
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderBonesForStencil(child, ps, vc, light, overlay, false);
+        }
+
+        ps.popPose();
+    }
+
+
+    private boolean isScopePassHidden(String name) {
+        return (ocularBonesHidden && ocularBones.contains(name))
+                || (ocularRingBonesHidden && ocularRingBones.contains(name))
+                || divisionBones.contains(name);
+    }
+
     public void renderBonesStencilOnly(String rootBoneName, PoseStack ps, MultiBufferSource buf,
                                        ResourceLocation tex, int light, int overlay) {
-        IPolyMeshBone bone = findBone(this.root, rootBoneName);
+        IPolyMeshBone bone = findBone(rootBoneName);
         if (bone == null) return;
         VertexConsumer vc = buf.getBuffer(RenderType.entityCutoutNoCull(tex));
         renderBonesConsumer(bone, ps, vc, light, overlay, 0f, 0f, 0f, 0f, false);
     }
 
     /** ボーン名でツリーを検索する */
-    private IPolyMeshBone findBone(IPolyMeshBone bone, String name) {
-        if (name.equals(bone.getName())) return bone;
-        for (IPolyMeshBone child : bone.getChildren()) {
-            IPolyMeshBone found = findBone(child, name);
-            if (found != null) return found;
-        }
-        return null;
+    private IPolyMeshBone findBone(String name) {
+        return boneIndex.find(name);
     }
 
     public boolean hasMeshInSubtree(String boneName) {
-        IPolyMeshBone bone = findBone(this.root, boneName);
+        IPolyMeshBone bone = findBone(boneName);
         if (bone == null) return false;
         return hasMeshInSubtreeInternal(bone);
     }
@@ -1015,3 +1766,5 @@ public class PolyMeshModel {
         }
     }
 }
+
+

@@ -11,6 +11,7 @@ public final class ScopeDbg {
     private ScopeDbg() {}
 
     public static void log(String tag, String msg) {
+        if (!TmlDebug.ENABLED) return;
         if (BUDGET.getAndDecrement() <= 0) return;
         long now = System.currentTimeMillis();
         Long last = LAST.get(tag);

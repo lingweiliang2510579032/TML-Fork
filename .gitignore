@@ -2,7 +2,9 @@
 /build/
 /run/
 /run-data/
-/libs/*.jar
+/libs/
+/compile_deps/
+/logs/
 /.idea/
 /.vscode/
 *.log

@@ -1,16 +1,40 @@
 modLoader="javafml"
 loaderVersion="${loader_version_range}"
 license="GPL-3.0-only"
+issueTrackerURL="https://github.com/lingweiliang2510579032/TML-Fork/issues"
 mixinConfigs="taczmeshloader.mixins.json"
 
 [[mods]]
 modId="taczmeshloader"
-version="0.1.17-public.1"
-authors = "VellEagle, TML-Fork contributors"
+version="0.1.30"
 displayName="TML-Fork"
-displayURL = "https://github.com/lingweiliang2510579032/TML-Fork"
-logoFile = "tmllogo.png"
-description='''This mod allows TacZ to load mesh geometry created with the Meshy plugin.'''
+authors="VellEagle（原作者）、雨夜（TML-Fork）"
+displayURL="https://github.com/lingweiliang2510579032/TML-Fork"
+logoFile="tmllogo.png"
+description='''
+【分支声明】
+本分支基于 TacZ Mesh Loader (1.20.1) 独立修改，
+属非官方二次开发版本，遵循 GPL-3.0-only 协议，
+完整保留原作者版权与开源许可声明。
+
+【原作者 / 原项目】
+原作者：VellEagle（TacZ Mesh Loader）
+CurseForge：
+https://www.curseforge.com/minecraft/mc-mods/tacz-mesh-loader
+GitHub：
+https://github.com/VellEagle/TacZMeshLoader
+
+【本分支 / 修改维护】
+维护者：雨夜（TML-Fork）
+GitHub：
+https://github.com/lingweiliang2510579032/TML-Fork
+
+【扩展说明】
+在原版Meshy网格加载基础上，扩展了皮肤系统、
+数据驱动粒子/光束/网格特效、泛光与材质渲染、
+终结特效与击杀图标及双持原生动画支持。
+
+'''
 
 [[dependencies.${mod_id}]]
     modId="forge"
@@ -29,9 +53,9 @@ description='''This mod allows TacZ to load mesh geometry created with the Meshy
 [[dependencies.${mod_id}]]
     modId="tacz"
     mandatory=true
-    versionRange="[1.1.8,)"
+    versionRange="[1.1.7,)"
     ordering="AFTER"
-    side="CLIENT"
+    side="BOTH"
 
 [modproperties.taczmeshloader]
 catalogueImageIcon = "assets/taczmeshloader/icon.png"

@@ -37,6 +37,9 @@
     },
     {
       "name": "FxHeldDepth"
+    },
+    {
+      "name": "Sampler5"
     }
   ],
   "uniforms": [
@@ -165,6 +168,98 @@
       "count": 1,
       "values": [
         0
+      ]
+    },
+    {
+      "name": "FxSourceViewToWorld",
+      "type": "matrix3x3",
+      "count": 9,
+      "values": [
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "FxSourceBasisReady",
+      "type": "int",
+      "count": 1,
+      "values": [
+        0
+      ]
+    },
+    {
+      "name": "FxSourceObjectReady",
+      "type": "int",
+      "count": 1,
+      "values": [
+        0
+      ]
+    },
+    {
+      "name": "FxSourceLitMode",
+      "type": "int",
+      "count": 1,
+      "values": [
+        0
+      ]
+    },
+    {
+      "name": "FxSourceMaskClip",
+      "type": "float",
+      "count": 1,
+      "values": [
+        -1
+      ]
+    },
+    {
+      "name": "Light0_Direction",
+      "type": "float",
+      "count": 3,
+      "values": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Light1_Direction",
+      "type": "float",
+      "count": 3,
+      "values": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "name": "FxGunOcclusion",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "name": "u_DepthFadeDistance",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0
+      ]
+    },
+    {
+      "name": "u_SubUVBlend",
+      "type": "float",
+      "count": 1,
+      "values": [
+        1
       ]
     }
   ]

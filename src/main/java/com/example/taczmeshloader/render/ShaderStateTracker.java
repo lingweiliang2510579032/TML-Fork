@@ -57,15 +57,13 @@ public final class ShaderStateTracker {
 
     /**
      * PolyMeshModel をシェーダー状態監視対象として登録する。
-     * {@link com.example.taczmeshloader.tacz.TaczPolyMeshGunModel#loadPolyMesh} および
-     * {@link com.example.taczmeshloader.tacz.TaczPolyMeshAttachmentModel#loadPolyMesh}
-     * の末尾から呼ばれる。
-     *
-     * @param model 監視対象のモデル（null は無視）
      */
     public static void register(PolyMeshModel model) {
         if (model != null) {
-            registeredModels.add(model);
+            model.forceImmediate = false;
+            synchronized (registeredModels) {
+                registeredModels.add(model);
+            }
         }
     }
 
@@ -75,11 +73,19 @@ public final class ShaderStateTracker {
      * @param model 解除するモデル
      */
     public static void unregister(PolyMeshModel model) {
-        registeredModels.remove(model);
+        synchronized (registeredModels) {
+            registeredModels.remove(model);
+        }
     }
 
-    private static void invalidateAll() {
-        for (PolyMeshModel model : registeredModels) {
+    private static java.util.List<PolyMeshModel> snapshotModels() {
+        synchronized (registeredModels) {
+            return new java.util.ArrayList<>(registeredModels);
+        }
+    }
+
+    public static void invalidateAll() {
+        for (PolyMeshModel model : snapshotModels()) {
             model.invalidateVboCache();
         }
     }
@@ -99,20 +105,27 @@ public final class ShaderStateTracker {
         if (event.phase != TickEvent.Phase.START) return;
         if (!OCULUS_LOADED) return;
 
+        boolean pipelineTransition = OculusStateGuard.checkPipelineTransition();
         boolean currentState = OculusCompat.isUsingRenderPack();
-
-        if (lastShaderState != null && lastShaderState != currentState) {
-            // パック切替時: 双方の状態で古い VBO が残らないよう破棄する
-            invalidateAll();
-            org.apache.logging.log4j.LogManager.getLogger("MeshyLoaderPerf")
-                    .info("[MeshyPerf] ShaderStateTracker: state -> {} invalidated {} model(s).",
-                            currentState, registeredModels.size());
-        }
+        boolean stateChanged = (lastShaderState != null && lastShaderState != currentState) || pipelineTransition;
         lastShaderState = currentState;
 
-        // 【实验A】不再强制即时：光影下也走 VBO（探针版，验证隐形是否复现/帧率是否回升）
-        for (PolyMeshModel model : registeredModels) {
-            model.forceImmediate = false;
+        if (stateChanged) {
+            java.util.List<PolyMeshModel> snapshot = snapshotModels();
+            for (PolyMeshModel model : snapshot) {
+                model.invalidateVboCache();
+                model.forceImmediate = false;
+            }
+            FxSceneCapture.invalidateInspectionCache();
+            FxHeldDepth.invalidate();
+            MeleeSurfaceRenderer.invalidate();
+            BloomPostProcessor.onPipelineTransition();
+            MeshyRenderTypes.clearCaches();
+            if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                org.apache.logging.log4j.LogManager.getLogger("MeshyLoaderPerf")
+                        .info("[MeshyPerf] ShaderStateTracker: state -> {} invalidated {} model(s).",
+                                currentState, snapshot.size());
+            }
         }
     }
 }

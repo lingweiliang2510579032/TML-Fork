@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.client.TmlTextureQuality;
 import com.example.taczmeshloader.tacz.TaczPolyMeshAttachmentModel;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -26,21 +27,78 @@ import java.nio.charset.StandardCharsets;
 @Mixin(value = ClientAttachmentIndex.class, remap = false)
 public class ClientAttachmentIndexMixin {
 
+    private static boolean scopeLensProbed = false;
+    private static java.lang.reflect.Method getScopeLensMethod = null;
+    private static java.lang.reflect.Method setScopeLensMethod = null;
+
+    private static void applyScopeLensIfAvailable(TaczPolyMeshAttachmentModel polyModel, AttachmentDisplay display) {
+        if (!scopeLensProbed) {
+            scopeLensProbed = true;
+            try {
+                java.lang.reflect.Method g = AttachmentDisplay.class.getMethod("getScopeLens");
+                java.lang.reflect.Method s = BedrockAttachmentModel.class.getMethod("setScopeLens", g.getReturnType());
+                getScopeLensMethod = g;
+                setScopeLensMethod = s;
+            } catch (Throwable ignored) {
+                getScopeLensMethod = null;
+                setScopeLensMethod = null;
+            }
+        }
+        if (getScopeLensMethod != null && setScopeLensMethod != null) {
+            try {
+                setScopeLensMethod.invoke(polyModel, getScopeLensMethod.invoke(display));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // 通常モデル（既存）
     // -----------------------------------------------------------------------
+
+    @org.spongepowered.asm.mixin.Unique
+    private static volatile Field meshyloader$modelTextureField;
+
+    @org.spongepowered.asm.mixin.Unique
+    private static ResourceLocation meshyloader$readModelTexture(ClientAttachmentIndex index) {
+        if (index == null) return null;
+        try {
+            Field f = meshyloader$modelTextureField;
+            if (f == null) {
+                f = ClientAttachmentIndex.class.getDeclaredField("modelTexture");
+                f.setAccessible(true);
+                meshyloader$modelTextureField = f;
+            }
+            return (ResourceLocation) f.get(index);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 
     @Inject(method = "checkTextureAndModel", at = @At("TAIL"))
     private static void meshyloader$afterCheckTextureAndModel(
             AttachmentDisplay display, ClientAttachmentIndex index, CallbackInfo ci) {
 
-        ResourceLocation modelId = display.getModel();
+        if (display != null && (display.isScope() || display.isSight())) {
+            // 不能调 index.getModelTexture()：TaCZ 1.2.0 中它会 ensureModelsLoaded() ->
+            // loadModelsIfNecessary() -> checkTextureAndModel() -> 本回调，形成无限递归，
+            // 导致进入世界时卡死在“加入世界中”。这里直接读字段，不触发懒加载。
+            ResourceLocation tex = meshyloader$readModelTexture(index);
+            if (tex != null) {
+                TmlTextureQuality.protectTexture(tex);
+            }
+            if (display.getSlotTextureLocation() != null) {
+                TmlTextureQuality.protectTexture(display.getSlotTextureLocation());
+            }
+        }
+
+        ResourceLocation modelId = display != null ? display.getModel() : null;
         if (modelId == null) return;
 
         ResourceLocation geoPath = new ResourceLocation(
                 modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json");
 
-        if (!hasPolyMesh(geoPath)) return;
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) return;
 
         BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(modelId);
         if (modelPOJO == null) return;
@@ -53,13 +111,15 @@ public class ClientAttachmentIndexMixin {
         polyModel.setIsSight(display.isSight());
         polyModel.loadPolyMesh(geoPath);
         if (!polyModel.hasPolyMesh()) return;
+        applyScopeLensIfAvailable(polyModel, display);
 
         try {
             Field field = ClientAttachmentIndex.class.getDeclaredField("attachmentModel");
             field.setAccessible(true);
             field.set(index, polyModel);
         } catch (Exception e) {
-            e.printStackTrace();
+            org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
+                    .error("[MeshyLoader] Failed to inject PolyMesh for attachment: {}", modelId, e);
         }
     }
 
@@ -92,6 +152,9 @@ public class ClientAttachmentIndexMixin {
             return;
         }
         if (currentLod == null) return;
+        if (display != null && (display.isScope() || display.isSight()) && currentLod.getRight() != null) {
+            TmlTextureQuality.protectTexture(currentLod.getRight());
+        }
 
         AttachmentLod attachmentLod = display.getAttachmentLod();
         if (attachmentLod == null || attachmentLod.getModelLocation() == null) return;
@@ -103,7 +166,7 @@ public class ClientAttachmentIndexMixin {
                 lodModelId.getNamespace(),
                 "geo_models/" + lodModelId.getPath() + ".json");
 
-        if (!hasPolyMesh(geoPath)) return;
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) return;
 
         BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(lodModelId);
         if (modelPOJO == null) return;
@@ -116,6 +179,7 @@ public class ClientAttachmentIndexMixin {
         polyLodModel.setIsSight(display.isSight());
         polyLodModel.loadPolyMesh(geoPath);
         if (!polyLodModel.hasPolyMesh()) return;
+        applyScopeLensIfAvailable(polyLodModel, display);
 
         try {
             Field lodField = ClientAttachmentIndex.class.getDeclaredField("lodModel");
@@ -125,25 +189,5 @@ public class ClientAttachmentIndexMixin {
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
                     .error("[MeshyLoader] Failed to inject LOD PolyMesh for attachment: {}", lodModelId, e);
         }
-    }
-
-    /** Cube-only geo files are common in TaCZ packs; leave their scope renderer untouched. */
-    private static boolean hasPolyMesh(ResourceLocation geoPath) {
-        var resource = Minecraft.getInstance().getResourceManager().getResource(geoPath);
-        if (resource.isEmpty()) return false;
-        try (var reader = new InputStreamReader(resource.get().open(), StandardCharsets.UTF_8)) {
-            JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
-            JsonArray geometries = root.getAsJsonArray("minecraft:geometry");
-            if (geometries == null || geometries.isEmpty()) return false;
-            JsonArray bones = geometries.get(0).getAsJsonObject().getAsJsonArray("bones");
-            if (bones == null) return false;
-            for (var bone : bones) {
-                if (bone.isJsonObject() && bone.getAsJsonObject().has("poly_mesh")) return true;
-            }
-        } catch (Exception e) {
-            org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
-                    .warn("Skipping invalid attachment geo {}: {}", geoPath, e.toString());
-        }
-        return false;
     }
 }

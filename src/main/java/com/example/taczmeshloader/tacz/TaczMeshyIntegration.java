@@ -54,8 +54,29 @@ public class TaczMeshyIntegration {
     public static void onClientSetup(FMLClientSetupEvent event) {
         event.enqueueWork(TaczPolyMeshGunModel::register);
         event.enqueueWork(RigGunModel::register);
+        event.enqueueWork(com.example.taczmeshloader.nzmrender.NativeGunModel::register);
         // MeshyLoader 独自の Accelerated Rendering 対応の初期化。
         // TacZ 本体の ARCompat::init と同じタイミング（FMLClientSetupEvent）で呼ぶ。
         event.enqueueWork(com.example.taczmeshloader.compat.ar.ARCompat::init);
+        // ModernFix 互換（mixin.perf.clear_mixin_classinfo 対策）
+        event.enqueueWork(TaczMeshyIntegration::preloadLateMixinTargets);
+    }
+
+    private static void preloadLateMixinTargets() {
+        final String[] targets = {
+                "com.tacz.guns.client.model.BedrockAttachmentModel",
+        };
+        for (String name : targets) {
+            try {
+                Class.forName(name, true, TaczMeshyIntegration.class.getClassLoader());
+                if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                    org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
+                            .info("[TacZMeshLoader] Preloaded mixin target: {}", name);
+                }
+            } catch (Throwable t) {
+                org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
+                        .warn("[TacZMeshLoader] Failed to preload mixin target: {}", name, t);
+            }
+        }
     }
 }

@@ -34,6 +34,18 @@ public final class TmlJeiPlugin implements IModPlugin {
             return weapon == null || skin.isEmpty()
                     ? IIngredientSubtypeInterpreter.NONE : weapon + "/" + skin;
         });
+        registration.registerSubtypeInterpreter(ModItems.WEAPON_CHARM.get(), (stack, context) -> {
+            ResourceLocation charmId = com.example.taczmeshloader.charm.WeaponCharmItem.charmId(stack);
+            return charmId == null ? IIngredientSubtypeInterpreter.NONE : charmId.toString();
+        });
+        registration.registerSubtypeInterpreter(ModItems.KILLFX_CARD.get(), (stack, context) -> {
+            ResourceLocation killFxId = com.example.taczmeshloader.killfx.KillFxCardItem.killFxId(stack);
+            return killFxId == null ? IIngredientSubtypeInterpreter.NONE : killFxId.toString();
+        });
+        registration.registerSubtypeInterpreter(ModItems.KILLICON_CARD.get(), (stack, context) -> {
+            ResourceLocation killIconId = com.example.taczmeshloader.killicon.KillIconCardItem.killIconId(stack);
+            return killIconId == null ? IIngredientSubtypeInterpreter.NONE : killIconId.toString();
+        });
     }
 
     @Override
@@ -43,13 +55,22 @@ public final class TmlJeiPlugin implements IModPlugin {
             ItemStack stack = GunItemBuilder.create().setId(entry.getKey()).build();
             if (!stack.isEmpty()) stacks.add(stack);
         }
-        if (ModList.get().isLoaded("lrtactical")) {
+        if (ModList.get() != null && ModList.get().isLoaded("lrtactical")) {
+            LrtBridge.appendMeleeStacks(stacks);
+        }
+        stacks.addAll(ModItems.allSkinCards());
+        stacks.addAll(ModItems.allWeaponCharms());
+        stacks.addAll(ModItems.allKillFxCards());
+        stacks.addAll(ModItems.allKillIconCards());
+        registration.addExtraItemStacks(stacks);
+    }
+
+    private static final class LrtBridge {
+        static void appendMeleeStacks(List<ItemStack> stacks) {
             for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
                 ItemStack stack = index.createItemStack();
                 if (!stack.isEmpty()) stacks.add(stack);
             }
         }
-        stacks.addAll(ModItems.allSkinCards());
-        registration.addExtraItemStacks(stacks);
     }
 }

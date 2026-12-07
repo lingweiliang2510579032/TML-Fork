@@ -22,6 +22,9 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 
 import java.io.InputStreamReader;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -47,6 +50,8 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     private List<IPolyMeshBone> cachedRootChildren = null;
     private LrPolyMeshModel thirdPersonRight;
     private LrPolyMeshModel thirdPersonLeft;
+    private LrPolyMeshModel projectileModel;
+    private boolean dualWieldThirdPerson = false;
     private boolean allowThirdPersonModels = true;
     private LrFxSource fxSource;
     private final java.util.Map<String, com.example.taczmeshloader.render.MeleeSurfaceMaterial> surfaceMaterials = new java.util.LinkedHashMap<>();
@@ -54,6 +59,36 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     private static final org.apache.logging.log4j.Logger MESH_LOG =
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader");
+    private static final MethodHandle SUPER_RENDER_10 = findSuperRender10();
+    private static final MethodHandle LR_BONE_TEXTURE_PASS = findLrBoneTexturePass();
+    private static final ThreadLocal<Boolean> IN_SUPER_9 = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    private static MethodHandle findSuperRender10() {
+        try {
+            return MethodHandles.lookup().findSpecial(
+                    CustomBedrockModel.class,
+                    "render",
+                    MethodType.methodType(void.class,
+                            PoseStack.class, ItemDisplayContext.class, RenderType.class,
+                            int.class, int.class, float.class, float.class, float.class, float.class,
+                            MultiBufferSource.class),
+                    LrPolyMeshModel.class);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static MethodHandle findLrBoneTexturePass() {
+        try {
+            Class<?> passClass = Class.forName("com.example.taczmeshloader.lrtactical.LrBoneTexturePass");
+            return MethodHandles.publicLookup().findStatic(passClass, "render",
+                    MethodType.methodType(void.class,
+                            PolyMeshModel.class, PoseStack.class, MultiBufferSource.BufferSource.class,
+                            ItemStack.class, String.class, int.class, int.class));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     public LrPolyMeshModel(BedrockModelPOJO pojo, BedrockVersion version) {
         super(pojo, version);
@@ -67,7 +102,27 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     public void render(PoseStack poseStack,
                        ItemDisplayContext transformType,
                        RenderType renderType,
-                       int light, int overlay) {
+                       int light, int overlay,
+                       float red, float green, float blue, float alpha) {
+        if (SUPER_RENDER_10 != null || Boolean.TRUE.equals(IN_SUPER_9.get())) {
+            super.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha);
+            return;
+        }
+        render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha,
+                Minecraft.getInstance().renderBuffers().bufferSource());
+    }
+
+    @Override
+    public void render(PoseStack poseStack,
+                       ItemDisplayContext transformType,
+                       RenderType renderType,
+                       int light, int overlay,
+                       float red, float green, float blue, float alpha,
+                       MultiBufferSource bufferSource) {
+        if (isEntityRendering() && projectileModel != null) {
+            projectileModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+            return;
+        }
         // GUI previews share this model but never own the first-person FX lifecycle.
         if (transformType.firstPerson() && fxSource != null
                 && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()) {
@@ -77,7 +132,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 ? thirdPersonLeft : transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
                 ? thirdPersonRight : null;
         if (handModel != null) {
-            handModel.render(poseStack, transformType, renderType, light, overlay);
+            handModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
             return;
         }
         // Mesh skins and held FX capture depth before returning to the hand renderer.
@@ -86,19 +141,74 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
         if (shouldRestoreAcceleration) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
         try {
-            super.render(poseStack, transformType, renderType, light, overlay);
-            renderPolyMeshLayer(poseStack, transformType, light, overlay);
+            if (SUPER_RENDER_10 != null) {
+                try {
+                    SUPER_RENDER_10.invokeExact(this, poseStack, transformType, renderType,
+                            light, overlay, red, green, blue, alpha, bufferSource);
+                } catch (RuntimeException | Error e) {
+                    throw e;
+                } catch (Throwable t) {
+                    throw new RuntimeException(t);
+                }
+            } else {
+                IN_SUPER_9.set(Boolean.TRUE);
+                try {
+                    super.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha);
+                } finally {
+                    IN_SUPER_9.set(Boolean.FALSE);
+                }
+            }
+            renderPolyMeshLayer(poseStack, transformType, light, overlay, bufferSource);
         } finally {
             if (shouldRestoreAcceleration) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
         }
     }
 
     public boolean hasThirdPersonPair() {
-        return thirdPersonRight != null && thirdPersonLeft != null;
+        return dualWieldThirdPerson && thirdPersonRight != null && thirdPersonLeft != null;
     }
 
     public ResourceLocation geoLocation() {
         return geoLocation;
+    }
+
+    public void collectPolyMeshModelsForWarmup(List<PolyMeshModel> out) {
+        if (polyMeshModel != null) out.add(polyMeshModel);
+        if (thirdPersonRight != null && thirdPersonRight.polyMeshModel != null) out.add(thirdPersonRight.polyMeshModel);
+        if (thirdPersonLeft != null && thirdPersonLeft.polyMeshModel != null) out.add(thirdPersonLeft.polyMeshModel);
+        if (projectileModel != null && projectileModel.polyMeshModel != null) out.add(projectileModel.polyMeshModel);
+    }
+
+    public void collectWarmupTextures(java.util.Map<ResourceLocation, Boolean> out) {
+        if (baseTexture != null) out.putIfAbsent(baseTexture, Boolean.TRUE);
+        if (texture != null) out.putIfAbsent(texture, Boolean.TRUE);
+        for (ResourceLocation st : skinTextures.values()) {
+            if (st != null) out.putIfAbsent(st, Boolean.TRUE);
+        }
+        collectSingleLrGeoWarmup(this, out);
+        if (thirdPersonRight != null) collectSingleLrGeoWarmup(thirdPersonRight, out);
+        if (thirdPersonLeft != null) collectSingleLrGeoWarmup(thirdPersonLeft, out);
+        if (projectileModel != null) collectSingleLrGeoWarmup(projectileModel, out);
+    }
+
+    private static void collectSingleLrGeoWarmup(LrPolyMeshModel m, java.util.Map<ResourceLocation, Boolean> out) {
+        if (m.geoLocation != null) {
+            for (ResourceLocation loc : com.example.taczmeshloader.client.MeshTextureWarmup.getTexturesForGeo(m.geoLocation)) {
+                out.merge(loc, com.example.taczmeshloader.client.MeshTextureWarmup.hasKnownPbr(loc), (a, b) -> a || b);
+            }
+        }
+        if (m.polyMeshModel != null) {
+            for (String rawBt : m.polyMeshModel.getAllRawBoneTextureIds()) {
+                ResourceLocation rl = ResourceLocation.tryParse(rawBt);
+                if (rl != null) {
+                    String p = rl.getPath();
+                    ResourceLocation texFile = (p.startsWith("textures/") && p.endsWith(".png"))
+                            ? rl
+                            : new ResourceLocation(rl.getNamespace(), "textures/" + p + ".png");
+                    out.putIfAbsent(texFile, Boolean.TRUE);
+                }
+            }
+        }
     }
 
     /** Called with the actual rendered stack, including previews and dropped items. */
@@ -109,8 +219,18 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             selected = skinTextures.getOrDefault(stack.getTag().getString(skinNbtKey), baseTexture);
         }
         texture = selected;
-        if (thirdPersonRight != null) thirdPersonRight.texture = selected;
-        if (thirdPersonLeft != null) thirdPersonLeft.texture = selected;
+        if (thirdPersonRight != null) {
+            thirdPersonRight.texture = selected;
+            thirdPersonRight.renderStack = renderStack;
+        }
+        if (thirdPersonLeft != null) {
+            thirdPersonLeft.texture = selected;
+            thirdPersonLeft.renderStack = renderStack;
+        }
+        if (projectileModel != null) {
+            projectileModel.texture = selected;
+            projectileModel.renderStack = renderStack;
+        }
     }
 
     private void loadSkinTextures(JsonObject rawJson) {
@@ -149,16 +269,18 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     private void clearThirdPersonModels() {
         if (thirdPersonRight != null && thirdPersonRight.polyMeshModel != null) thirdPersonRight.polyMeshModel.close();
         if (thirdPersonLeft != null && thirdPersonLeft.polyMeshModel != null) thirdPersonLeft.polyMeshModel.close();
+        if (projectileModel != null && projectileModel.polyMeshModel != null) projectileModel.polyMeshModel.close();
+        projectileModel = null;
         thirdPersonRight = null;
         thirdPersonLeft = null;
+        dualWieldThirdPerson = false;
     }
 
     private void renderPolyMeshLayer(PoseStack poseStack, ItemDisplayContext ctx,
-                                     int light, int overlay) {
+                                     int light, int overlay, MultiBufferSource bufferSource) {
         if (polyMeshModel == null || texture == null) return;
 
         Minecraft mc = Minecraft.getInstance();
-        MultiBufferSource.BufferSource bufferSource = mc.renderBuffers().bufferSource();
 
         // GUI・HEAD などのアイコン/2D表示コンテキストでは、VBO 直接描画が
         // GUI のフレームバッファーに正しく書き込めずアイコンが透明になるため VBO を使わない。
@@ -180,26 +302,41 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         }
 
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
-        if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-            bufferSource.endBatch(RenderType.entityCutoutNoCull(texture));
-            bufferSource.endBatch(RenderType.entityCutout(texture));
-            if (polyMeshModel.hasSmoothMeshes()) {
-                com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bufferSource, texture);
+        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+            com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityCutoutNoCull(texture));
+            com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityCutout(texture));
+            if (polyMeshModel.hasSmoothMeshes() && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+                com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bs, texture);
             }
         }
 
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
-            if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-                if (net.minecraftforge.fml.ModList.get().isLoaded("oculus")) {
-                    bufferSource.endBatch(RenderType.entityTranslucentCull(texture));
-                } else {
+            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                if (!net.minecraftforge.fml.ModList.get().isLoaded("oculus")
+                        && bufferSource == mc.renderBuffers().bufferSource()) {
                     MeshyBatchFlushHandler.markTranslucentPending(texture);
+                } else {
+                    com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(texture));
                 }
-                if (polyMeshModel.hasSmoothMeshes()) {
-                    com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bufferSource, texture);
+                if (polyMeshModel.hasSmoothMeshes() && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+                    com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bs, texture);
                 }
             }
+        }
+
+        if (LR_BONE_TEXTURE_PASS != null) {
+            try {
+                MultiBufferSource.BufferSource bs = bufferSource instanceof MultiBufferSource.BufferSource b
+                        ? b : mc.renderBuffers().bufferSource();
+                LR_BONE_TEXTURE_PASS.invokeExact(polyMeshModel, poseStack, bs, renderStack, skinNbtKey, light, overlay);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (!isIconContext && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+            com.example.taczmeshloader.charm.CharmRenderer.render(
+                    null, this.polyMeshModel, this.renderStack, poseStack, bs, ctx, light, overlay);
         }
 
         if (!isGuiLike) {
@@ -237,8 +374,8 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 "geo_models/" + modelLocation.getPath() + ".json"
         );
 
-        // poly_mesh JSON が存在する場合のみロード（なければ通常の cubeモデルとして動作）
-        if (Minecraft.getInstance().getResourceManager().getResource(geoPath).isEmpty()) return;
+        // poly_mesh が含まれる場合のみロード（なければ通常の cubeモデルとして動作）
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) return;
 
         model.loadPolyMesh(geoPath, texture);
     }
@@ -253,11 +390,12 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             fxSource = null;
             surfaceMaterials.clear();
 
-            var resource = Minecraft.getInstance().getResourceManager()
-                    .getResource(modelLocation).orElseThrow();
-
-            try (var reader = new InputStreamReader(resource.open(), java.nio.charset.StandardCharsets.UTF_8)) {
-                JsonObject rawJson = JsonParser.parseReader(reader).getAsJsonObject();
+            JsonObject rawJson = LrPolyMeshInjector.getOrParseGeoJson(
+                    modelLocation, Minecraft.getInstance().getResourceManager());
+            if (texture != null) {
+                com.example.taczmeshloader.client.TmlTextureQuality.registerNamespace(texture.getNamespace());
+            }
+            {
                 loadSkinTextures(rawJson);
                 if (allowThirdPersonModels && rawJson.has("extras")) {
                     try {
@@ -288,6 +426,17 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                if (rawJson.has("extras") && rawJson.get("extras").isJsonObject()) {
+                    JsonObject ex = rawJson.getAsJsonObject("extras");
+                    if (ex.has("light_limit") && ex.get("light_limit").isJsonObject()) {
+                        JsonObject ll = ex.getAsJsonObject("light_limit");
+                        int skyCap = (ll.has("sky") && ll.get("sky").isJsonPrimitive()) ? ll.get("sky").getAsInt() : -1;
+                        int blockCap = (ll.has("block") && ll.get("block").isJsonPrimitive()) ? ll.get("block").getAsInt() : -1;
+                        float keep = (ll.has("keep") && ll.get("keep").isJsonPrimitive()) ? ll.get("keep").getAsFloat() : 0f;
+                        this.polyMeshModel.setLightLimits(skyCap, blockCap, keep, keep);
+                    }
+                }
+                com.example.taczmeshloader.charm.CharmRenderer.registerSocketsForGun(this.polyMeshModel, rawJson);
                 this.cachedRootChildren = null;
                 ShaderStateTracker.register(this.polyMeshModel);
                 if (allowThirdPersonModels && rawJson.has("extras")
@@ -296,18 +445,34 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 }
                 if (allowThirdPersonModels && rawJson.has("extras")) {
                     JsonObject extras = rawJson.getAsJsonObject("extras");
+                    if (extras.has("projectile_model")) {
+                        try {
+                            projectileModel = loadThirdPersonHand(extras.get("projectile_model").getAsString(), texture);
+                        } catch (Exception error) {
+                            MESH_LOG.error("[MeshyLoader] Failed to load projectile model for {}", modelLocation, error);
+                        }
+                    }
                     if (extras.has("third_person_hand_models")) {
                         JsonObject hands = extras.getAsJsonObject("third_person_hand_models");
                         try {
-                            thirdPersonRight = loadThirdPersonHand(hands.get("right").getAsString(), texture);
-                            thirdPersonLeft = loadThirdPersonHand(hands.get("left").getAsString(), texture);
+                            if (hands.has("right")) {
+                                thirdPersonRight = loadThirdPersonHand(hands.get("right").getAsString(), texture);
+                            }
+                            if (hands.has("left")) {
+                                thirdPersonLeft = loadThirdPersonHand(hands.get("left").getAsString(), texture);
+                            }
+                            dualWieldThirdPerson = hands.has("dual_wield")
+                                    ? hands.get("dual_wield").getAsBoolean()
+                                    : (thirdPersonRight != null && thirdPersonLeft != null);
                         } catch (Exception error) {
                             clearThirdPersonModels();
                             MESH_LOG.error("[MeshyLoader] Failed to load third-person hands for {}", modelLocation, error);
                         }
                     }
                 }
-                MESH_LOG.info("[MeshyLoader] Loaded LR poly_mesh from: {}", modelLocation);
+                if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                    MESH_LOG.info("[MeshyLoader] Loaded LR poly_mesh from: {}", modelLocation);
+                }
             }
         } catch (Exception e) {
             MESH_LOG.error("[MeshyDebug][LrPolyMeshModel] FAILED: location={}", modelLocation, e);
@@ -329,9 +494,13 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         @Override public float getRotX()         { return part.xRot; }
         @Override public float getRotY()         { return part.yRot; }
         @Override public float getRotZ()         { return part.zRot; }
-        @Override public float getScaleX()       { return part.xScale == 0 ? 1f : part.xScale; }
-        @Override public float getScaleY()       { return part.yScale == 0 ? 1f : part.yScale; }
-        @Override public float getScaleZ()       { return part.zScale == 0 ? 1f : part.zScale; }
+        @Override public float getScaleX()       { return part.xScale; }
+        @Override public float getScaleY()       { return part.yScale; }
+        @Override public float getScaleZ()       { return part.zScale; }
+        @Override public float getOffsetX()      { return part.offsetX; }
+        @Override public float getOffsetY()      { return part.offsetY; }
+        @Override public float getOffsetZ()      { return part.offsetZ; }
+        @Override public org.joml.Quaternionf getAdditionalQuaternion() { return part.additionalQuaternion; }
         @Override public boolean isVisible()     { return part.visible; }
         @Override public boolean isIlluminated() { return part.illuminated; }
         @Override
