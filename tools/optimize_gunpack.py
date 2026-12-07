@@ -4,19 +4,25 @@
 ================================================
 
 用途：
-  针对体积过大（例如 200 MB ~ 500 MB+）的网格枪包，提供一套安全、可预览、
-  无损或近无损的综合瘦身方案：
-    1. 体积结构诊断与最大文件排行（--dry-run 即可查看，不写入任何文件）。
-    2. 扫描未被任何 JSON 引用的孤立贴图（默认仅列出，显式传 --prune-unused 才删除）。
-    3. 按 SHA-256 去重完全相同的贴图并自动重写引用（--dedupe-textures）。
-    4. 按上限等比缩小超大贴图，并对 _n.png 法线贴图自动重新单位归一化（--max-tex-size）。
-    5. 安全将 TML-Fork 管辖的纯不透明大 PNG 转为高质量 4:4:4 JPEG，并自动把对应引用
-       改写为 TML-Fork 原生识别的完整路径 "<ns>:textures/.../<name>.jpg"（--png-to-jpg）。
-       * 自动保护 display/ 引用的贴图、带透明通道贴图、labPBR 伴生组、法线/通道图与 UI 图标，
-         绝不破坏 TaCZ 原生加载与光影表现。
-    6. 对其余保留的 PNG 执行无损压缩（仅确实变小时替换）。
-    7. 对 *_geo.json 的 poly_mesh 执行坐标精度整理、顶点/法线/UV 索引去重与紧凑化（--compact-geo）。
-    8. 检查双份 tacz_sounds/ 音效并可选调用本机 ffmpeg 重编码压缩（--optimize-audio）。
+  针对体积过大（例如 200 MB ~ 500 MB+）的网格枪包，提供一套 A+B+C 三级级联瘦身方案：
+    A 级（零损耗减重）：
+      1. 体积结构诊断与最大文件排行（--dry-run 即可查看，不写入任何文件）。
+      2. 扫描未被任何 JSON 引用的孤立贴图（默认仅列出，显式传 --prune-unused 才删除）。
+      3. 按 SHA-256 去重完全相同的贴图并自动重写引用（--dedupe-textures）。
+    B 级（分级分辨率 + 法线保真）：
+      4. 主力贴图与次要/特效/辅助贴图分级封顶（--max-tex-size 1024 / --secondary-tex-size 512），
+         并对 _n.png 法线贴图自动重新单位归一化，避免光影下接缝发黑。
+    C 级（编码级压缩 + 兼容防回归）：
+      5. 安全将 TML-Fork 管辖的纯不透明大 PNG 转为高质量 4:4:4 JPEG，并自动把对应引用
+         改写为 TML-Fork 原生识别的完整路径 "<ns>:textures/.../<name>.jpg"（--png-to-jpg）。
+         * 自动保护 display/ 引用的贴图、带透明通道贴图、labPBR 伴生组、法线/通道图与 UI 图标，
+           绝不破坏 TaCZ 原生加载与光影表现。
+      6. 对其余保留的 PNG 执行无损压缩（仅确实变小时替换）。
+      7. 对 *_geo.json 的 poly_mesh 执行坐标精度整理、顶点/法线/UV 索引去重与紧凑化（--compact-geo）。
+      8. 将原生骨架动画 JSON 无损 GZIP 为 .json.gz 并同步更新路径引用（--gzip-native-json），
+         既大幅减小体积又彻底避免与 GeckoLib 4 的 animations/*.json 全局扫描冲突。
+      9. 检查双份 tacz_sounds/ 音效并可选调用本机 ffmpeg 重编码压缩（--optimize-audio），
+         优化完成后自动执行全包跨 JSON 引用完整性校验。
 
 环境依赖：
   - 基础功能（体积诊断、重复贴图去重、未引用贴图扫描、_geo.json 紧凑化）：仅需 Python 3.9+ 标准库。
@@ -44,6 +50,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -68,7 +75,9 @@ except ImportError:
 # ============================================================================
 # 创作者默认参数区（可通过命令行覆盖）
 # ============================================================================
-DEFAULT_MAX_TEX_SIZE = 1024     # 超大贴图单边像素上限（0 表示不缩放）
+DEFAULT_MAX_TEX_SIZE = 1024     # 主力贴图单边像素上限（0 表示不缩放）
+DEFAULT_SECONDARY_TEX_SIZE = 512  # 次要/特效/辅助贴图单边像素上限（0 表示跟随主力上限）
+DEFAULT_SECONDARY_PATTERNS = "/fx/,/particle,/attachment/,/charm/,/extra/,/secondary/"
 DEFAULT_JPG_QUALITY = 92        # JPEG 质量（建议 90 ~ 95，配合 4:4:4 几乎无肉眼色差）
 DEFAULT_JPG_MIN_KB = 150        # 仅大于该体积（KB）的不透明 PNG 才尝试转 JPG
 DEFAULT_POS_DECIMALS = 4        # poly_mesh 顶点坐标小数位
@@ -631,9 +640,118 @@ def optimize_audio_files(pack_root: str, quality: int) -> Tuple[int, int]:
     return converted, saved
 
 
+def gzip_native_animation_jsons(pack_root: str) -> Tuple[int, int, int]:
+    """将 nzm_presentations/ 引用的非标准动画 .json 无损 GZIP 为 .json.gz 并同步更新路径引用。"""
+    pres_jsons: List[str] = []
+    for dp, _, fns in os.walk(pack_root):
+        for fn in fns:
+            if not fn.lower().endswith(".json"):
+                continue
+            fp = os.path.join(dp, fn)
+            rel = rel_posix(fp, pack_root)
+            if "/nzm_presentations/" in rel:
+                pres_jsons.append(fp)
+    if not pres_jsons:
+        return 0, 0, 0
+
+    # 仅压缩被 nzm_presentations 引用的 animations/ 下非 *.animation.json 原生动作文件
+    targets: Dict[str, str] = {}  # "ns:path.json" -> abs_path
+    for fp in pres_jsons:
+        data = load_json_lenient(fp)
+        if data is None:
+            continue
+        for s in iter_strings(data):
+            base = s.split("#", 1)[0].strip()
+            if ":" not in base:
+                continue
+            ns, sub = base.split(":", 1)
+            sub_low = sub.lower()
+            if not sub_low.endswith(".json") or sub_low.endswith(".animation.json"):
+                continue
+            if not (sub_low.startswith("animations/") or "/animations/" in sub_low):
+                continue
+            cand = os.path.join(pack_root, "assets", ns, sub.replace("/", os.sep))
+            if os.path.isfile(cand):
+                targets[base] = cand
+
+    if not targets:
+        return 0, 0, 0
+
+    compressed_cnt = 0
+    saved_bytes = 0
+    done_map: Dict[str, str] = {}
+    for old_rl, abs_fp in sorted(targets.items()):
+        raw = open(abs_fp, "rb").read()
+        gz_bytes = gzip.compress(raw, compresslevel=9, mtime=0)
+        gz_fp = abs_fp + ".gz"
+        with open(gz_fp, "wb") as f:
+            f.write(gz_bytes)
+        os.remove(abs_fp)
+        done_map[old_rl] = old_rl + ".gz"
+        compressed_cnt += 1
+        saved_bytes += len(raw) - len(gz_bytes)
+
+    ref_edits = 0
+    for fp in pres_jsons:
+        data = load_json_lenient(fp)
+        if data is None:
+            continue
+
+        def _repl(s: str) -> str:
+            if "#" in s:
+                base, frag = s.split("#", 1)
+                if base.strip() in done_map:
+                    return done_map[base.strip()] + "#" + frag
+                return s
+            if s.strip() in done_map:
+                return done_map[s.strip()]
+            return s
+
+        new_data, cnt = rewrite_strings(data, _repl)
+        if cnt > 0:
+            with open(fp, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(new_data, f, ensure_ascii=False, separators=(",", ":"))
+            ref_edits += cnt
+    return compressed_cnt, saved_bytes, ref_edits
+
+
+def verify_cross_json_refs(pack_root: str) -> List[str]:
+    """瘦身后跨 JSON 引用完整性自检：确认显式后缀贴图与原生网格/动画文件无断链。"""
+    missing: List[str] = []
+    builtin_ns = {"minecraft", "tacz", "lrtactical", "taczmeshloader"}
+    for dp, _, fns in os.walk(pack_root):
+        for fn in fns:
+            if not fn.lower().endswith(".json"):
+                continue
+            fp = os.path.join(dp, fn)
+            rel_json = rel_posix(fp, pack_root)
+            if not rel_json.startswith("assets/"):
+                continue
+            data = load_json_lenient(fp)
+            if data is None:
+                continue
+            for s in iter_strings(data):
+                base = s.split("#", 1)[0].strip()
+                if ":" not in base or " " in base:
+                    continue
+                ns, path = base.split(":", 1)
+                if ns in builtin_ns or not path:
+                    continue
+                low = path.lower()
+                if low.endswith((".png", ".jpg", ".jpeg")):
+                    rel_target = f"assets/{ns}/{path}" if path.startswith("textures/") else f"assets/{ns}/textures/{path}"
+                    if not os.path.isfile(os.path.join(pack_root, rel_target.replace("/", os.sep))):
+                        missing.append(f"{rel_json} -> {base}")
+                elif ("/nzm_presentations/" in rel_json or "/native_materials/" in rel_json) and low.endswith((".json", ".json.gz")):
+                    rel_target = f"assets/{ns}/{path}"
+                    if not os.path.isfile(os.path.join(pack_root, rel_target.replace("/", os.sep))):
+                        missing.append(f"{rel_json} -> {base}")
+    return missing
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="TML-Fork / TaCZ 枪包体积诊断、贴图瘦身、法线归一化与网格紧凑化工具。"
+        description="TML-Fork / TaCZ 枪包 A+B+C 三级级联瘦身、法线归一化、.json.gz 压缩与网格紧凑化工具。"
     )
     parser.add_argument("--input", "-i", required=True, help="源枪包目录路径（只读，不被改动）")
     parser.add_argument("--output", "-o", default="", help="优化后输出目录路径（非 --dry-run 时必填）")
@@ -641,28 +759,44 @@ def main() -> int:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="一键启用推荐安全优化：--dedupe-textures + --compact-geo + --max-tex-size 1024 + --png-to-jpg",
+        help="一键启用 A+B+C 推荐安全优化：去重 + 分级分辨率(1024/512) + 安全转 JPG + 紧凑 geo + 原生动画 .json.gz",
     )
-    parser.add_argument("--dedupe-textures", action="store_true", help="合并完全相同的重复贴图并重写 JSON 引用")
-    parser.add_argument("--prune-unused", action="store_true", help="删除未被任何 JSON 引用的孤立贴图（慎用，建议先 --dry-run 检查）")
+    parser.add_argument("--dedupe-textures", action="store_true", help="[A级] 合并完全相同的重复贴图并重写 JSON 引用")
+    parser.add_argument("--prune-unused", action="store_true", help="[A级] 删除未被任何 JSON 引用的孤立贴图（建议先 --dry-run 核对）")
     parser.add_argument(
         "--max-tex-size",
         type=int,
         default=0,
-        help="非 UI 贴图最大单边分辨率（如 1024；0=不缩放，法线图自动重归一化）",
+        help="[B级] 主力贴图最大单边分辨率（如 1024；0=不缩放，法线图自动重归一化）",
+    )
+    parser.add_argument(
+        "--secondary-tex-size",
+        type=int,
+        default=0,
+        help="[B级] 次要/特效/辅助贴图最大单边分辨率（如 512；0=跟随主力上限）",
+    )
+    parser.add_argument(
+        "--secondary-patterns",
+        default=DEFAULT_SECONDARY_PATTERNS,
+        help=f"[B级] 识别次要贴图的路径关键词（逗号分隔，默认: {DEFAULT_SECONDARY_PATTERNS}）",
     )
     parser.add_argument(
         "--png-to-jpg",
         action="store_true",
-        help="将 TML 管辖的纯不透明大 PNG 转为高质量 4:4:4 JPEG，并自动更新完整引用路径",
+        help="[C级] 将 TML 管辖的纯不透明大 PNG 转为高质量 4:4:4 JPEG，并自动更新完整引用路径",
     )
     parser.add_argument("--jpg-quality", type=int, default=DEFAULT_JPG_QUALITY, help=f"JPEG 品质（默认 {DEFAULT_JPG_QUALITY}）")
     parser.add_argument("--jpg-min-kb", type=int, default=DEFAULT_JPG_MIN_KB, help=f"PNG 转 JPG 最小文件门槛 KB（默认 {DEFAULT_JPG_MIN_KB}）")
-    parser.add_argument("--compact-geo", action="store_true", help="整理 *_geo.json 坐标精度、去重顶点索引并紧凑序列化")
+    parser.add_argument("--compact-geo", action="store_true", help="[C级] 整理 *_geo.json 坐标精度、去重顶点索引并紧凑序列化")
+    parser.add_argument(
+        "--gzip-native-json",
+        action="store_true",
+        help="[C级] 将原生动画 JSON 无损压缩为 .json.gz 并更新引用（兼避 GeckoLib 4 全局扫描冲突）",
+    )
     parser.add_argument("--pos-decimals", type=int, default=DEFAULT_POS_DECIMALS)
     parser.add_argument("--uv-decimals", type=int, default=DEFAULT_UV_DECIMALS)
     parser.add_argument("--norm-decimals", type=int, default=DEFAULT_NORM_DECIMALS)
-    parser.add_argument("--optimize-audio", action="store_true", help="调用 ffmpeg 统一 44.1kHz 压缩 .ogg 音效")
+    parser.add_argument("--optimize-audio", action="store_true", help="[C级] 调用 ffmpeg 统一 44.1kHz 压缩 .ogg 音效")
     parser.add_argument("--audio-quality", type=int, default=DEFAULT_AUDIO_QUALITY, help=f"Vorbis 品质 0~10（默认 {DEFAULT_AUDIO_QUALITY}）")
 
     args = parser.parse_args()
@@ -671,8 +805,15 @@ def main() -> int:
         args.dedupe_textures = True
         args.compact_geo = True
         args.png_to_jpg = True
+        args.gzip_native_json = True
         if args.max_tex_size <= 0:
             args.max_tex_size = DEFAULT_MAX_TEX_SIZE
+        if args.secondary_tex_size <= 0:
+            args.secondary_tex_size = DEFAULT_SECONDARY_TEX_SIZE
+
+    secondary_patterns = tuple(
+        p.strip().lower() for p in args.secondary_patterns.split(",") if p.strip()
+    )
 
     if not os.path.isdir(args.input):
         print(f"[错误] 源枪包目录不存在: {args.input}", file=sys.stderr)
@@ -723,7 +864,7 @@ def main() -> int:
             fp = os.path.join(abs_out, rel.replace("/", os.sep))
             if os.path.isfile(fp):
                 os.remove(fp)
-        print(f"  [1/5] 清理未引用贴图: 删除 {len(unused_tex)} 张（省 {fmt_mb(unused_bytes)}）")
+        print(f"  [1/6] 清理未引用贴图: 删除 {len(unused_tex)} 张（省 {fmt_mb(unused_bytes)}）")
 
     # 2) 重复贴图去重
     if args.dedupe_textures:
@@ -756,17 +897,18 @@ def main() -> int:
                 if os.path.isfile(fp):
                     dedupe_saved += os.path.getsize(fp)
                     os.remove(fp)
-            print(f"  [2/5] 重复贴图去重: 合并 {len(dedupe_map)} 张重复图，重写 {edits} 处引用（省 {fmt_mb(dedupe_saved)}）")
+            print(f"  [2/6] 重复贴图去重: 合并 {len(dedupe_map)} 张重复图，重写 {edits} 处引用（省 {fmt_mb(dedupe_saved)}）")
         else:
-            print("  [2/5] 重复贴图去重: 未发现可合并的重复贴图")
+            print("  [2/6] 重复贴图去重: 未发现可合并的重复贴图")
 
-    # 3) 贴图分辨率封顶 + 法线重归一化 + 安全 PNG->JPG + 无损 PNG 优化
-    need_image_ops = args.max_tex_size > 0 or args.png_to_jpg
+    # 3) 分级贴图分辨率封顶 + 法线重归一化 + 安全 PNG->JPG + 无损 PNG 优化
+    need_image_ops = args.max_tex_size > 0 or args.secondary_tex_size > 0 or args.png_to_jpg
     if need_image_ops and not HAS_PILLOW:
         print("  [提示] 未安装 Pillow，跳过贴图缩放与 PNG->JPG 转换（可运行 pip install Pillow 安装）。")
     elif need_image_ops and HAS_PILLOW:
         existing_tex, refs_by_tex, display_protected, tml_referenced = collect_pack_textures_and_refs(abs_out)
-        resized_cnt = 0
+        resized_primary_cnt = 0
+        resized_secondary_cnt = 0
         norm_renorm_cnt = 0
         jpg_map: Dict[str, str] = {}
         jpg_saved = 0
@@ -785,18 +927,28 @@ def main() -> int:
                 continue
 
             did_resize = False
-            if args.max_tex_size > 0 and not is_protected_from_resize(rel):
-                w, h = work.size
-                if max(w, h) > args.max_tex_size:
-                    ratio = args.max_tex_size / float(max(w, h))
-                    nw = max(1, int(round(w * ratio)))
-                    nh = max(1, int(round(h * ratio)))
-                    work = work.resize((nw, nh), Image.Resampling.LANCZOS)
-                    did_resize = True
-                    resized_cnt += 1
-                    if is_normal_map(rel):
-                        work = renormalize_normal_image(work)
-                        norm_renorm_cnt += 1
+            if not is_protected_from_resize(rel):
+                low_rel = rel.lower()
+                is_sec = bool(secondary_patterns) and any(pat in low_rel for pat in secondary_patterns)
+                if is_sec and args.secondary_tex_size > 0:
+                    cap = min(args.max_tex_size, args.secondary_tex_size) if args.max_tex_size > 0 else args.secondary_tex_size
+                else:
+                    cap = args.max_tex_size
+                if cap > 0:
+                    w, h = work.size
+                    if max(w, h) > cap:
+                        ratio = cap / float(max(w, h))
+                        nw = max(1, int(round(w * ratio)))
+                        nh = max(1, int(round(h * ratio)))
+                        work = work.resize((nw, nh), Image.Resampling.LANCZOS)
+                        did_resize = True
+                        if is_sec and args.secondary_tex_size > 0:
+                            resized_secondary_cnt += 1
+                        else:
+                            resized_primary_cnt += 1
+                        if is_normal_map(rel):
+                            work = renormalize_normal_image(work)
+                            norm_renorm_cnt += 1
 
             # 检查是否满足安全 PNG -> JPG 条件
             can_jpg = (
@@ -838,9 +990,9 @@ def main() -> int:
 
         jpg_ref_edits = rewrite_json_texture_refs(abs_out, jpg_map, restrict_to_tml=True) if jpg_map else 0
         print(
-            f"  [3/5] 贴图优化: 缩放 {resized_cnt} 张（含 {norm_renorm_cnt} 张法线重归一化），"
-            f"安全转 JPG {len(jpg_map)} 张（重写 {jpg_ref_edits} 处引用，省 {fmt_mb(jpg_saved)}），"
-            f"PNG/其他优化省 {fmt_mb(png_opt_saved)}"
+            f"  [3/6] 分级贴图优化: 主力缩放 {resized_primary_cnt} 张 + 次要缩放 {resized_secondary_cnt} 张"
+            f"（含 {norm_renorm_cnt} 张法线重归一化），安全转 JPG {len(jpg_map)} 张（重写 {jpg_ref_edits} 处引用，"
+            f"省 {fmt_mb(jpg_saved)}），PNG/其他优化省 {fmt_mb(png_opt_saved)}"
         )
 
     # 4) _geo.json 紧凑化
@@ -848,12 +1000,28 @@ def main() -> int:
         geo_cnt, geo_saved = compact_geo_files(
             abs_out, args.pos_decimals, args.uv_decimals, args.norm_decimals
         )
-        print(f"  [4/5] 网格模型紧凑化: 处理 {geo_cnt} 份 geo JSON（省 {fmt_mb(geo_saved)}）")
+        print(f"  [4/6] 网格模型紧凑化: 处理 {geo_cnt} 份 geo JSON（省 {fmt_mb(geo_saved)}）")
 
-    # 5) 音频可选压缩
+    # 5) 原生动画 JSON 无损 GZIP 为 .json.gz
+    if args.gzip_native_json:
+        gz_cnt, gz_saved, gz_edits = gzip_native_animation_jsons(abs_out)
+        print(
+            f"  [5/6] 原生动画无损 GZIP: 压缩 {gz_cnt} 份动画为 .json.gz（重写 {gz_edits} 处引用，省 {fmt_mb(gz_saved)}）"
+        )
+
+    # 6) 音频可选压缩
     if args.optimize_audio:
         aud_cnt, aud_saved = optimize_audio_files(abs_out, args.audio_quality)
-        print(f"  [5/5] 音效优化: 压缩 {aud_cnt} 段音频（省 {fmt_mb(aud_saved)}）")
+        print(f"  [6/6] 音效优化: 压缩 {aud_cnt} 段音频（省 {fmt_mb(aud_saved)}）")
+
+    # 瘦身后全包跨 JSON 引用完整性自检
+    broken_refs = verify_cross_json_refs(abs_out)
+    if broken_refs:
+        print(f"\n[错误] 瘦身后发现 {len(broken_refs)} 处跨 JSON 资源断链:", file=sys.stderr)
+        for item in broken_refs[:20]:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+    print("  [自检] 全包跨 JSON 贴图与原生资源引用完整性校验通过（0 断链）。")
 
     after_total, _, _ = analyze_pack(abs_out)
     saved_total = before_total - after_total
