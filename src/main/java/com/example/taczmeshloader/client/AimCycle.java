@@ -12,7 +12,7 @@ import net.minecraft.world.item.ItemStack;
  * 「同一个键：开镜 → 切倍率 → 关镜」的客户端实现（由 config 开关，默认关）。
  *
  * <p>只在玩家把 TaCZ 的「长按瞄准」(hold_to_aim) 设为 <b>false</b>（切换式开镜）时生效；
- * 用长按的玩家行为完全不变——这正是"两套都留"的做法：不需要两份资源配置。</p>
+ * 用长按的玩家行为完全不变——这正是"两套都留"的做法：不需要两份枪包。</p>
  *
  * <p>原理：拦截 TaCZ {@code AimKey.onAimPress}（默认鼠标右键按下）：</p>
  * <ul>
@@ -74,7 +74,7 @@ public final class AimCycle {
         advanced++;
     }
 
-    /** 当前手持枪的镜倍率档数：装上的镜优先，其次"物品自带镜"（如示例物品的内置 2x）。 */
+    /** 当前手持枪的镜倍率档数：装上的镜优先，其次"物品自带镜"（如原子力量的内置 2x）。 */
     private static int zoomSteps(ItemStack gunStack) {
         try {
             IGun gun = IGun.getIGunOrNull(gunStack);

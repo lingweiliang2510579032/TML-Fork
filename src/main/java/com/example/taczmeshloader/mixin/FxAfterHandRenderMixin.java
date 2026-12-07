@@ -1,21 +1,35 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.nzmrender.NativeLatePass;
 import com.example.taczmeshloader.render.FxParticles;
+import com.example.taczmeshloader.render.GunSurfacePass;
+import com.example.taczmeshloader.render.MeleeSurfaceRenderer;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.api.distmarker.OnlyIn;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** After all renderLevel hand/tail callbacks; before vanilla post processing, bloom and GUI. */
+/** Flush deferred VFX and surface passes right after renderLevel finishes hand rendering. */
+@OnlyIn(Dist.CLIENT)
 @Mixin(GameRenderer.class)
 public class FxAfterHandRenderMixin {
-    // Explicit 1.20.1 production names, matching this fork's existing GameRenderer mixin.
-    @Inject(method = "m_109093_(FJZ)V", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/GameRenderer;m_109089_(FJLcom/mojang/blaze3d/vertex/PoseStack;)V",
-            shift = At.Shift.AFTER), remap = false, require = 1)
+    @Inject(
+            method = "render(FJZ)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/GameRenderer;renderLevel(FJLcom/mojang/blaze3d/vertex/PoseStack;)V",
+                    shift = At.Shift.AFTER
+            ),
+            require = 1
+    )
     private void tml$drawFxAfterHand(float partialTick, long nanoTime, boolean renderLevel, CallbackInfo ci) {
-        com.example.taczmeshloader.render.MeleeSurfaceRenderer.present();
+        MeleeSurfaceRenderer.present();
+        GunSurfacePass.presentOpaque();
+        NativeLatePass.present();
         FxParticles.renderAfterHand();
+        GunSurfacePass.present();
     }
 }

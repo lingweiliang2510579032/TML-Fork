@@ -28,6 +28,7 @@ public final class SwitchTiming {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void start(TickEvent.RenderTickEvent event) {
+        if (!com.example.taczmeshloader.util.TmlDebug.PERF) return;
         if (event.phase != TickEvent.Phase.START || reports >= 60) return;
         long now = System.nanoTime();
         Minecraft mc = Minecraft.getInstance();
@@ -63,6 +64,7 @@ public final class SwitchTiming {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void end(TickEvent.RenderTickEvent event) {
+        if (!com.example.taczmeshloader.util.TmlDebug.PERF) return;
         if (event.phase != TickEvent.Phase.END || until == 0 || frameStart == 0) return;
         long now = System.nanoTime();
         maxRender = Math.max(maxRender, now - frameStart);

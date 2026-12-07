@@ -1,0 +1,1 @@
+package com.example.taczmeshloader.draw.client;public interface DrawContextAccess {String getDrawAnimation();double getDrawDurationSeconds();boolean tml$isDrawProfile();void tml$drawSelection(DrawEquipState.Selection selection);}

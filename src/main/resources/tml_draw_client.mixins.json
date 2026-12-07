@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.taczmeshloader.mixin.draw",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "LocalDrawRequestMixin",
+    "DrawInitGateMixin",
+    "DrawContextMixin",
+    "DrawInputGateMixin",
+    "DrawSoundMixin",
+    "DrawClientCooldownMixin",
+    "DrawContextOwnerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "refmap": "taczmeshloader.refmap.json"
+}

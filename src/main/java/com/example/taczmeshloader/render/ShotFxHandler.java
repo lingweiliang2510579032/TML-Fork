@@ -57,6 +57,7 @@ public final class ShotFxHandler {
             new java.util.concurrent.atomic.AtomicInteger(24);
 
     private static void dbg(String msg) {
+        if (!com.example.taczmeshloader.util.TmlDebug.ENABLED) return;
         if (DBG_BUDGET.getAndDecrement() > 0) {
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader").info("[ShotFxDbg] {}", msg);
         }

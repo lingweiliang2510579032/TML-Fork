@@ -1,78 +1,131 @@
 package com.example.taczmeshloader.render;
 
+import com.example.taczmeshloader.item.SkinWeapon;
+import com.example.taczmeshloader.util.TmlDebug;
+import com.tacz.guns.compat.oculus.OculusCompat;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import org.apache.logging.log4j.LogManager;
+
+import java.util.Arrays;
+import java.util.Locale;
+
 /**
- * 极简"分档计时"（诊断用，正式版常驻）：累计每帧各 pass 的纳秒，每 200 帧打一行 {@code [Perf]} 日志，
- * 同时给出游戏 FPS 与这段时间内的 GC 次数/耗时（GC 暴涨 = 每帧在造垃圾，不是画得慢）。
+ * Unified frame-level CPU + async GPU ({@code GL_TIME_ELAPSED}) performance telemetry.
  *
- * <p>为什么要有它：玩家反馈"流动材质掉帧"时，光看代码只能猜（哪一段、是 CPU 还是 GPU 还是 GC）。
- * 有了这行数字就能直接定位，不必来回猜。开销 = 每次渲染几次 {@code System.nanoTime()} 与 long 累加。</p>
- *
- * <p>只统计**第一人称**（手持）那一遍渲染；第三人称/掉落/GUI 的那几遍不混进来。</p>
+ * <p>Covers all TML rendering paths: PolyMesh gun/bone/linefx, NZM native gun/hands/characters,
+ * shadow pass, CFHD + NZM particles, KillFX 3D summons + particles, scene/depth capture, Bloom, and charms.</p>
  */
+@Mod.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class MeshPerf {
 
     private MeshPerf() {}
 
-    /** 分档：本体（= 总耗时减去后面三档）、逐骨贴图、流动纹理叠加、自发光、总。 */
-    public static final int BODY = 0, BONE = 1, STAR = 2, EMIS = 3, TOTAL = 4;
+    /** PolyMesh sub-slots: body (= total - others), bone texture, starflow, emissive, total, linefx. */
+    public static final int BODY = 0, BONE = 1, STAR = 2, EMIS = 3, TOTAL = 4, LINEFX = 5;
     public static final int FX = 0, BLOOM = 1;
 
-    private static final long[] ACC = new long[5];
+    private static final long[] ACC = new long[6];
     private static final long[] EFFECT_ACC = new long[2];
     private static final long[] EFFECT_MAX = new long[2];
-    private static final int[] EFFECT_FRAMES = new int[2];
-    private static int frames = 0;
-    private static long gcN = 0, gcMs = 0;
-    /** 打日志的次数上限（免得刷屏）；想多看就调大。 */
+    private static int worldFrames = 0;
+    private static long gcN = -1, gcMs = -1;
     private static int logged = 0;
-    private static final int LOG_LIMIT = 200;
+    private static final int LOG_LIMIT = 500;
+    private static String lastSkinId = "";
 
     private static boolean inFp = false;
 
-    /** 由 GunModel.render() 每帧设置：只有第一人称那一遍才计数（否则第三人称/GUI 会混进来，算出的"本体"变负）。 */
     public static void setFirstPerson(boolean v) {
         inFp = v;
     }
 
     public static void add(int slot, long ns) {
-        if (inFp && ns > 0) ACC[slot] += ns;
+        if (inFp && ns > 0 && slot >= 0 && slot < ACC.length) {
+            ACC[slot] += ns;
+        }
     }
 
-    /** 独立统计粒子与泛光；这两段不在枪模 render() 的计时范围内。 */
+    /** Records standalone effect CPU time; consolidated into the unified 200-frame [Perf] line. */
     public static void recordEffect(int slot, long ns) {
-        if (ns <= 0 || slot < FX || slot > BLOOM) return;
+        if (!TmlDebug.PERF || ns <= 0 || slot < FX || slot > BLOOM) return;
         EFFECT_ACC[slot] += ns;
         EFFECT_MAX[slot] = Math.max(EFFECT_MAX[slot], ns);
-        if (++EFFECT_FRAMES[slot] < 200) return;
-        org.apache.logging.log4j.LogManager.getLogger("MeshyLoader").info(
-                "[PerfFX] {} 近 200 帧均 {}ms / 最大 {}ms",
-                slot == FX ? "粒子" : "泛光",
-                String.format(java.util.Locale.ROOT, "%.3f", EFFECT_ACC[slot] / 200e6),
-                String.format(java.util.Locale.ROOT, "%.3f", EFFECT_MAX[slot] / 1e6));
-        EFFECT_ACC[slot] = EFFECT_MAX[slot] = 0;
-        EFFECT_FRAMES[slot] = 0;
     }
 
-    /** 第一人称每渲染一次手持枪 = 一帧。{@code drawNs} = 本体与各叠加层的总耗时。 */
     public static void frameDone(long drawNs, int fps, boolean firstPerson, String skinId) {
         if (!inFp) return;
         add(TOTAL, drawNs);
-        if (++frames < 200) return;
-        double n = frames;
-        long[] gc = gcTotals();
-        long body = ACC[TOTAL] - ACC[BONE] - ACC[STAR] - ACC[EMIS];
-        String msg = String.format(java.util.Locale.ROOT,
-                "[Perf] FPS=%d ｜ 持枪渲染均 %.2fms（本体 %.2f / 逐骨贴图 %.2f / 流动纹理 %.2f / 自发光 %.2f）"
-                        + " ｜ 近 %d 帧 GC +%d 次 +%dms ｜ 皮肤=%s",
-                fps, ACC[TOTAL] / n / 1e6, body / n / 1e6, ACC[BONE] / n / 1e6,
-                ACC[STAR] / n / 1e6, ACC[EMIS] / n / 1e6, frames, gc[0] - gcN, gc[1] - gcMs, skinId);
-        if (logged++ < LOG_LIMIT) {
-            org.apache.logging.log4j.LogManager.getLogger("MeshyLoader").info(msg);
+        if (skinId != null && !skinId.isEmpty()) {
+            lastSkinId = skinId;
         }
-        java.util.Arrays.fill(ACC, 0L);
-        frames = 0;
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onRenderTickStart(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        Minecraft mc = Minecraft.getInstance();
+        boolean inWorld = mc.level != null && mc.player != null && !mc.isPaused();
+        GpuStageTimer.beginFrame(inWorld);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOW)
+    public static void onRenderTickEnd(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        // Always enforce clean Oculus/GL state before Minecraft's final blitToScreen!
+        OculusStateGuard.beforePresent();
+
+        if (!TmlDebug.PERF) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.isPaused()) return;
+
+        GpuStageTimer.endFrame();
+        if (gcN < 0) {
+            long[] initGc = gcTotals();
+            gcN = initGc[0];
+            gcMs = initGc[1];
+        }
+        if (++worldFrames < 200) return;
+
+        long[] gc = gcTotals();
+        String held = describeHeld(mc.player.getMainHandItem());
+        boolean shaders = false;
+        try {
+            shaders = OculusCompat.isUsingRenderPack();
+        } catch (Throwable ignored) {
+        }
+        String stageSummary = GpuStageTimer.consumeSummaryAndReset(worldFrames);
+
+        if (logged++ < LOG_LIMIT) {
+            LogManager.getLogger("MeshyLoader").info(
+                    String.format(Locale.ROOT,
+                            "[Perf] FPS=%d shaders=%s weapon=%s skin=%s | %s | GC +%d/+%dms (%df)",
+                            mc.getFps(), shaders ? "ON" : "OFF", held,
+                            lastSkinId.isEmpty() ? "-" : lastSkinId,
+                            stageSummary,
+                            gc[0] - gcN, gc[1] - gcMs, worldFrames));
+        }
+
+        Arrays.fill(ACC, 0L);
+        Arrays.fill(EFFECT_ACC, 0L);
+        Arrays.fill(EFFECT_MAX, 0L);
+        worldFrames = 0;
+        lastSkinId = "";
         gcN = gc[0];
         gcMs = gc[1];
+    }
+
+    private static String describeHeld(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "empty";
+        var id = SkinWeapon.id(stack);
+        if (id == null) return stack.getItem().toString();
+        String skin = stack.hasTag() ? stack.getTag().getString("MeshSkin") : "";
+        return skin.isEmpty() ? id.toString() : (id + "#" + skin);
     }
 
     private static long[] gcTotals() {

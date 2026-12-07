@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
  * 配件台（GunSmithTableScreen）列表条目的名字一长就被裁掉——TaCZ 没做跑马灯（jar 里连 scroll
- * 字样都没有，客户端配置也没这项），官方包里"较长的物品显示名称"这种长名字同样被切。
+ * 字样都没有，客户端配置也没这项），官方包里"M107 .50口径反器材步枪"这种长名字同样被切。
  *
  * <p>这里只做一件事：把那段名字的绘制 x 按时间横向来回挪。配件台自己会给条目开裁剪，
  * 所以挪 x 就等于跑马灯，其余（图标、颜色、hover、选中态）全不动。</p>
@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @Mixin(value = ResultButton.class, remap = false)
 public class SmithListScrollMixin {
 
-    /** 条目里名字的可用宽（逻辑像素；按用户截图量的：图标右侧到面板边缘）。 */
+    /** 条目里名字的可用宽（逻辑像素，从图标右侧到面板边缘）。 */
     private static final int TEXT_BOX = 110;
     /** 一个来回的周期（毫秒）。 */
     private static final long PERIOD_MS = 4000L;
@@ -34,7 +34,7 @@ public class SmithListScrollMixin {
             method = "(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/gui/Font;"
                     + "Lnet/minecraft/network/chat/Component;IIIII)V",
             at = @At("HEAD"), argsOnly = true, ordinal = 0, require = 0)
-    private int zcode$marqueeX(int x, GuiGraphics g, Font font, Component text,
+    private int tml$marqueeX(int x, GuiGraphics g, Font font, Component text,
                                int a, int b, int c, int d, int e) {
         if (text == null || font == null) {
             return x;

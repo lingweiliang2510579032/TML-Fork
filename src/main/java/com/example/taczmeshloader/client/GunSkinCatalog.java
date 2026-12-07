@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.annotation.Nullable;
 
 /**
  * 枪皮肤目录（客户端）：从枪的 geo JSON 顶层 extras 里读 "skins" 表。
@@ -33,17 +35,94 @@ public final class GunSkinCatalog {
 
     public static final class Info {
         /** 皮肤 id（与 NBT 里存的值一致） */
-        public final List<String> ids = new ArrayList<>();
+        public final List<String> ids;
         /** 皮肤显示名（缺省用 id） */
-        public final Map<String, String> names = new HashMap<>();
+        public final Map<String, String> names;
+        /** 可选：每套皮肤独立的卡片图标贴图（皮肤卡物品显示） */
+        public final Map<String, ResourceLocation> icons;
+        /** 可选：每套皮肤独立的武器槽位/快捷栏 slot 贴图（换皮后武器图标切换） */
+        public final Map<String, ResourceLocation> slots;
+        /** 可选：每套皮肤排序权重 */
+        public final Map<String, Integer> sorts;
         /** 存选择的 NBT 键名 */
-        public String nbtKey = "MeshSkin";
+        public String nbtKey;
+        /** 可选：创意模式皮肤分组（缺省回落为武器命名空间） */
+        public String group;
+        /** 可选：同组内武器排序权重 */
+        public int weaponSort;
+
+        public Info() {
+            this.ids = new ArrayList<>();
+            this.names = new HashMap<>();
+            this.icons = new HashMap<>();
+            this.slots = new HashMap<>();
+            this.sorts = new HashMap<>();
+            this.nbtKey = "MeshSkin";
+            this.group = "";
+            this.weaponSort = 0;
+        }
+
+        private Info(
+                List<String> ids,
+                Map<String, String> names,
+                String nbtKey,
+                Map<String, ResourceLocation> icons,
+                Map<String, ResourceLocation> slots,
+                Map<String, Integer> sorts,
+                String group,
+                int weaponSort
+        ) {
+            this.ids = ids;
+            this.names = names;
+            this.nbtKey = nbtKey;
+            this.icons = icons;
+            this.slots = slots;
+            this.sorts = sorts;
+            this.group = group;
+            this.weaponSort = weaponSort;
+        }
     }
+
+    public static final Info EMPTY_INFO = new Info(
+            List.of(), Map.of(), "MeshSkin", Map.of(), Map.of(), Map.of(), "", 0);
+    private static final ResourceLocation NO_GEO = new ResourceLocation("taczmeshloader", "__no_geo__");
+    private static final java.util.concurrent.atomic.AtomicInteger CATALOG_VERSION =
+            new java.util.concurrent.atomic.AtomicInteger(1);
 
     private static final Map<ResourceLocation, Info> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** 展示 id → geo 路径（由 GunDisplayInstanceMixin 在载入 poly_mesh 时登记）。 */
     private static final Map<ResourceLocation, ResourceLocation> DISPLAY_GEO = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, ResourceLocation> MELEE_GEO = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Info> WEAPON_INFO_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Boolean> RESOURCE_EXISTS_CACHE = new ConcurrentHashMap<>();
+
+    private static volatile Map<ResourceLocation, ResourceLocation> PRELOADED_GUN_DISPLAY_GEO = Map.of();
+    private static volatile Map<ResourceLocation, ResourceLocation> PRELOADED_MELEE_DISPLAY_GEO = Map.of();
+    private static volatile Map<ResourceLocation, Info> PRELOADED_GEO_SKINS = Map.of();
+
+    public static int version() {
+        return CATALOG_VERSION.get();
+    }
+
+    /** Installs display/geo/skin catalogs prepared off-thread by MeshTextureWarmup. */
+    public static void installPreloaded(
+            Map<ResourceLocation, ResourceLocation> gunDisplays,
+            Map<ResourceLocation, ResourceLocation> meleeDisplays,
+            Map<ResourceLocation, Info> geoSkins
+    ) {
+        PRELOADED_GUN_DISPLAY_GEO = gunDisplays == null ? Map.of() : Map.copyOf(gunDisplays);
+        PRELOADED_MELEE_DISPLAY_GEO = meleeDisplays == null ? Map.of() : Map.copyOf(meleeDisplays);
+        PRELOADED_GEO_SKINS = geoSkins == null ? Map.of() : Map.copyOf(geoSkins);
+        CACHE.clear();
+        DISPLAY_GEO.values().removeIf(NO_GEO::equals);
+        MELEE_GEO.clear();
+        WEAPON_INFO_CACHE.clear();
+        RESOURCE_EXISTS_CACHE.clear();
+        CATALOG_VERSION.incrementAndGet();
+        com.example.taczmeshloader.item.ModItems.invalidateSkinCardCache();
+        com.example.taczmeshloader.item.SkinCardItem.clearClientIconCache();
+    }
 
     /** 载入 poly_mesh 时登记（客户端读不到 data/ 下的 index，只能这样把展示和 geo 关联起来）。 */
     public static void rememberDisplayGeo(ResourceLocation displayId, ResourceLocation geo) {
@@ -58,6 +137,7 @@ public final class GunSkinCatalog {
             new java.util.concurrent.atomic.AtomicInteger(3);
 
     private static void dbg(String msg) {
+        if (!com.example.taczmeshloader.util.TmlDebug.ENABLED) return;
         if (DBG.getAndDecrement() > 0) {
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader").info("[SkinDbg] {}", msg);
         }
@@ -102,7 +182,7 @@ public final class GunSkinCatalog {
         }
         // ★ fail-closed：到这里就是"判不出属于手持这把枪" ⇒ 一律拦。
         //   原来这里是 `main == null`（判不出就放行），于是"geo 解析不到"会变成漏网口——
-        //   玩家实测就是手持别的资源配置/其它枪时仍然撒出关联特效的电弧（2026-09-14 截图实证）。
+        //   玩家实测就是手持别的枪包/其它枪时仍然撒出原子的电弧（2026-09-14 截图实证）。
         return false;
     }
 
@@ -112,38 +192,66 @@ public final class GunSkinCatalog {
         IGun gun = IGun.getIGunOrNull(stack);
         if (gun != null) return geoOf(stack, gun);
         if (com.example.taczmeshloader.item.SkinWeapon.isMelee(stack)) {
-            var display = me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
-            if (display != null && display.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel model)
-                return model.geoLocation();
-            // LRT models may not be constructed until their first render. The skin screen and
-            // creative/JEI card lists need the catalog before that happens.
-            ResourceLocation id = com.example.taczmeshloader.item.SkinWeapon.id(stack);
-            if (id != null) {
-                String model = readStringField(new ResourceLocation(id.getNamespace(),
-                        "display/melee/" + id.getPath() + ".json"), "model");
+            ResourceLocation direct = LrtBridge.directMeleeModelGeo(stack);
+            if (direct != null) return direct;
+            ResourceLocation lookupId = LrtBridge.meleeDisplayLookupId(stack);
+            if (lookupId != null) {
+                ResourceLocation cached = MELEE_GEO.get(lookupId);
+                if (cached != null) return NO_GEO.equals(cached) ? null : cached;
+                ResourceLocation pre = PRELOADED_MELEE_DISPLAY_GEO.get(lookupId);
+                if (pre != null) {
+                    MELEE_GEO.put(lookupId, pre);
+                    return pre;
+                }
+                String model = readStringField(new ResourceLocation(lookupId.getNamespace(),
+                        "display/melee/" + lookupId.getPath() + ".json"), "model");
                 ResourceLocation modelId = model == null ? null : ResourceLocation.tryParse(model);
-                if (modelId != null)
-                    return new ResourceLocation(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json");
+                ResourceLocation resolved = modelId != null
+                        ? new ResourceLocation(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json")
+                        : NO_GEO;
+                MELEE_GEO.put(lookupId, resolved);
+                return NO_GEO.equals(resolved) ? null : resolved;
             }
         }
         return null;
     }
 
     public static Info forStack(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return new Info();
+        if (stack == null || stack.isEmpty()) return EMPTY_INFO;
         IGun gun = IGun.getIGunOrNull(stack);
         ResourceLocation geo = geoOfStack(stack);
         if (geo == null) {
-            // 只报前几条：别的资源配置的枪本来就不在 TML 管辖内（一个整合包里几十把），逐把报纯属噪音
-            if (gun != null && GEO_MISS_LOG.getAndDecrement() > 0) {
+            // 只报前几条：别的枪包的枪本来就不在 TML 管辖内（一个整合包里几十把），逐把报纯属噪音
+            if (com.example.taczmeshloader.util.TmlDebug.ENABLED && gun != null && GEO_MISS_LOG.getAndDecrement() > 0) {
                 dbg("取不到 geo: gunId=" + gun.getGunId(stack) + " displayId=" + gun.getGunDisplayId(stack)
                         + " 已登记展示数=" + DISPLAY_GEO.size());
             }
-            return new Info();
+            return EMPTY_INFO;
         }
         Info info = load(geo);
-        dbg("weaponId=" + com.example.taczmeshloader.item.SkinWeapon.id(stack) + " geo=" + geo + " skins=" + info.ids.size() + " ids=" + info.ids);
+        if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+            dbg("weaponId=" + com.example.taczmeshloader.item.SkinWeapon.id(stack) + " geo=" + geo + " skins=" + info.ids.size() + " ids=" + info.ids);
+        }
         return info;
+    }
+
+    private static ResourceLocation resolveGunDisplayGeo(ResourceLocation displayId) {
+        if (displayId == null) return null;
+        ResourceLocation geo = DISPLAY_GEO.get(displayId);
+        if (geo != null) return NO_GEO.equals(geo) ? null : geo;
+        ResourceLocation preloaded = PRELOADED_GUN_DISPLAY_GEO.get(displayId);
+        if (preloaded != null) {
+            DISPLAY_GEO.put(displayId, preloaded);
+            return preloaded;
+        }
+        String model = readStringField(new ResourceLocation(displayId.getNamespace(),
+                "display/guns/" + displayId.getPath() + ".json"), "model");
+        ResourceLocation modelId = model == null ? null : ResourceLocation.tryParse(model);
+        ResourceLocation resolved = modelId != null
+                ? new ResourceLocation(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json")
+                : NO_GEO;
+        DISPLAY_GEO.put(displayId, resolved);
+        return NO_GEO.equals(resolved) ? null : resolved;
     }
 
     /**
@@ -156,20 +264,8 @@ public final class GunSkinCatalog {
         try {
             var instance = com.tacz.guns.api.TimelessAPI.getGunDisplay(stack).orElse(null);
             if (instance instanceof GunDisplayIdAccess access) {
-                ResourceLocation resolvedDisplayId = access.taczmeshloader$displayId();
-                ResourceLocation geo = DISPLAY_GEO.get(resolvedDisplayId);
+                ResourceLocation geo = resolveGunDisplayGeo(access.taczmeshloader$displayId());
                 if (geo != null) return geo;
-                // Gun models load lazily. Skin cards must also work before the gun is rendered.
-                if (resolvedDisplayId != null) {
-                    String model = readStringField(new ResourceLocation(resolvedDisplayId.getNamespace(),
-                            "display/guns/" + resolvedDisplayId.getPath() + ".json"), "model");
-                    ResourceLocation modelId = model == null ? null : ResourceLocation.tryParse(model);
-                    if (modelId != null) {
-                        geo = new ResourceLocation(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json");
-                        DISPLAY_GEO.put(resolvedDisplayId, geo);
-                        return geo;
-                    }
-                }
             }
         } catch (Throwable ignored) {
         }
@@ -177,14 +273,7 @@ public final class GunSkinCatalog {
         try {
             ResourceLocation displayId = gun.getGunDisplayId(stack);
             if (displayId != null && !"tacz:default".equals(displayId.toString())) {
-                String model = readStringField(new ResourceLocation(displayId.getNamespace(),
-                        "display/guns/" + displayId.getPath() + ".json"), "model");
-                if (model != null) {
-                    ResourceLocation loc = ResourceLocation.tryParse(model);
-                    if (loc != null) {
-                        return new ResourceLocation(loc.getNamespace(), "geo_models/" + loc.getPath() + ".json");
-                    }
-                }
+                return resolveGunDisplayGeo(displayId);
             }
         } catch (Throwable ignored) {
         }
@@ -244,16 +333,37 @@ public final class GunSkinCatalog {
         return out.toString();
     }
 
+    private static Info toCachedInfo(JsonObject extras) {
+        if (extras == null) return EMPTY_INFO;
+        Info info = new Info();
+        try {
+            fillSkinInfo(extras, info);
+        } catch (RuntimeException ignored) {
+        }
+        return (info.ids.isEmpty() && "MeshSkin".equals(info.nbtKey)) ? EMPTY_INFO : info;
+    }
+
     private static Info load(ResourceLocation geo) {
         Info cached = CACHE.get(geo);
         if (cached != null) return cached;
-        Info info = new Info();
+        Info preloaded = PRELOADED_GEO_SKINS.get(geo);
+        if (preloaded != null) {
+            CACHE.put(geo, preloaded);
+            return preloaded;
+        }
+        TmlGunpackScanner.CachedGeoExtras scanned = TmlGunpackScanner.lookupCachedGeoExtras(geo);
+        if (scanned != null) {
+            Info info = toCachedInfo(scanned.extras());
+            CACHE.put(geo, info);
+            return info;
+        }
+        Info info = EMPTY_INFO;
         try {
             var res = Minecraft.getInstance().getResourceManager().getResource(geo);
             if (!res.isPresent()) dbg("资源不存在: " + geo);
             if (res.isPresent()) {
-                try (var reader = new InputStreamReader(res.get().open(), java.nio.charset.StandardCharsets.UTF_8)) {
-                    readSkinInfo(reader, info);
+                try (var is = res.get().open()) {
+                    info = toCachedInfo(TmlGunpackScanner.extractGeoExtras(is));
                 }
             }
         } catch (Throwable ignored) {
@@ -277,8 +387,12 @@ public final class GunSkinCatalog {
             reader.beginObject();
             while (reader.hasNext()) {
                 String key = reader.nextName();
-                if ("skins".equals(key) || "skin_nbt_key".equals(key)) extras.add(key, JsonParser.parseReader(reader));
-                else reader.skipValue();
+                if ("skins".equals(key)
+                        || "skin_nbt_key".equals(key)
+                        || "skin_group".equals(key)
+                        || "skin_sort".equals(key)) {
+                    extras.add(key, JsonParser.parseReader(reader));
+                } else reader.skipValue();
             }
             reader.endObject();
         }
@@ -291,9 +405,49 @@ public final class GunSkinCatalog {
     /** The melee FX loader already has this JSON. Retain only the tiny catalog, never the mesh tree. */
     public static void rememberGeoSkins(ResourceLocation geo, JsonObject extras) {
         if (geo == null) return;
-        Info info = new Info();
-        try { fillSkinInfo(extras, info); } catch (RuntimeException ignored) { }
-        CACHE.put(geo, info);
+        CACHE.put(geo, toCachedInfo(extras));
+    }
+
+    @Nullable
+    public static ResourceLocation normalizeTextureLocation(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        ResourceLocation rl = ResourceLocation.tryParse(raw.trim());
+        if (rl == null) return null;
+        String path = rl.getPath();
+        if (!path.startsWith("textures/")) {
+            path = "textures/" + path;
+        }
+        if (!TmlNativeImageIO.hasImageExtension(path)) {
+            path = path + ".png";
+        }
+        return ResourceLocation.tryBuild(rl.getNamespace(), path);
+    }
+
+    public static void fillSkinsElement(JsonElement skinsEl, Info info) {
+        if (skinsEl == null || !skinsEl.isJsonArray()) return;
+        JsonArray arr = skinsEl.getAsJsonArray();
+        for (JsonElement el : arr) {
+            if (!el.isJsonObject()) continue;
+            JsonObject o = el.getAsJsonObject();
+            if (!o.has("id")) continue;
+            String id = o.get("id").getAsString();
+            info.ids.add(id);
+            info.names.put(id, o.has("name") && o.get("name").isJsonPrimitive() ? o.get("name").getAsString() : id);
+            if (o.has("icon") && o.get("icon").isJsonPrimitive()) {
+                ResourceLocation iconLoc = normalizeTextureLocation(o.get("icon").getAsString());
+                if (iconLoc != null) info.icons.put(id, iconLoc);
+            }
+            if (o.has("slot") && o.get("slot").isJsonPrimitive()) {
+                ResourceLocation slotLoc = normalizeTextureLocation(o.get("slot").getAsString());
+                if (slotLoc != null) info.slots.put(id, slotLoc);
+            }
+            if (o.has("sort") && o.get("sort").isJsonPrimitive()) {
+                try {
+                    info.sorts.put(id, o.get("sort").getAsInt());
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     private static void fillSkinInfo(JsonObject extras, Info info) {
@@ -301,17 +455,16 @@ public final class GunSkinCatalog {
             if (extras.has("skin_nbt_key") && extras.get("skin_nbt_key").isJsonPrimitive()) {
                 info.nbtKey = extras.get("skin_nbt_key").getAsString();
             }
-            if (extras.has("skins") && extras.get("skins").isJsonArray()) {
-                JsonArray arr = extras.getAsJsonArray("skins");
-                for (JsonElement el : arr) {
-                    if (!el.isJsonObject()) continue;
-                    JsonObject o = el.getAsJsonObject();
-                    if (!o.has("id")) continue;
-                    String id = o.get("id").getAsString();
-                    info.ids.add(id);
-                    info.names.put(id, o.has("name") ? o.get("name").getAsString() : id);
+            if (extras.has("skin_group") && extras.get("skin_group").isJsonPrimitive()) {
+                info.group = extras.get("skin_group").getAsString().trim();
+            }
+            if (extras.has("skin_sort") && extras.get("skin_sort").isJsonPrimitive()) {
+                try {
+                    info.weaponSort = extras.get("skin_sort").getAsInt();
+                } catch (Exception ignored) {
                 }
             }
+            fillSkinsElement(extras.get("skins"), info);
         }
     }
 
@@ -329,26 +482,49 @@ public final class GunSkinCatalog {
         }
     }
 
-    /** 资源包重载后清缓存。 */
+    /** 资源包重载后清缓存（保留预载索引，由 MeshTextureWarmup.apply 原子替换，避免重载监听顺序竞争）。 */
     public static void invalidate() {
         CACHE.clear();
         DISPLAY_GEO.clear();
+        MELEE_GEO.clear();
+        WEAPON_INFO_CACHE.clear();
+        RESOURCE_EXISTS_CACHE.clear();
+        CATALOG_VERSION.incrementAndGet();
+        com.example.taczmeshloader.item.ModItems.invalidateSkinCardCache();
+        com.example.taczmeshloader.item.SkinCardItem.clearClientIconCache();
     }
 
     /** 枪 id → 皮肤表（拿这把枪的物品栈去查，命中缓存）。 */
     public static Info ofGun(ResourceLocation gunId) {
-        if (gunId == null) return new Info();
+        if (gunId == null) return EMPTY_INFO;
+        Info cached = WEAPON_INFO_CACHE.get(gunId);
+        if (cached != null) return cached;
         try {
-            if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
-                for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
-                    if (gunId.equals(index.getId())) return forStack(index.createItemStack());
+            boolean loadedReady = !com.tacz.guns.api.TimelessAPI.getAllClientGunIndex().isEmpty();
+            if (com.tacz.guns.api.TimelessAPI.getClientGunIndex(gunId).isPresent()) {
+                ItemStack stack = com.tacz.guns.api.item.builder.GunItemBuilder.create().setId(gunId).build();
+                Info resolved = stack.isEmpty() ? EMPTY_INFO : forStack(stack);
+                WEAPON_INFO_CACHE.put(gunId, resolved);
+                return resolved;
+            }
+            if (net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
+                Boolean meleeReady = LrtBridge.hasMeleeIndexes();
+                loadedReady = loadedReady || Boolean.TRUE.equals(meleeReady);
+                ItemStack meleeStack = LrtBridge.createMeleeStack(gunId);
+                if (meleeStack != null) {
+                    Info resolved = forStack(meleeStack);
+                    WEAPON_INFO_CACHE.put(gunId, resolved);
+                    return resolved;
                 }
             }
             ItemStack stack = com.tacz.guns.api.item.builder.GunItemBuilder.create().setId(gunId).build();
-            if (stack.isEmpty()) return new Info();
-            return forStack(stack);
+            Info resolved = stack.isEmpty() ? EMPTY_INFO : forStack(stack);
+            if (loadedReady || !resolved.ids.isEmpty()) {
+                WEAPON_INFO_CACHE.put(gunId, resolved);
+            }
+            return resolved;
         } catch (Throwable t) {
-            return new Info();
+            return EMPTY_INFO;
         }
     }
 
@@ -359,15 +535,13 @@ public final class GunSkinCatalog {
         return info.names.getOrDefault(skinId, skinId);
     }
 
-    /** 枪的显示名（读资源配置 index 里的 name 本地化键）。 */
+    /** 枪的显示名（读枪包 index 里的 name 本地化键）。 */
     public static String gunName(ResourceLocation gunId) {
         if (gunId == null) return "";
         try {
-            if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
-                for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
-                    if (gunId.equals(index.getId()))
-                        return net.minecraft.network.chat.Component.translatable(index.getName()).getString();
-                }
+            if (net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
+                String meleeName = LrtBridge.meleeLocalizedName(gunId);
+                if (meleeName != null) return meleeName;
             }
             return com.tacz.guns.api.TimelessAPI.getClientGunIndex(gunId).map(index -> {
                 String key = index.getName();
@@ -393,5 +567,130 @@ public final class GunSkinCatalog {
     /** 该枪存皮肤选择用的 NBT 键（geo extras 可覆盖，默认 MeshSkin）。 */
     public static String nbtKey(ResourceLocation gunId) {
         return ofGun(gunId).nbtKey;
+    }
+
+    @Nullable
+    public static ResourceLocation skinIcon(@Nullable ResourceLocation weaponId, @Nullable String skinId) {
+        if (weaponId == null || skinId == null || skinId.isEmpty()) return null;
+        return ofGun(weaponId).icons.get(skinId);
+    }
+
+    @Nullable
+    public static ResourceLocation skinSlot(@Nullable ResourceLocation weaponId, @Nullable String skinId) {
+        if (weaponId == null || skinId == null || skinId.isEmpty()) return null;
+        return ofGun(weaponId).slots.get(skinId);
+    }
+
+    @Nullable
+    public static ResourceLocation skinSlotForStack(@Nullable ItemStack weaponStack) {
+        if (weaponStack == null || weaponStack.isEmpty() || weaponStack.getTag() == null) return null;
+        try {
+            Info info = refittable(weaponStack);
+            if (info == null || info.slots.isEmpty()) return null;
+            String skin = weaponStack.getTag().getString(info.nbtKey);
+            if (skin.isEmpty() || (!info.ids.isEmpty() && skin.equals(info.ids.get(0)))) return null;
+            return info.slots.get(skin);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static boolean clientResourceExists(@Nullable ResourceLocation loc) {
+        if (loc == null) return false;
+        Boolean cached = RESOURCE_EXISTS_CACHE.get(loc);
+        if (cached != null) return cached;
+        boolean exists = false;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getResourceManager() != null) {
+                exists = mc.getResourceManager().getResource(loc).isPresent();
+            }
+        } catch (Throwable ignored) {
+        }
+        RESOURCE_EXISTS_CACHE.put(loc, exists);
+        return exists;
+    }
+
+    @Nullable
+    public static ResourceLocation weaponSlotFallback(@Nullable ResourceLocation weaponId) {
+        if (weaponId == null) return null;
+        try {
+            if (com.tacz.guns.api.TimelessAPI.getClientGunIndex(weaponId).isPresent()) {
+                ItemStack stack = com.tacz.guns.api.item.builder.GunItemBuilder.create().setId(weaponId).build();
+                if (!stack.isEmpty()) {
+                    var disp = com.tacz.guns.api.TimelessAPI.getGunDisplay(stack).orElse(null);
+                    if (disp != null && disp.getSlotTexture() != null) {
+                        return disp.getSlotTexture();
+                    }
+                }
+            }
+            if (net.minecraftforge.fml.ModList.get() != null && net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
+                ResourceLocation meleeSlot = LrtBridge.meleeSlotTexture(weaponId);
+                if (meleeSlot != null) return meleeSlot;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Isolated bridge so JVM verification of GunSkinCatalog never links LRTactical when absent. */
+    private static final class LrtBridge {
+        @Nullable
+        static ResourceLocation meleeSlotTexture(ResourceLocation weaponId) {
+            for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
+                if (weaponId.equals(index.getId())) {
+                    var disp = me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeDisplay(index.createItemStack()).orElse(null);
+                    return disp != null ? disp.getSlotTexture() : null;
+                }
+            }
+            return null;
+        }
+        static ResourceLocation directMeleeModelGeo(ItemStack stack) {
+            var display = me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
+            if (display != null && display.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel model) {
+                return model.geoLocation();
+            }
+            return null;
+        }
+
+        static ResourceLocation meleeDisplayLookupId(ItemStack stack) {
+            var display = me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
+            ResourceLocation lookupId = display != null && display.getId() != null ? display.getId() : null;
+            if (lookupId == null) {
+                var melee = me.xjqsh.lrtactical.api.item.IMeleeWeapon.of(stack);
+                if (melee != null) {
+                    ResourceLocation dispId = melee.getDisplayId(stack);
+                    if (dispId != null && !me.xjqsh.lrtactical.api.item.IMeleeWeapon.EMPTY.equals(dispId)) {
+                        lookupId = dispId;
+                    }
+                }
+                if (lookupId == null) {
+                    lookupId = com.example.taczmeshloader.item.SkinWeapon.id(stack);
+                }
+            }
+            return lookupId;
+        }
+
+        static boolean hasMeleeIndexes() {
+            return !me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes().isEmpty();
+        }
+
+        static ItemStack createMeleeStack(ResourceLocation gunId) {
+            for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
+                if (gunId.equals(index.getId())) {
+                    return index.createItemStack();
+                }
+            }
+            return null;
+        }
+
+        static String meleeLocalizedName(ResourceLocation gunId) {
+            for (var index : me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeIndexes()) {
+                if (gunId.equals(index.getId())) {
+                    return net.minecraft.network.chat.Component.translatable(index.getName()).getString();
+                }
+            }
+            return null;
+        }
     }
 }

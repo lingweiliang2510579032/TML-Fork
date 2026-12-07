@@ -12,14 +12,25 @@ public final class SkinWeapon {
         if (stack == null || stack.isEmpty()) return null;
         IGun gun = IGun.getIGunOrNull(stack);
         if (gun != null) return gun.getGunId(stack);
-        if (ModList.get().isLoaded("lrtactical")) {
-            var melee = me.xjqsh.lrtactical.api.item.IMeleeWeapon.of(stack);
-            if (melee != null) return melee.getId(stack);
+        if (ModList.get() != null && ModList.get().isLoaded("lrtactical")) {
+            return LrtBridge.meleeId(stack);
         }
         return null;
     }
     public static boolean isMelee(ItemStack stack) {
-        return stack != null && !stack.isEmpty() && ModList.get().isLoaded("lrtactical")
-                && me.xjqsh.lrtactical.api.item.IMeleeWeapon.of(stack) != null;
+        return stack != null && !stack.isEmpty()
+                && ModList.get() != null && ModList.get().isLoaded("lrtactical")
+                && LrtBridge.isMelee(stack);
+    }
+
+    private static final class LrtBridge {
+        static ResourceLocation meleeId(ItemStack stack) {
+            var melee = me.xjqsh.lrtactical.api.item.IMeleeWeapon.of(stack);
+            return melee != null ? melee.getId(stack) : null;
+        }
+
+        static boolean isMelee(ItemStack stack) {
+            return me.xjqsh.lrtactical.api.item.IMeleeWeapon.of(stack) != null;
+        }
     }
 }

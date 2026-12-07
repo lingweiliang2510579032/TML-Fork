@@ -37,7 +37,7 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
     private BedrockGunModel gunModel;
 
     @Shadow
-    private volatile Pair<BedrockGunModel, ResourceLocation> lodModel;
+    private Pair<BedrockGunModel, ResourceLocation> lodModel;
 
     // -----------------------------------------------------------------------
     // 通常モデル（既存）
@@ -45,6 +45,15 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
 
     @Inject(method = "checkTextureAndModel", at = @At("TAIL"))
     private void meshyloader$afterCheckTextureAndModel(GunDisplay display, CallbackInfo ci) {
+        if (this.gunModel instanceof com.example.taczmeshloader.nzmrender.NativeGunModel nativeModel) {
+            ResourceLocation modelId = display.getModelLocation();
+            if (modelId != null) {
+                nativeModel.loadNative(modelId);
+                com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId,
+                        new ResourceLocation(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json"));
+            }
+            return;
+        }
         if (this.gunModel instanceof RigGunModel rigModel) {
             ResourceLocation modelId = display.getModelLocation();
             if (modelId != null) {
@@ -52,18 +61,30 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
             }
             return;
         }
+        ResourceLocation modelId = display.getModelLocation();
+        if (modelId == null) return;
+        ResourceLocation geoPath = new ResourceLocation(
+                modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json");
         if (this.gunModel instanceof TaczPolyMeshGunModel polyModel) {
-            ResourceLocation modelId = display.getModelLocation();
-            if (modelId != null) {
-                ResourceLocation geoPath = new ResourceLocation(
-                        modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json");
-                polyModel.loadPolyMesh(geoPath);
-                polyModel.setSourceGeo(geoPath);   // 归属校验用：记住自己是谁的模型
-                // 登记"展示 id → geo 路径"：客户端读不到 data/ 下的 index 文件，
-                // 所以皮肤表只能靠这条在载入时记下来的映射反查。
-                com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
-            }
+            polyModel.loadPolyMesh(geoPath);
+            polyModel.setSourceGeo(geoPath);   // 归属校验用：记住自己是谁的模型
+            // 登记"展示 id → geo 路径"：客户端读不到 data/ 下的 index 文件，
+            // 所以皮肤表只能靠这条在载入时记下来的映射反查。
+            com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+            return;
         }
+        if (this.gunModel == null || this.gunModel.getClass() != BedrockGunModel.class) return;
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) return;
+        BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(modelId);
+        if (modelPOJO == null) return;
+        BedrockVersion version = BedrockVersion.isLegacyVersion(modelPOJO)
+                ? BedrockVersion.LEGACY : BedrockVersion.NEW;
+        TaczPolyMeshGunModel autoPoly = new TaczPolyMeshGunModel(modelPOJO, version);
+        autoPoly.loadPolyMesh(geoPath);
+        if (!autoPoly.hasPolyMesh()) return;
+        autoPoly.setSourceGeo(geoPath);
+        com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+        this.gunModel = autoPoly;
     }
 
     // -----------------------------------------------------------------------
@@ -100,7 +121,7 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
                 lodModelId.getNamespace(),
                 "geo_models/" + lodModelId.getPath() + ".json");
 
-        if (Minecraft.getInstance().getResourceManager().getResource(geoPath).isEmpty()) return;
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) return;
 
         BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(lodModelId);
         if (modelPOJO == null) return;
@@ -110,8 +131,10 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
 
         TaczPolyMeshGunModel polyLodModel = new TaczPolyMeshGunModel(modelPOJO, version);
         polyLodModel.loadPolyMesh(geoPath);
+        if (!polyLodModel.hasPolyMesh()) return;
         polyLodModel.setSourceGeo(geoPath);
         // LOD専用テクスチャを固定（display.getModelTexture()ではなくlod.textureを使う）
+        polyLodModel.setOverrideTexture(this.lodModel.getRight());
 
         // lodModel フィールドを差し替え（テクスチャは既存のものを引き継ぐ）
         try {

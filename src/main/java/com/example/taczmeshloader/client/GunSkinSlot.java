@@ -107,12 +107,23 @@ public class GunSkinSlot extends Button implements IStackTooltip {
         RenderSystem.enableDepthTest();
         RenderSystem.disableBlend();
 
-        // 悬停名字：TaCZ 同样画在槽下方居中（选中且槽里有东西时再下移 10px）
+        // 悬停名字：靠近屏幕底边时绘制在槽位上方（避开上方卸载按钮），顶行时保持在槽下方
         if (this.isHoveredOrFocused()) {
-            Font font = Minecraft.getInstance().font;
-            int nameY = y + 20 + (selected && !card.isEmpty() ? 10 : 0);
-            graphics.drawCenteredString(font, Component.translatable("taczmeshloader.type.skin.name"),
-                    x + width / 2, nameY, 0xFFFFFF);
+            Minecraft mc = Minecraft.getInstance();
+            Font font = mc.font;
+            Component label = Component.translatable("taczmeshloader.type.skin.name");
+            int screenW = mc.getWindow().getGuiScaledWidth();
+            int screenH = mc.getWindow().getGuiScaledHeight();
+            boolean empty = card.isEmpty();
+            int nameY = (y > screenH - 48)
+                    ? (selected && !empty ? y - 20 : y - 10)
+                    : (y + 20 + (selected && !empty ? 10 : 0));
+            int halfW = font.width(label) / 2;
+            int centerX = x + width / 2;
+            if (screenW > halfW * 2 + 8) {
+                centerX = Math.max(halfW + 4, Math.min(screenW - halfW - 4, centerX));
+            }
+            graphics.drawCenteredString(font, label, centerX, nameY, 0xFFFFFF);
         }
     }
 }

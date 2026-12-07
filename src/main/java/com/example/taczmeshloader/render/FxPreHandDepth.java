@@ -10,6 +10,7 @@ public final class FxPreHandDepth {
     private static FxParticleSource requestedSource;
     private static long requestedFrame = -1;
     private static boolean requested;
+    private static boolean worldOcclusion = true;
     private static Method managerMethod, pipelineMethod, textureMethod, idMethod, widthMethod, heightMethod;
     private static Field targetsField;
     private static boolean discovered, available;
@@ -19,9 +20,15 @@ public final class FxPreHandDepth {
 
     /** Only this pack's explicitly enabled normal-pose projection requests the bridge. */
     public static void request(FxParticleSource source, boolean enabled) {
+        request(source, enabled, true);
+    }
+
+    /** World occlusion remains the default; viewmodel-only packs explicitly opt out. */
+    public static void request(FxParticleSource source, boolean enabled, boolean occludeWorld) {
         requestedSource = source;
         requestedFrame = BloomPostProcessor.currentFrameId();
         requested = enabled;
+        worldOcclusion = occludeWorld;
     }
 
     private static void discover() throws ReflectiveOperationException {
@@ -45,6 +52,7 @@ public final class FxPreHandDepth {
     /** Copy depth only into our private FX texture; never write an Oculus attachment. */
     public static boolean repair(FxParticleSource source, int destination, int width, int height) {
         if (!requested || requestedSource != source || requestedFrame != BloomPostProcessor.currentFrameId()) return true;
+        if (!worldOcclusion) return prepareViewmodelDepth(destination, width, height);
         try {
             if (!discovered) discover();
             if (!available) return true;
@@ -86,7 +94,9 @@ public final class FxPreHandDepth {
                 GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
                 int error = GL11.glGetError();
                 if (error != GL11.GL_NO_ERROR) return failure("depth copy GL " + error);
-                if (++copies == 1) com.mojang.logging.LogUtils.getLogger().info("[HeldWorldDepth] using Oculus noHand depth; hand/knife depth excluded from world FX test");
+                if (++copies == 1 && com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                    com.mojang.logging.LogUtils.getLogger().info("[HeldWorldDepth] using Oculus noHand depth; hand/knife depth excluded from world FX test");
+                }
                 return true;
             } finally {
                 // Detach borrowed resources immediately; keep only two empty private FBO names.
@@ -94,10 +104,47 @@ public final class FxPreHandDepth {
                 if (drawFbo != 0) {GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo); GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);}
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
                 GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, boundTexture);
+                SurfaceGlState.safeBindTexture2D(boundTexture);
                 if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
         } catch (ReflectiveOperationException | RuntimeException error) { return failure(error.toString()); }
+    }
+
+    /** Match the viewmodel layer in vanilla and Oculus, in our own depth texture only. */
+    private static boolean prepareViewmodelDepth(int destination, int width, int height) {
+        if (destination <= 0 || width <= 0 || height <= 0 || !GL11.glIsTexture(destination))
+            return failure("invalid viewmodel depth target");
+        int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int boundTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        try {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, destination);
+            if (GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH) != width
+                    || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT) != height)
+                return failure("viewmodel depth size differs");
+            if (drawFbo == 0) drawFbo = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
+            GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, destination, 0);
+            GL11.glDrawBuffer(GL11.GL_NONE);
+            if (GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE)
+                return failure("viewmodel depth framebuffer incomplete");
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glDepthMask(true);
+            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{1f});
+            int error = GL11.glGetError();
+            return error == GL11.GL_NO_ERROR || failure("viewmodel depth clear GL " + error);
+        } catch (RuntimeException error) { return failure(error.toString()); }
+        finally {
+            if (drawFbo != 0) {
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
+            }
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            SurfaceGlState.safeBindTexture2D(boundTexture);
+            GL11.glDepthMask(depthMask);
+            if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        }
     }
 
     private static boolean failure(String reason) {

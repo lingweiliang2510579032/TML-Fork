@@ -33,24 +33,31 @@ public final class FxCascadeShader {
     /** Unknown materials fail closed instead of silently using an unrelated graph. */
     public static int operation(String material) {
         if (material == null) return -1;
-        // SOURCE_OPERATIONS_BEGIN
+        int aliased = FxMaterialAliasRegistry.operation(material);
+        if (aliased >= 0) return aliased;
         if (material.startsWith("source_")) {
             try {
                 int value = Integer.parseInt(material.substring(7));
-                return value >= 100 && value <= 132 ? value : -1;
+                if ((value >= 100 && value <= 132)
+                        || (value >= 200 && value <= 218)
+                        || (value >= 300 && value <= 314)
+                        || (value >= 500 && value <= 514)
+                        || value == 520 || value == 521) {
+                    return value;
+                }
+                return -1;
             } catch (NumberFormatException invalid) { return -1; }
         }
-        // SOURCE_OPERATIONS_END
         return switch (material) {
-            case "effect_spark_center", "spark_center" -> 0;
-            case "effect_smoke", "red_smoke" -> 1;
-            case "effect_spark_streak", "spark_streak" -> 2;
-            case "effect_directional", "directional_spark" -> 3;
-            case "effect_magnetic", "magnetic_field" -> 4;
-            case "effect_glow", "radial_glow" -> 5;
-            case "effect_boost_out", "boost_out" -> 6;
-            case "effect_boost_core", "boost_core" -> 7;
-            case "effect_boost_center", "boost_center" -> 8;
+            case "spark_center" -> 0;
+            case "red_smoke" -> 1;
+            case "spark_streak" -> 2;
+            case "directional_spark" -> 3;
+            case "magnetic_field" -> 4;
+            case "radial_glow" -> 5;
+            case "boost_out" -> 6;
+            case "boost_core" -> 7;
+            case "boost_center" -> 8;
             default -> -1;
         };
     }
@@ -72,11 +79,11 @@ public final class FxCascadeShader {
                 texture5 == null ? texture : texture5, operation, additive, sourceUnit);
     }
 
-    // SOURCE_DISTORTION_BEGIN
     public static boolean isDistortionOperation(int operation) {
-        return operation == 4 || (operation >= 6 && operation <= 8) || operation == 100 || operation == 101;
+        return operation == 4 || (operation >= 6 && operation <= 8) || operation == 100 || operation == 101
+                || operation == 201 || operation == 300
+                || FxMaterialAliasRegistry.isDistortionOperation(operation);
     }
-    // SOURCE_DISTORTION_END
     public static boolean isReady() {
         return additiveShader != null && alphaShader != null && distortionShader != null;
     }
@@ -100,6 +107,10 @@ public final class FxCascadeShader {
         return pass == 1;
     }
 
+    public static boolean requiresSourceCoordinates(int operation) {
+        return operation == 514 || FxMaterialAliasRegistry.requiresSourceCoordinates(operation);
+    }
+
     public static ShaderInstance get(boolean additive, int operation, float sourceUnit) {
         ShaderInstance shader = pass == 1 ? distortionShader : additive ? additiveShader : alphaShader;
         if (shader != null) {
@@ -110,7 +121,31 @@ public final class FxCascadeShader {
             shader.safeGetUniform("MaterialOperation").set(operation);
             shader.safeGetUniform("MaterialPass").set(pass);
             shader.safeGetUniform("SourceUnit").set(sourceUnit);
+            FxSourceCoordinates.uniforms(shader);
+            var df = shader.getUniform("u_DepthFadeDistance");
+            if (df != null) df.set(0f);
+            var sb = shader.getUniform("u_SubUVBlend");
+            if (sb != null) sb.set(1f);
         }
         return shader;
+    }
+
+    /** Dedicated opt-in masked material. Original get/register/operation remain intact. */
+    public static ShaderInstance getLit(int operation,float sourceUnit,int mode,float clip) {
+        if(pass==1)return get(false,operation,sourceUnit);
+        ShaderInstance shader=FxSourceLitRenderTypes.shader();
+        if(shader!=null){
+            shader.setSampler("FxSceneDepth",sceneDepth);FxHeldDepth.uniforms(shader,sceneDepth);
+            shader.safeGetUniform("FxViewport").set((float)width,(float)height);
+            shader.safeGetUniform("FxTime").set(time);shader.safeGetUniform("MaterialOperation").set(operation);
+            shader.safeGetUniform("MaterialPass").set(pass);shader.safeGetUniform("SourceUnit").set(sourceUnit);
+            FxSourceCoordinates.uniforms(shader);shader.safeGetUniform("FxSourceLitMode").set(mode);
+            shader.safeGetUniform("FxSourceMaskClip").set(clip);
+            var df = shader.getUniform("u_DepthFadeDistance");
+            if (df != null) df.set(0f);
+            var sb = shader.getUniform("u_SubUVBlend");
+            if (sb != null) sb.set(1f);
+            com.mojang.blaze3d.systems.RenderSystem.setupShaderLights(shader);
+        }return shader;
     }
 }

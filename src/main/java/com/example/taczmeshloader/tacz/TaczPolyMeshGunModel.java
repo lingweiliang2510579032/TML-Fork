@@ -1,7 +1,11 @@
 package com.example.taczmeshloader.tacz;
 
+import com.example.taczmeshloader.core.BoneTextureBatchPlan;
 import com.example.taczmeshloader.core.PolyMeshModel;
 import com.example.taczmeshloader.api.IPolyMeshBone;
+import com.example.taczmeshloader.render.GpuStageTimer;
+import com.example.taczmeshloader.render.InspectMeshFade;
+import com.example.taczmeshloader.util.TmlDebug;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -99,7 +103,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private volatile float reloadEjectVx = 0f, reloadEjectVy = 0f, reloadEjectVz = 0f;
 
     // =========================================================================
-    // 流动纹理叠加层（皮肤"星空流动"）：由 geo extras "starflow" 注入；
+    // 星流叠加层（皮肤"星空流动"）：由 geo extras "starflow" 注入；
     // 只有 geo 里存在 "starflow": true 的骨时才会真正绘制。
     // =========================================================================
     private volatile boolean STARFLOW_ENABLED = false;
@@ -120,6 +124,59 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private volatile float EMISSIVE_ALPHA = 1f;
     private volatile float EMISSIVE_PULSE_HZ = 0f;
     private volatile float EMISSIVE_PULSE_AMT = 0f;
+
+    private final Map<String, float[]> skinStarflowScales = new HashMap<>();
+    private final java.util.Set<String> skinStarflowDisabled = new java.util.HashSet<>();
+    private final Map<String, String> glowBlendModes = new HashMap<>();
+    private final java.util.Set<String> emissiveBodyBones = new java.util.HashSet<>();
+    private static final java.util.concurrent.atomic.AtomicLong BONE_TEXTURE_PLAN_GEN = new java.util.concurrent.atomic.AtomicLong();
+    private long boneTexturePlanGen = -1L;
+    private String[] boneTexturePlanModes = new String[0];
+    private final TintingVertexConsumer emissiveTintVc = new TintingVertexConsumer();
+
+    public static void invalidateBoneTexturePlans() {
+        BONE_TEXTURE_PLAN_GEN.incrementAndGet();
+    }
+
+    private static final class TintingVertexConsumer implements com.mojang.blaze3d.vertex.VertexConsumer {
+        private com.mojang.blaze3d.vertex.VertexConsumer delegate;
+        private int r = 255, g = 255, b = 255, a = 255;
+
+        void retarget(com.mojang.blaze3d.vertex.VertexConsumer delegate, float tr, float tg, float tb, float ta) {
+            this.delegate = delegate;
+            this.r = Math.max(0, Math.min(255, Math.round(tr * 255f)));
+            this.g = Math.max(0, Math.min(255, Math.round(tg * 255f)));
+            this.b = Math.max(0, Math.min(255, Math.round(tb * 255f)));
+            this.a = Math.max(0, Math.min(255, Math.round(ta * 255f)));
+        }
+
+        void clear() { this.delegate = null; }
+
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer vertex(double x, double y, double z) {
+            delegate.vertex(x, y, z); return this;
+        }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer color(int red, int green, int blue, int alpha) {
+            delegate.color((red * r) / 255, (green * g) / 255, (blue * b) / 255, (alpha * a) / 255);
+            return this;
+        }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer uv(float u, float v) {
+            delegate.uv(u, v); return this;
+        }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer overlayCoords(int u, int v) {
+            delegate.overlayCoords(u, v); return this;
+        }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer uv2(int u, int v) {
+            delegate.uv2(u, v); return this;
+        }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer normal(float x, float y, float z) {
+            delegate.normal(x, y, z); return this;
+        }
+        @Override public void endVertex() { delegate.endVertex(); }
+        @Override public void defaultColor(int red, int green, int blue, int alpha) {
+            delegate.defaultColor(red, green, blue, alpha);
+        }
+        @Override public void unsetDefaultColor() { delegate.unsetDefaultColor(); }
+    }
 
     // =========================================================================
     // 开火特效（shot_fx）：由 geo extras 注入。腰射 = 枪口迸发 + 弹道闪电链；开镜 = 仅闪电链。
@@ -148,8 +205,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private volatile java.util.List<GunConfig.FxEmitter> fxEmitters = java.util.List.of();
 
     public boolean hasFxParticles() { return !fxEmitters.isEmpty(); }
-
-    public java.util.List<GunConfig.FxEmitter> activeFxEmitters() { return fxEmitters; }
 
     /**
      * 指定骨在**世界坐标**里的位置（粒子发射点）：取渲染瞬间捕获的骨矩阵
@@ -312,7 +367,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         skinNbtKey = "MeshSkin";
         EMISSIVE_ENABLED = false;
         EMISSIVE_TEXTURE = null;
+        skinStarflowScales.clear();
+        skinStarflowDisabled.clear();
+        inspectFadePolicy = null;
+        currentInspectFadeAlpha = 1.0f;
     }
+
+    @Nullable
+    private InspectMeshFade.Policy inspectFadePolicy = null;
+    private float currentInspectFadeAlpha = 1.0f;
+    private boolean outerStagePushed = false;
 
     public void applyGunConfig(com.example.taczmeshloader.tacz.GunConfig cfg) {
         if (cfg == null) {
@@ -354,7 +418,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         reloadEjectTo = cfg.reloadEjectTo;
         reloadEjectVx = cfg.reloadEjectVx;        reloadEjectVy = cfg.reloadEjectVy;
         reloadEjectVz = cfg.reloadEjectVz;
-        // 流动纹理叠加层（皮肤"星空流动"）：只有 geo 里写了 starflow 骨 + 贴图 id 才生效
+        // 星流叠加层（皮肤"星空流动"）：只有 geo 里写了 starflow 骨 + 贴图 id 才生效
         STARFLOW_ENABLED = cfg.starflowEnabled && !cfg.starflowTexture.isEmpty()
                 && polyMeshModel != null && polyMeshModel.hasStarflowBones();
         STARFLOW_TEXTURE = STARFLOW_ENABLED ? ResourceLocation.tryParse(cfg.starflowTexture) : null;
@@ -377,6 +441,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         EMISSIVE_TINT_R = cfg.emissiveTintR; EMISSIVE_TINT_G = cfg.emissiveTintG; EMISSIVE_TINT_B = cfg.emissiveTintB;
         EMISSIVE_ALPHA = cfg.emissiveAlpha;
         EMISSIVE_PULSE_HZ = cfg.emissivePulseHz; EMISSIVE_PULSE_AMT = cfg.emissivePulseAmt;
+        inspectFadePolicy = InspectMeshFade.get(cfg);
     }
 
 
@@ -387,27 +452,51 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     }
 
     private boolean polyPassPending;
+    private ItemDisplayContext currentRenderContext = ItemDisplayContext.NONE;
 
     /** Draw the mesh while TaCZ still owns the scope stencil from its first render. */
     public void renderMeshBeforeStencilClear(PoseStack poseStack, ItemStack stack,
                                              ItemDisplayContext transformType, int light, int overlay) {
         if (!polyPassPending || polyMeshModel == null) return;
         polyPassPending = false;
+        currentRenderContext = transformType != null ? transformType : ItemDisplayContext.NONE;
+        if (com.example.taczmeshloader.render.ExternalGunItemVboRenderer.shouldCullWorldDisplay(poseStack, transformType, 1.5f)) {
+            return;
+        }
+        if (polyMeshModel.getPoseCache() != null) {
+            polyMeshModel.getPoseCache().beginPosePass();
+        }
         Minecraft mc = Minecraft.getInstance();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         boolean gui = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
         ItemStack scope = getCurrentAttachmentItem().get(com.tacz.guns.api.item.attachment.AttachmentType.SCOPE);
         boolean hasScope = scopePosPath != null && scope != null && !scope.isEmpty()
                 && com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scope) != null;
+        boolean surface = com.example.taczmeshloader.render.GunSurfacePass.begin(polyMeshModel, transformType.firstPerson());
+        final boolean restoreAr = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+        if (restoreAr) {
+            com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+        }
         if (!gui) mc.gameRenderer.lightTexture().turnOnLightLayer();
+        final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
+        final int standaloneStageTok = outerStagePushed ? -1
+                : GpuStageTimer.push(shadowPass ? GpuStageTimer.Stage.SHADOW : GpuStageTimer.Stage.POLY_GUN);
         try {
             long start = System.nanoTime();
             if (hasScope && !gui) renderPolyMeshWithStencil(poseStack, buffers, lastSkinTex, light, overlay, true);
             else renderPolyMeshNormal(poseStack, buffers, lastSkinTex, light, overlay, !gui);
+            if (surface) com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, lastSkinTex, light, stack);
+            com.example.taczmeshloader.charm.CharmRenderer.render(
+                    this, polyMeshModel, stack, poseStack, buffers, transformType, light, overlay);
             com.example.taczmeshloader.render.MeshPerf.frameDone(
                     System.nanoTime() - start, mc.getFps(), transformType.firstPerson(), activeSkinId(stack));
         } finally {
+            GpuStageTimer.pop(standaloneStageTok);
+            if (surface) com.example.taczmeshloader.render.GunSurfacePass.end(polyMeshModel);
             if (!gui) mc.gameRenderer.lightTexture().turnOffLightLayer();
+            if (restoreAr) {
+                com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
+            }
         }
     }
 
@@ -443,13 +532,12 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             ResourceLocation sk = parseTexFile(skin.texture);   // geo 里的 id → 资源路径
             if (sk != null) useTex = sk;
         }
-        // ---- 替换件：geo 里写了 "skins": [...] 的骨只在列出的皮肤下出现
-        //      （如换皮肤要连模型一起换的消声器）；没声明的枪不走这条判定。
-        if (polyMeshModel != null && polyMeshModel.hasSkinFilteredBones()) {
+        // ---- 替换件：geo 里写了 "skins" 或 "nbt_match" 的骨只在匹配条件下出现
+        if (polyMeshModel != null && (polyMeshModel.hasSkinFilteredBones() || polyMeshModel.hasNbtFilteredBones())) {
             String skinId = activeSkinId(stack);
-            java.util.Set<String> hidden = polyMeshModel.collectSkinHidden(skinId);
+            java.util.Set<String> hidden = polyMeshModel.collectHiddenBones(skinId, stack);
             polyMeshModel.setSkinHiddenBones(hidden);
-            if (!skinId.equals(lastSkinLogged)) {
+            if (TmlDebug.ENABLED && !skinId.equals(lastSkinLogged)) {
                 lastSkinLogged = skinId;
                 java.util.Map<String, String> tex = polyMeshModel.getBoneTextures(skinId);
                 MESH_LOG.info("[SkinDbg] 生效皮肤='{}' 隐藏骨={} 逐骨贴图={}", skinId, hidden, tex);
@@ -461,7 +549,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         com.example.taczmeshloader.render.MeshPerf.setFirstPerson(firstPerson);   // 计时只算第一人称那一遍
 
         // 检视动画(inspect/inspect_empty)进度(秒)；非第一人称恒 -1
-        final float inspectT = firstPerson ? getInspectProgressSeconds(stack) : -1f;
+        final float inspectT = (firstPerson && !com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isInspectInterrupted(stack))
+                ? getInspectProgressSeconds(stack) : -1f;
+        this.currentInspectFadeAlpha = (firstPerson && inspectFadePolicy != null)
+                ? inspectFadePolicy.alpha(inspectT) : 1.0f;
+        if (firstPerson && inspectT < 0f
+                && com.example.taczmeshloader.render.dissolve.MeshDissolveContext.getActiveDissolveProgress() > 0f) {
+            com.example.taczmeshloader.render.dissolve.MeshDissolveContext.clearActiveDissolve();
+        }
         // 进度落在隐藏窗口内时，跳过 geo 中 "inspect_hide": true 骨自身的 poly_mesh
         // 绘制（stencil/normal 两条路径都经由 PolyMeshModel 的骨遍历，一处生效）。
         // 非第一人称（GUI/第三人称/掉落/地面等）恒不隐藏，非检视状态渲染不受影响。
@@ -472,10 +567,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // 三个条件缺一不可；第三人称/GUI/其它动作 inspectT 恒 -1 → 永不触发。
         // 打开 FX 骨捕捉：本帧 poly 网格真正绘制各锚骨时会把骨矩阵快照下来，
         // 渲染完成后再据此撒粒，保证粒子与可见模型严格同点。
-        if (polyMeshModel != null && FX_ENABLED && firstPerson && inspectT >= 0f) {
-            polyMeshModel.setFxCaptureBones(java.util.Arrays.asList(
-                    FX_JET_L_BONE, FX_JET_R_BONE,
-                    FX_MISSILE_R_BONE, FX_MISSILE_L_BONE));
+        if (polyMeshModel != null) {
+            if (FX_ENABLED && firstPerson && inspectT >= 0f) {
+                polyMeshModel.getSocketPoseProvider().registerCaptureBones("inspect_fx", java.util.Arrays.asList(
+                        FX_JET_L_BONE, FX_JET_R_BONE,
+                        FX_MISSILE_R_BONE, FX_MISSILE_L_BONE));
+            } else {
+                polyMeshModel.getSocketPoseProvider().unregisterConsumer("inspect_fx");
+            }
         }
         // 开火特效：登记"本机第一人称正在渲染的这把枪"并把枪口骨纳入渲染瞬间捕获，
         // 开火时（render/ShotFxHandler、render/FxParticles）即可拿到与画面严格同点的枪口矩阵。
@@ -496,7 +595,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
                 fxCaptureBonesCache = bones.isEmpty() ? java.util.List.of() : java.util.List.copyOf(bones);
             }
-            if (!fxCaptureBonesCache.isEmpty()) polyMeshModel.setFxCaptureBones(fxCaptureBonesCache);
+            if (!fxCaptureBonesCache.isEmpty()) {
+                polyMeshModel.getSocketPoseProvider().registerCaptureBones("gun_fx", fxCaptureBonesCache);
+            } else {
+                polyMeshModel.getSocketPoseProvider().unregisterConsumer("gun_fx");
+            }
+        } else if (polyMeshModel != null) {
+            polyMeshModel.getSocketPoseProvider().unregisterConsumer("gun_fx");
         }
 
         int safeLight = light;
@@ -550,11 +655,24 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 && transformType != ItemDisplayContext.FIRST_PERSON_RIGHT_HAND) {
             applyStaticScales();
         }
+        final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
+        final int outerStageTok = GpuStageTimer.push(
+                shadowPass ? GpuStageTimer.Stage.SHADOW : GpuStageTimer.Stage.POLY_GUN);
+        final boolean prevOuterPushed = this.outerStagePushed;
+        this.outerStagePushed = (outerStageTok >= 0);
         try {
             poseStack.pushPose();
+            currentRenderContext = transformType != null ? transformType : ItemDisplayContext.NONE;
             polyPassPending = true;
-            try { super.render(poseStack, stack, transformType, renderType, light, overlay); }
-            finally { polyPassPending = false; }
+            try {
+                super.render(poseStack, stack, transformType, renderType, light, overlay);
+                if (polyPassPending) {
+                    renderMeshBeforeStencilClear(poseStack, stack, transformType, light, overlay);
+                }
+            } finally {
+                polyPassPending = false;
+                currentRenderContext = ItemDisplayContext.NONE;
+            }
             updateReloadShell(stack, firstPerson);
             // 检视粒子特效：poly 网格绘制完成后，用各锚骨的真实绘制矩阵撒粒，
             // 与模型严格同点（第一人称+检视窗口才触发，非检视恒被 inspectT<0 拦下）。
@@ -563,7 +681,11 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             }
             poseStack.popPose();
         } finally {
+            this.outerStagePushed = prevOuterPushed;
+            this.currentInspectFadeAlpha = 1.0f;
+            GpuStageTimer.pop(outerStageTok);
             com.example.taczmeshloader.render.MeshPerf.setFirstPerson(false);
+            com.example.taczmeshloader.render.dissolve.MeshDissolveContext.popFpGunIfActive();
             if (shouldRestoreAcceleration) {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
@@ -597,23 +719,40 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
      * getAnimationStateMachine → getAnimationController → getAnimation(track) →
      * runner.getProgressNs() / 1e9f）。
      */
+    private static boolean isInspectInterruptingAction(String key) {
+        return "draw".equals(key) || "put_away".equals(key) || "bolt".equals(key)
+                || key.startsWith("shoot") || key.startsWith("reload")
+                || key.startsWith("melee") || key.startsWith("sprint");
+    }
+
     public float getInspectProgressSeconds(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return -1f;
+        if (com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isInspectInterrupted(stack)) return -1f;
         var displayOpt = TimelessAPI.getGunDisplay(stack);
         if (!displayOpt.isPresent()) return -1f;
         var stateMachine = displayOpt.get().getAnimationStateMachine();
         if (stateMachine == null) return -1f;
         var controller = stateMachine.getAnimationController();
+        if (controller == null) return -1f;
+        float found = -1f;
         for (int track = 0; track < 16; track++) {
             var runner = controller.getAnimation(track);
             if (runner == null) continue;
             var transitionTo = runner.getTransitionTo();
             if (transitionTo != null) runner = transitionTo;
+            if (runner.isStopped() || runner.isHolding() || runner.getAnimation() == null) continue;
             String key = runner.getAnimation().name;
+            if (key == null) continue;
             if ("inspect".equals(key) || "inspect_empty".equals(key)) {
-                return runner.getProgressNs() / 1e9f;
+                float sec = runner.getProgressNs() / 1e9f;
+                if (Float.isFinite(sec) && sec >= 0f && found < 0f) {
+                    found = sec;
+                }
+            } else if (isInspectInterruptingAction(key)) {
+                return -1f;
             }
         }
-        return -1f;
+        return found;
     }
 
 
@@ -651,7 +790,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         if (!reloadEjectFired && prog >= reloadEjectFrom && prog <= reloadEjectTo) {
             reloadEjectFired = true;
-            MESH_LOG.info("[MeshLoader] reload eject action={} progress={}s", reloadEjectAction, prog);
+            if (TmlDebug.ENABLED) {
+                MESH_LOG.info("[MeshLoader] reload eject action={} progress={}s", reloadEjectAction, prog);
+            }
             try {
                 com.tacz.guns.client.model.functional.ShellRender sr0 = getShellRender(0);
                 if (sr0 != null) {
@@ -752,6 +893,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     }
 
     private void logFxBonePos(String boneName, Matrix4f pose, Vec3 world, Minecraft mc) {
+        if (!TmlDebug.ENABLED) return;
         Integer c = fxDbgBoneLogCount.get(boneName);
         if (c != null && c >= 4) return;
         fxDbgBoneLogCount.put(boneName, c == null ? 1 : c + 1);
@@ -802,34 +944,42 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private void renderPolyMeshWithStencil(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource,
                                            ResourceLocation tex, int light, int overlay, boolean useVBO) {
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-        if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
+        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
             bufferSource.endBatch(RenderType.entityCutoutNoCull(tex));
             bufferSource.endBatch(RenderType.entityCutout(tex));
+            if (polyMeshModel.hasSmoothMeshes()) {
+                bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.cutout(tex));
+            }
         }
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-            if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
+            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
                 bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
+                if (polyMeshModel.hasSmoothMeshes()) {
+                    bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
+                }
             }
         }
         renderStarflowPass(poseStack, bufferSource, light, overlay);
     }
 
     /**
-     * 流动纹理叠加层（皮肤"星空流动"）：把 geo 里标了 {@code "starflow": true} 的骨再画一遍，
+     * 星流叠加层（皮肤"星空流动"）：把 geo 里标了 {@code "starflow": true} 的骨再画一遍，
      * 材质 = additive + UV 滚动 + 不受光照（{@link com.example.taczmeshloader.render.MeshyRenderTypes#starflow}）。
      * 贴图与参数优先取"当前皮肤"（skins[].starflow），没有则回落到 geo 顶层 starflow 配置；
      * UV 偏移按现实时间（nanoTime）推进，与帧率、游戏 tick 无关；未配置的枪完全不进入此分支。
      */
     /**
-     * geo 里写的贴图 id 是"id"形式（如 {@code example:gun/uv/example_surface}），
-     * 但 MC 的纹理管理器要的是**完整资源路径**（{@code example:textures/gun/uv/example_surface.png}）。
+     * geo 里写的贴图 id 是"id"形式（如 {@code nz:gun/uv/m107_atom_base}），
+     * 但 MC 的纹理管理器要的是**完整资源路径**（{@code nz:textures/gun/uv/m107_atom_base.png}）。
      * TaCZ 展示文件里的贴图字段都会过一遍同一个 {@code FileToIdConverter("textures", ".png")}
      * （见 IDisplay.converter），我们写在 geo extras 里的贴图也必须过这一遍，
-     * 否则纹理管理器会去找 {@code assets/example/gun/uv/…} → FileNotFound → 整枪变紫黑。
+     * 否则纹理管理器会去找 {@code assets/nz/gun/uv/…} → FileNotFound → 整枪变紫黑。
      */
     private static ResourceLocation toTexFile(ResourceLocation id) {
         if (id == null) return null;
+        String path = id.getPath();
+        if (path.startsWith("textures/") && com.example.taczmeshloader.client.TmlNativeImageIO.hasImageExtension(path)) return id;
         try {
             return com.tacz.guns.client.resource.pojo.display.IDisplay.converter.idToFile(id);
         } catch (Throwable t) {
@@ -846,66 +996,109 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (polyMeshModel == null) return;
         // 逐骨贴图（发光件）**必须无条件先画**：主 pass 会跳过"有贴图覆盖的骨"，
         // 这里若不画就没人画它们（表现 = 发光件看起来是透明/缺件）。
-        // 早先它挂在 renderEmissivePass 末尾，皮肤一旦把 emissive 关掉（流动材质就是），整条链被 early-return 掉。
+        // 早先它挂在 renderEmissivePass 末尾，皮肤一旦把 emissive 关掉（星河就是），整条链被 early-return 掉。
+        final boolean inShadow = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
         long tBone0 = System.nanoTime();
-        renderBoneTexturePass(poseStack, bufferSource, lastSkinTex, light, overlay);
+        int boneStageTok = inShadow ? -1 : GpuStageTimer.push(GpuStageTimer.Stage.POLY_BONE);
+        try {
+            renderBoneTexturePass(poseStack, bufferSource, lastSkinTex, light, overlay);
+        } finally {
+            GpuStageTimer.pop(boneStageTok);
+        }
         com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.BONE, System.nanoTime() - tBone0);
-        if (!polyMeshModel.hasStarflowBones()) return;
 
-        boolean enabled = STARFLOW_ENABLED;
-        ResourceLocation tex = STARFLOW_TEXTURE;
-        float speedU = STARFLOW_SPEED_U, speedV = STARFLOW_SPEED_V;
-        float tr = STARFLOW_TINT_R, tg = STARFLOW_TINT_G, tb = STARFLOW_TINT_B, alpha = STARFLOW_ALPHA;
+        final boolean skipDistOverlays = com.example.taczmeshloader.render.ExternalGunItemVboRenderer
+                .shouldSkipCostlyOverlays(poseStack, currentRenderContext);
+        if (!skipDistOverlays) {
+            long tLine0 = System.nanoTime();
+            int lineStageTok = inShadow ? -1 : GpuStageTimer.push(GpuStageTimer.Stage.POLY_LINEFX);
+            try {
+                com.example.taczmeshloader.render.GunLineFx.render(polyMeshModel, poseStack, activeSkinId(lastSkinStack));
+            } finally {
+                GpuStageTimer.pop(lineStageTok);
+            }
+            com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.LINEFX, System.nanoTime() - tLine0);
+        }
 
         GunConfig.Skin skin = activeSkin(lastSkinStack);
-        if (skin != null && skin.starflow && !skin.starflowTexture.isEmpty()) {
-            ResourceLocation sk = parseTexFile(skin.starflowTexture);
-            if (sk != null) {
-                enabled = true; tex = sk;
-                speedU = skin.starflowSpeedU; speedV = skin.starflowSpeedV;
-                tr = skin.starflowTint[0]; tg = skin.starflowTint[1]; tb = skin.starflowTint[2];
-                alpha = skin.starflowAlpha;
-            }
-        } else if (skin != null && !skin.starflow) {
-            enabled = false;   // 该皮肤明确不带流动纹理（如原皮）
-        }
+        if (!skipDistOverlays && polyMeshModel.hasStarflowBones()) {
+            boolean enabled = STARFLOW_ENABLED;
+            ResourceLocation tex = STARFLOW_TEXTURE;
+            float speedU = STARFLOW_SPEED_U, speedV = STARFLOW_SPEED_V;
+            float scaleU = STARFLOW_SCALE_U, scaleV = STARFLOW_SCALE_V;
+            float tr = STARFLOW_TINT_R, tg = STARFLOW_TINT_G, tb = STARFLOW_TINT_B, alpha = STARFLOW_ALPHA;
 
-        // 客户端配置可整体关掉流动纹理叠加层（弱显存机器：省掉"整枪每帧再叠一遍"）
-        if (enabled && !com.example.taczmeshloader.config.TmlClientConfig.starflowEnabled()) {
-            enabled = false;
-        }
-        if (enabled && tex != null) {
-            long tStar0 = System.nanoTime();
-            float t = (float) ((System.nanoTime() / 1_000_000_000.0) % 3600.0);
-            float u = (t * speedU) % 1.0f;
-            float v = (t * speedV) % 1.0f;
-            RenderType rt = com.example.taczmeshloader.render.MeshyRenderTypes.starflow(tex);
-            // 首选 VBO：流动纹理骨占整枪 97% 顶点，即时模式每帧重吐并上传 ~900KB（实测 4~7ms/帧，
-            // FPS 119→59 的主因）；走 VBO 只上传一次、之后每帧一个 draw call。
-            com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset(u, v);
-            boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, u, v);
-            if (!viaVbo) {
-                // 偏移已由 setStarflowOffset 走纹理矩阵 ⇒ 顶点 UV 偏移必须传 0，否则会双重偏移
-                polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, alpha, 0f, 0f);
-                if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-                    bufferSource.endBatch(rt);
+            if (skin != null) {
+                if (skinStarflowDisabled.contains(skin.id) || !skin.starflow) {
+                    enabled = false;   // 该皮肤明确不带星流（如原皮）
+                } else {
+                    if (!skin.starflowTexture.isEmpty()) {
+                        ResourceLocation sk = parseTexFile(skin.starflowTexture);
+                        if (sk != null) {
+                            enabled = true;
+                            tex = sk;
+                            speedU = skin.starflowSpeedU;
+                            speedV = skin.starflowSpeedV;
+                            tr = skin.starflowTint[0];
+                            tg = skin.starflowTint[1];
+                            tb = skin.starflowTint[2];
+                            alpha = skin.starflowAlpha;
+                        }
+                    }
+                    float[] skScale = skinStarflowScales.get(skin.id);
+                    if (skScale != null) {
+                        scaleU = skScale[0];
+                        scaleV = skScale[1];
+                    }
                 }
             }
-            com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.STAR, System.nanoTime() - tStar0);
+
+            // 客户端配置可整体关掉星流叠加层（弱显存机器：省掉"整枪每帧再叠一遍"）
+            if (enabled && !com.example.taczmeshloader.config.TmlClientConfig.starflowEnabled()) {
+                enabled = false;
+            }
+            if (enabled && tex != null) {
+                long tStar0 = System.nanoTime();
+                float t = (float) ((System.nanoTime() / 1_000_000_000.0) % 3600.0);
+                float u = (t * speedU) % 1.0f;
+                float v = (t * speedV) % 1.0f;
+                RenderType rt = com.example.taczmeshloader.render.MeshyRenderTypes.starflow(tex);
+                final boolean restoreAr = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+                if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+                // 首选 VBO：星流骨占整枪 97% 顶点，即时模式每帧重吐并上传 ~900KB（实测 4~7ms/帧，
+                // FPS 119→59 的主因）；走 VBO 只上传一次、之后每帧一个 draw call。
+                try {
+                    com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowTransform(u, v, scaleU, scaleV);
+                    boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, u, v);
+                    if (!viaVbo) {
+                        // 偏移与缩放已由 setStarflowTransform 走纹理矩阵 ⇒ 顶点 UV 偏移必须传 0，否则会双重偏移
+                        polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, alpha, 0f, 0f);
+                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                            bufferSource.endBatch(rt);
+                        }
+                    }
+                } finally {
+                    com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowTransform(0f, 0f, 1f, 1f);
+                    if (restoreAr) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
+                }
+                com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.STAR, System.nanoTime() - tStar0);
+            }
         }
-        com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset(0f, 0f);   // 自发光层不滚动
-        long tEmis0 = System.nanoTime();
-        renderEmissivePass(poseStack, bufferSource, light, overlay, skin);
-        com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.EMIS, System.nanoTime() - tEmis0);
+        if (!skipDistOverlays) {
+            long tEmis0 = System.nanoTime();
+            renderEmissivePass(poseStack, bufferSource, light, overlay, skin);
+            com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.EMIS, System.nanoTime() - tEmis0);
+        }
     }
 
     /**
      * 自发光层：additive + 全亮叠加渲染（静态，可选呼吸）。用于还原 UE 的 Emissive_map；
-     * 皮肤可用 skins[].emissive 覆盖（贴图/颜色/呼吸）。不依赖任何光影，原版渲染即有。
+     * 皮肤可用 skins[].emissive 覆盖（贴图/颜色/呼吸）。不依赖星流骨与光影，原版渲染即有。
      */
     private void renderEmissivePass(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource,
                                     int light, int overlay, GunConfig.Skin skin) {
-        if (polyMeshModel == null || !polyMeshModel.hasStarflowBones()) return;
+        if (polyMeshModel == null) return;
+        if (!EMISSIVE_ENABLED && (skin == null || !skin.emissiveSet)) return;
 
         boolean enabled = EMISSIVE_ENABLED;
         ResourceLocation tex = toTexFile(EMISSIVE_TEXTURE);
@@ -918,6 +1111,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 tex = sk;
                 tr = skin.emissiveTintR; tg = skin.emissiveTintG; tb = skin.emissiveTintB;
                 alpha = skin.emissiveAlpha; pulseHz = skin.emissivePulseHz; pulseAmt = skin.emissivePulseAmt;
+            } else {
+                enabled = false;
             }
         }
         if (!enabled || tex == null || alpha <= 0f) return;
@@ -925,10 +1120,49 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             double t = System.nanoTime() / 1_000_000_000.0;
             alpha *= (1f - pulseAmt) + pulseAmt * (float) (0.5 + 0.5 * Math.sin(2 * Math.PI * pulseHz * t));
         }
-        RenderType rt = com.example.taczmeshloader.render.MeshyRenderTypes.starflow(tex);
-        polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, alpha, 0f, 0f);
-        if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-            bufferSource.endBatch(rt);
+        if (alpha <= 0f) return;
+
+        RenderType rt = com.example.taczmeshloader.render.MeshyRenderTypes.emissive(tex);
+        final boolean restoreAr = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+        if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+        try {
+            if (polyMeshModel.hasStarflowBones()) {
+                boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, 0f, 0f);
+                if (!viaVbo) {
+                    polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, 15728880, overlay, tr, tg, tb, alpha, 0f, 0f);
+                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                        bufferSource.endBatch(rt);
+                    }
+                }
+            } else if (!emissiveBodyBones.isEmpty()) {
+                boolean useVbo = !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                        && !com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack()
+                        && !polyMeshModel.hasSmoothMeshes();
+                if (useVbo) {
+                    float[] savedColor = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
+                    rt.setupRenderState();
+                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(tr, tg, tb, alpha);
+                    try {
+                        polyMeshModel.renderSurfaceSubsetVbo(poseStack, emissiveBodyBones, 15728880);
+                    } finally {
+                        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(
+                                savedColor[0], savedColor[1], savedColor[2], savedColor[3]);
+                        rt.clearRenderState();
+                    }
+                } else {
+                    emissiveTintVc.retarget(bufferSource.getBuffer(rt), tr, tg, tb, alpha);
+                    try {
+                        polyMeshModel.renderSurfaceSubsetConsumer(poseStack, emissiveBodyBones, emissiveTintVc, 15728880);
+                    } finally {
+                        emissiveTintVc.clear();
+                    }
+                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                        bufferSource.endBatch(rt);
+                    }
+                }
+            }
+        } finally {
+            if (restoreAr) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
         }
     }
 
@@ -938,76 +1172,116 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
      * 同时带 {@code "glow": true} 的骨走 additive + 全亮，用于"发光件直接用发光贴图"这类部件。
      * 未声明 texture 的枪完全不进入此分支。
      */
+    private com.example.taczmeshloader.core.PolyMeshModel boneTexturePlanModel;
+    private String boneTexturePlanSkin;
+    private BoneTextureBatchPlan<ResourceLocation> boneTexturePlan;
+
+    private BoneTextureBatchPlan<ResourceLocation> prepareBoneTexturePlan(String skinId) {
+        long gen = BONE_TEXTURE_PLAN_GEN.get();
+        if (boneTexturePlan == null || boneTexturePlanModel != polyMeshModel
+                || boneTexturePlanGen != gen
+                || !java.util.Objects.equals(boneTexturePlanSkin, skinId)) {
+            java.util.List<BoneTextureBatchPlan.Entry<ResourceLocation>> entries = new java.util.ArrayList<>();
+            Map<String, String> resolvedModes = new HashMap<>();
+            for (Map.Entry<String, String> e : polyMeshModel.getBoneTextures(skinId).entrySet()) {
+                String boneName = e.getKey();
+                boolean glow = polyMeshModel.isGlowBone(boneName);
+                float alpha = glow ? polyMeshModel.getGlowAlpha(boneName) : 1f;
+                String mode = "opaque";
+                if (glow) {
+                    String explicit = glowBlendModes.get(boneName);
+                    if ("additive".equals(explicit) || "translucent".equals(explicit) || "opaque".equals(explicit)) {
+                        mode = explicit;
+                    } else if (alpha < 0.999f) {
+                        mode = "translucent";
+                    }
+                }
+                resolvedModes.put(boneName, mode);
+                String rawKey = glow ? (e.getValue() + "|b=" + mode) : e.getValue();
+                entries.add(new BoneTextureBatchPlan.Entry<>(boneName, rawKey, parseTexFile(e.getValue()),
+                        glow, glow ? polyMeshModel.getGlowScroll(boneName) : null,
+                        alpha,
+                        glow ? polyMeshModel.getGlowTint(boneName, skinId) : null));
+            }
+            boneTexturePlan = new BoneTextureBatchPlan<>(entries, polyMeshModel.getPoseCache());
+            String[] modes = new String[boneTexturePlan.size()];
+            for (int i = 0; i < modes.length; i++) {
+                var it = boneTexturePlan.group(i).iterator();
+                String firstBone = it.hasNext() ? it.next() : null;
+                modes[i] = firstBone != null ? resolvedModes.getOrDefault(firstBone, "opaque") : "opaque";
+            }
+            boneTexturePlanModes = modes;
+            boneTexturePlanModel = polyMeshModel;
+            boneTexturePlanSkin = skinId;
+            boneTexturePlanGen = gen;
+        }
+        return boneTexturePlan;
+    }
+
     private void renderBoneTexturePass(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource,
                                       ResourceLocation skinTex, int light, int overlay) {
-        if (polyMeshModel == null || !polyMeshModel.hasBoneOverrides()) return;
-        // 逐骨贴图可以是"按皮肤"的（如发光件：原皮用 Emissive、流动材质用材质遮罩遮罩）
-        String skinId = activeSkinId(lastSkinStack);
-        Map<String, String> texOf = polyMeshModel.getBoneTextures(skinId);
-        // 合批键 = 贴图 + 该骨的叠加层滚动偏移（滚动速度不同的发光条不能同批，否则速度互相覆盖）
-        float tNow = (float) ((System.nanoTime() / 1_000_000_000.0) % 3600.0);
-        Map<String, java.util.Set<String>> byKey = new LinkedHashMap<>();
-        Map<String, Boolean> glowByKey = new HashMap<>();
-        Map<String, ResourceLocation> texByKey = new HashMap<>();
-        Map<String, float[]> uvByKey = new HashMap<>();
-        Map<String, Float> alphaByKey = new HashMap<>();
-        Map<String, float[]> tintByKey = new HashMap<>();
-        for (Map.Entry<String, String> e : texOf.entrySet()) {
-            boolean g = polyMeshModel.isGlowBone(e.getKey());
-            float u = 0f, v = 0f;
-            if (g) {
-                float[] sp = polyMeshModel.getGlowScroll(e.getKey());
-                if (sp != null) { u = (tNow * sp[0]) % 1.0f; v = (tNow * sp[1]) % 1.0f; }
-            }
-            float qu = Math.round(u * 1024f) / 1024f, qv = Math.round(v * 1024f) / 1024f;  // 与 MeshyRenderTypes 内量化一致
-            // 叠加层强度也进合批键：同贴图不同强度的发光件不能同批，否则强度互相覆盖
-            float ga = g ? polyMeshModel.getGlowAlpha(e.getKey()) : 1f;
-            float qa = Math.round(ga * 100f) / 100f;
-            float[] gt = g ? polyMeshModel.getGlowTint(e.getKey(), skinId) : null;
-            String tintKey = gt == null ? "w" : (Math.round(gt[0] * 100f) + "," + Math.round(gt[1] * 100f) + "," + Math.round(gt[2] * 100f));
-            String key = e.getValue() + "|" + qu + "|" + qv + "|" + qa + "|" + tintKey;
-            byKey.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>()).add(e.getKey());
-            glowByKey.merge(key, g, (a, b) -> a || b);
-            ResourceLocation rl = parseTexFile(e.getValue());   // 逐骨贴图同样要转资源路径
-            if (rl != null) texByKey.put(key, rl);
-            uvByKey.put(key, new float[]{qu, qv});
-            alphaByKey.put(key, qa);
-            tintByKey.put(key, gt);
+        if (polyMeshModel == null || !polyMeshModel.hasBoneOverrides()) {
+            boneTexturePlan = null;
+            boneTexturePlanModel = null;
+            boneTexturePlanSkin = null;
+            boneTexturePlanModes = new String[0];
+            return;
         }
-        for (Map.Entry<String, java.util.Set<String>> e : byKey.entrySet()) {
-            ResourceLocation tex = texByKey.get(e.getKey());
+        BoneTextureBatchPlan<ResourceLocation> plan = prepareBoneTexturePlan(activeSkinId(lastSkinStack));
+        float tNow = (float) ((System.nanoTime() / 1_000_000_000.0) % 3600.0);
+        plan.update(tNow);
+        final boolean canUseVbo = !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                && !polyMeshModel.forceImmediate
+                && (!polyMeshModel.hasSmoothMeshes() || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack())
+                && !polyMeshModel.hasActiveDissolveThisFrame()
+                && currentInspectFadeAlpha >= 1.0f;
+        for (int i = 0; i < plan.size(); i++) {
+            BoneTextureBatchPlan<ResourceLocation>.Group group = plan.group(i);
+            ResourceLocation tex = group.texture;
             if (tex == null) continue;
-            boolean glow = Boolean.TRUE.equals(glowByKey.get(e.getKey()));
-            float[] uvOff = uvByKey.get(e.getKey());
+            boolean glow = group.glow;
+            float[] gt = group.tint;
+            String mode = (boneTexturePlanModes != null && i < boneTexturePlanModes.length)
+                    ? boneTexturePlanModes[i] : "opaque";
+            final RenderType rt;
+            final int useLight;
+            final float r, g, b, a;
             if (glow) {
-                // 发光件：**只画自己的贴图**（geo 的 "texture"，如蓝色海洋底图），全亮 + 该骨的 UV 滚动。
-                // · 不用枪械原图当底色（用户 2026-09-13 明确要求）；
-                // · 不再叠那层"几乎全亮"的遮罩（349 的 M 图 52% 像素 >200 ⇒ 会把本体糊成一片没有细节的蓝雾）；
-                // · 滚动直接作用在本体上（花纹滑动才是肉眼看得见的流光）。
-                RenderType rt = (uvOff[0] != 0f || uvOff[1] != 0f)
-                        ? com.example.taczmeshloader.render.MeshyRenderTypes.flowOpaque(tex, uvOff[0], uvOff[1])
-                        : RenderType.entityCutoutNoCull(tex);
-                float gr = 1f, gg = 1f, gb = 1f;
-                float[] gt = tintByKey.get(e.getKey());
-                if (gt != null) { gr = gt[0]; gg = gt[1]; gb = gt[2]; }
-                polyMeshModel.renderBonesSubset(poseStack, bufferSource, rt, e.getValue(),
-                        15728880, overlay, gr, gg, gb, 1f);
-                if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-                    bufferSource.endBatch(rt);
+                useLight = 15728880;
+                r = gt == null ? 1f : gt[0];
+                g = gt == null ? 1f : gt[1];
+                b = gt == null ? 1f : gt[2];
+                if ("additive".equals(mode)) {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowAdditive(tex, group.u, group.v);
+                    a = group.alpha;
+                } else if ("translucent".equals(mode)) {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowTranslucent(tex, group.u, group.v);
+                    a = group.alpha;
+                } else {
+                    rt = (group.u != 0f || group.v != 0f)
+                            ? com.example.taczmeshloader.render.MeshyRenderTypes.flowOpaque(tex, group.u, group.v)
+                            : RenderType.entityCutoutNoCull(tex);
+                    a = 1f;
                 }
-                continue;   // 发光件只有这一遍
+            } else {
+                rt = RenderType.entityCutoutNoCull(tex);
+                useLight = light;
+                r = 1f; g = 1f; b = 1f; a = 1f;
             }
-            // 叠加那层：遮罩（M）只给一个"反射/蓝调"的感觉，强度按 geo 配（低），细节交给本体
-            RenderType rt = glow
-                    ? com.example.taczmeshloader.render.MeshyRenderTypes.starflow(tex, uvOff[0], uvOff[1])
-                    : RenderType.entityCutoutNoCull(tex);
-            float[] gt = glow ? tintByKey.get(e.getKey()) : null;
-            polyMeshModel.renderBonesSubset(poseStack, bufferSource, rt, e.getValue(),
-                    glow ? 15728880 : light, overlay,
-                    gt == null ? 1f : gt[0], gt == null ? 1f : gt[1], gt == null ? 1f : gt[2],
-                    glow ? alphaByKey.getOrDefault(e.getKey(), 1f) : 1f);
-            if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
-                bufferSource.endBatch(rt);
+            final boolean restoreAr = glow && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+            if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+            try {
+                if (canUseVbo && group.boneIdCount() > 0) {
+                    polyMeshModel.renderBonesSubsetVbo(
+                            poseStack, rt, group.rawBoneIds(), group.boneIdCount(),
+                            useLight, r, g, b, a);
+                } else {
+                    polyMeshModel.renderBonesSubset(poseStack, bufferSource, rt, group,
+                            useLight, overlay, r, g, b, a);
+                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) bufferSource.endBatch(rt);
+                }
+            } finally {
+                if (restoreAr) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
         }
     }
@@ -1063,17 +1337,26 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private void renderPolyMeshNormal(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource,
                                       ResourceLocation tex, int light, int overlay, boolean useVBO) {
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-        if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
+        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
             bufferSource.endBatch(RenderType.entityCutoutNoCull(tex));
             bufferSource.endBatch(RenderType.entityCutout(tex));
+            if (polyMeshModel.hasSmoothMeshes()) {
+                bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.cutout(tex));
+            }
         }
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-            if (!com.tacz.guns.compat.oculus.OculusCompat.endBatch(bufferSource)) {
+            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
                 if (net.minecraftforge.fml.ModList.get().isLoaded("oculus")) {
                     bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
+                    if (polyMeshModel.hasSmoothMeshes()) {
+                        bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
+                    }
                 } else {
                     com.example.taczmeshloader.render.MeshyBatchFlushHandler.markTranslucentPending(tex);
+                    if (polyMeshModel.hasSmoothMeshes()) {
+                        com.example.taczmeshloader.render.MeshyBatchFlushHandler.markSmoothTranslucentPending(tex);
+                    }
                 }
             }
         }
@@ -1083,63 +1366,215 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     public void loadPolyMesh(ResourceLocation modelLocation) {
         try {
             resetGunConfig();
+            glowBlendModes.clear();
+            emissiveBodyBones.clear();
+            boneTexturePlan = null;
+            boneTexturePlanModel = null;
+            boneTexturePlanSkin = null;
+            boneTexturePlanModes = new String[0];
             if (this.polyMeshModel != null) {
                 this.polyMeshModel.close();
             }
 
-            var resource = Minecraft.getInstance().getResourceManager()
-                    .getResource(modelLocation).orElseThrow();
+            JsonObject rawJson = com.example.taczmeshloader.tacz.GeoMeshProbe.readGeoJsonCached(
+                    Minecraft.getInstance().getResourceManager(), modelLocation);
 
-            try (var reader = new InputStreamReader(resource.open(), java.nio.charset.StandardCharsets.UTF_8)) {
-                JsonObject rawJson = JsonParser.parseReader(reader).getAsJsonObject();
-
-                IPolyMeshBone adaptedRoot = new IPolyMeshBone() {
-                    @Override public String getName()    { return "meshy_dummy_root"; }
-                    @Override public float getPivotX()   { return 0; }
-                    @Override public float getPivotY()   { return 0; }
-                    @Override public float getPivotZ()   { return 0; }
-                    @Override public float getRotX()     { return 0; }
-                    @Override public float getRotY()     { return 0; }
-                    @Override public float getRotZ()     { return 0; }
-                    @Override public boolean isVisible() { return true; }
-                    @Override public void applyTransform(PoseStack ps) {}
-                    @Override
-                    public List<? extends IPolyMeshBone> getChildren() {
-                        if (cachedRootChildren != null) return cachedRootChildren;
-                        cachedRootChildren = getShouldRender().stream()
-                                .map(TaczPartAdapter::new).collect(Collectors.toList());
-                        return cachedRootChildren;
-                    }
-                };
-
-                this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
-                this.staticScales = new HashMap<>(this.polyMeshModel.getStaticScales());
-                applyStaticScales();
-
-                // cubes の消去は一切行わない（クラス Javadoc 参照）
-
-                this.cachedTexture = null;
-                this.cachedRootChildren = null;
-
-                com.example.taczmeshloader.render.ShaderStateTracker.register(this.polyMeshModel);
-                cachedHasMagMesh = this.polyMeshModel.hasMeshInSubtree(GunModelConstant.MAG_NORMAL_NODE);
-                cachedHasAdditionalMagMesh = this.polyMeshModel.hasMeshInSubtree(GunModelConstant.MAG_ADDITIONAL_NODE);
-
-                // loadPolyMesh 後に additional_magazine の FunctionalRenderer を再セットアップする。
-                // BedrockGunModel のコンストラクタで setFunctionalRenderer が呼ばれた時点では
-                // cachedHasMagMesh / cachedHasAdditionalMagMesh がまだ false のため、
-                // PolyMesh 描画のフックが適用されていない。
-                // poly_mesh が確定した今のタイミングで改めてフックを適用する。
-                if (cachedHasMagMesh || cachedHasAdditionalMagMesh) {
-                    applyAdditionalMagazineMeshHook();
+            IPolyMeshBone adaptedRoot = new IPolyMeshBone() {
+                @Override public String getName()    { return "meshy_dummy_root"; }
+                @Override public float getPivotX()   { return 0; }
+                @Override public float getPivotY()   { return 0; }
+                @Override public float getPivotZ()   { return 0; }
+                @Override public float getRotX()     { return 0; }
+                @Override public float getRotY()     { return 0; }
+                @Override public float getRotZ()     { return 0; }
+                @Override public boolean isVisible() { return true; }
+                @Override public void applyTransform(PoseStack ps) {}
+                @Override
+                public List<? extends IPolyMeshBone> getChildren() {
+                    if (cachedRootChildren != null) return cachedRootChildren;
+                    cachedRootChildren = getShouldRender().stream()
+                            .map(TaczPartAdapter::new).collect(Collectors.toList());
+                    return cachedRootChildren;
                 }
+            };
 
-                MESH_LOG.info("[MeshyLoader] Loaded poly_mesh from: {}", modelLocation);
-                applyGunConfig(com.example.taczmeshloader.tacz.GunConfig.fromGeo(rawJson));
+            this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+            com.example.taczmeshloader.render.GunLineFx.configure(this.polyMeshModel, rawJson);
+            com.example.taczmeshloader.charm.CharmRenderer.registerSocketsForGun(this.polyMeshModel, rawJson);
+            this.staticScales = new HashMap<>(this.polyMeshModel.getStaticScales());
+            applyStaticScales();
+
+            // cubes の消去は一切行わない（クラス Javadoc 参照）
+
+            this.cachedTexture = null;
+            this.cachedRootChildren = null;
+
+            com.example.taczmeshloader.render.ShaderStateTracker.register(this.polyMeshModel);
+            cachedHasMagMesh = this.polyMeshModel.hasMeshInSubtree(GunModelConstant.MAG_NORMAL_NODE);
+            cachedHasAdditionalMagMesh = this.polyMeshModel.hasMeshInSubtree(GunModelConstant.MAG_ADDITIONAL_NODE);
+
+            // loadPolyMesh 後に additional_magazine の FunctionalRenderer を再セットアップする。
+            // BedrockGunModel のコンストラクタで setFunctionalRenderer が呼ばれた時点では
+            // cachedHasMagMesh / cachedHasAdditionalMagMesh がまだ false のため、
+            // PolyMesh 描画のフックが適用されていない。
+            // poly_mesh が確定した今のタイミングで改めてフックを適用する。
+            if (cachedHasMagMesh || cachedHasAdditionalMagMesh) {
+                applyAdditionalMagazineMeshHook();
             }
+
+            if (TmlDebug.ENABLED) {
+                MESH_LOG.info("[MeshyLoader] Loaded poly_mesh from: {}", modelLocation);
+            }
+            applyGunConfig(com.example.taczmeshloader.tacz.GunConfig.fromGeo(rawJson));
+            parseExtendedMaterialConfig(rawJson);
         } catch (Exception e) {
             MESH_LOG.error("[MeshyDebug][loadPolyMesh] FAILED: location={}", modelLocation, e);
         }
+    }
+
+    private void parseExtendedMaterialConfig(JsonObject rawJson) {
+        if (rawJson == null) return;
+        if (rawJson.has("extras") && rawJson.get("extras").isJsonObject()) {
+            JsonObject extras = rawJson.getAsJsonObject("extras");
+            if (extras.has("starflow") && extras.get("starflow").isJsonObject()) {
+                float[] topScale = readUvScalePair(extras.getAsJsonObject("starflow"));
+                if (topScale != null && STARFLOW_SCALE_U == 1.0f && STARFLOW_SCALE_V == 1.0f) {
+                    STARFLOW_SCALE_U = topScale[0];
+                    STARFLOW_SCALE_V = topScale[1];
+                }
+            }
+            if (extras.has("skins") && extras.get("skins").isJsonArray()) {
+                for (com.google.gson.JsonElement el : extras.getAsJsonArray("skins")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject sk = el.getAsJsonObject();
+                    String id = sk.has("id") && sk.get("id").isJsonPrimitive() ? sk.get("id").getAsString() : "";
+                    if (id.isEmpty() || !sk.has("starflow")) continue;
+                    com.google.gson.JsonElement sfEl = sk.get("starflow");
+                    if (sfEl.isJsonPrimitive()) {
+                        if (!sfEl.getAsBoolean()) {
+                            skinStarflowDisabled.add(id);
+                        }
+                    } else if (sfEl.isJsonObject()) {
+                        JsonObject sfObj = sfEl.getAsJsonObject();
+                        if (sfObj.has("enabled") && sfObj.get("enabled").isJsonPrimitive()
+                                && !sfObj.get("enabled").getAsBoolean()) {
+                            skinStarflowDisabled.add(id);
+                        }
+                        float[] sc = readUvScalePair(sfObj);
+                        if (sc != null) {
+                            skinStarflowScales.put(id, sc);
+                        }
+                    }
+                }
+            }
+        }
+
+        com.google.gson.JsonObject geo = null;
+        if (rawJson.has("minecraft:geometry")) {
+            com.google.gson.JsonElement geoEl = rawJson.get("minecraft:geometry");
+            if (geoEl.isJsonArray() && geoEl.getAsJsonArray().size() > 0 && geoEl.getAsJsonArray().get(0).isJsonObject()) {
+                geo = geoEl.getAsJsonArray().get(0).getAsJsonObject();
+            } else if (geoEl.isJsonObject()) {
+                geo = geoEl.getAsJsonObject();
+            }
+        }
+        if (geo != null && geo.has("bones") && geo.get("bones").isJsonArray()) {
+            for (com.google.gson.JsonElement el : geo.getAsJsonArray("bones")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject bone = el.getAsJsonObject();
+                String name = bone.has("name") && bone.get("name").isJsonPrimitive() ? bone.get("name").getAsString() : null;
+                if (name == null || name.isEmpty()) continue;
+
+                String blendMode = readGlowBlendMode(bone);
+                if (blendMode != null) {
+                    glowBlendModes.put(name, blendMode);
+                }
+
+                if (bone.has("poly_mesh") && !bone.get("poly_mesh").isJsonNull()) {
+                    boolean isTranslucent = name.toLowerCase(java.util.Locale.ROOT).contains("translucent");
+                    boolean hasTexOverride = bone.has("texture") && !bone.get("texture").isJsonNull();
+                    boolean hasSurface = false;
+                    if (bone.has("surface_material") && bone.get("surface_material").isJsonObject()) {
+                        JsonObject sm = bone.getAsJsonObject("surface_material");
+                        hasSurface = !sm.has("enabled") || !sm.get("enabled").isJsonPrimitive() || sm.get("enabled").getAsBoolean();
+                    }
+                    boolean optOutEmissive = bone.has("emissive") && bone.get("emissive").isJsonPrimitive()
+                            && !bone.get("emissive").getAsBoolean();
+                    if (!isTranslucent && !hasTexOverride && !hasSurface && !optOutEmissive) {
+                        emissiveBodyBones.add(name);
+                    }
+                }
+            }
+        }
+    }
+
+    private static float[] readUvScalePair(JsonObject obj) {
+        if (obj == null) return null;
+        boolean found = false;
+        float su = 1.0f, sv = 1.0f;
+        if (obj.has("uv_scale") && obj.get("uv_scale").isJsonArray()) {
+            com.google.gson.JsonArray arr = obj.getAsJsonArray("uv_scale");
+            if (arr.size() >= 2) {
+                su = arr.get(0).getAsFloat();
+                sv = arr.get(1).getAsFloat();
+                found = true;
+            }
+        }
+        if (obj.has("scale") && obj.get("scale").isJsonPrimitive()) {
+            su = sv = obj.get("scale").getAsFloat();
+            found = true;
+        }
+        if (obj.has("scale_u") && obj.get("scale_u").isJsonPrimitive()) {
+            su = obj.get("scale_u").getAsFloat();
+            found = true;
+        } else if (obj.has("scaleU") && obj.get("scaleU").isJsonPrimitive()) {
+            su = obj.get("scaleU").getAsFloat();
+            found = true;
+        }
+        if (obj.has("scale_v") && obj.get("scale_v").isJsonPrimitive()) {
+            sv = obj.get("scale_v").getAsFloat();
+            found = true;
+        } else if (obj.has("scaleV") && obj.get("scaleV").isJsonPrimitive()) {
+            sv = obj.get("scaleV").getAsFloat();
+            found = true;
+        }
+        if (!found) return null;
+        if (!Float.isFinite(su) || su == 0f) su = 1.0f;
+        if (!Float.isFinite(sv) || sv == 0f) sv = 1.0f;
+        return new float[]{su, sv};
+    }
+
+    private static String readGlowBlendMode(JsonObject bone) {
+        String raw = null;
+        for (String key : new String[]{"glow_blend", "blend_mode", "blend"}) {
+            if (bone.has(key) && bone.get(key).isJsonPrimitive()) {
+                raw = bone.get(key).getAsString();
+                break;
+            }
+        }
+        if (raw == null && bone.has("glow") && bone.get("glow").isJsonObject()) {
+            JsonObject g = bone.getAsJsonObject("glow");
+            for (String key : new String[]{"blend", "blend_mode", "mode"}) {
+                if (g.has(key) && g.get(key).isJsonPrimitive()) {
+                    raw = g.get(key).getAsString();
+                    break;
+                }
+            }
+            if (raw == null) {
+                if (g.has("additive") && g.get("additive").isJsonPrimitive() && g.get("additive").getAsBoolean()) {
+                    return "additive";
+                }
+                if (g.has("translucent") && g.get("translucent").isJsonPrimitive() && g.get("translucent").getAsBoolean()) {
+                    return "translucent";
+                }
+            }
+        }
+        if (raw == null) return null;
+        String lower = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("additive".equals(lower) || "add".equals(lower)) return "additive";
+        if ("translucent".equals(lower) || "alpha".equals(lower) || "blend".equals(lower)) return "translucent";
+        if ("opaque".equals(lower) || "cutout".equals(lower) || "solid".equals(lower)) return "opaque";
+        return null;
     }
 
     /**
@@ -1271,6 +1706,152 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     public boolean hasPolyMesh() { return polyMeshModel != null; }
 
+    @Nullable
+    public PolyMeshModel getPolyMeshModel() { return polyMeshModel; }
+
+    /** Collects all textures referenced by this gun model (base, skins, bone overrides, linefx, surface, dissolve) for hotbar priority warmup. */
+    public void collectWarmupTextures(Map<ResourceLocation, Boolean> out) {
+        if (overrideTexture != null) out.put(toTexFile(overrideTexture), Boolean.TRUE);
+        if (cachedTexture != null) out.put(toTexFile(cachedTexture), Boolean.TRUE);
+        if (STARFLOW_TEXTURE != null) out.putIfAbsent(toTexFile(STARFLOW_TEXTURE), Boolean.FALSE);
+        if (EMISSIVE_TEXTURE != null) out.putIfAbsent(toTexFile(EMISSIVE_TEXTURE), Boolean.FALSE);
+        for (GunConfig.Skin sk : skinsById.values()) {
+            ResourceLocation st = parseTexFile(sk.texture);
+            if (st != null) out.put(st, Boolean.TRUE);
+            ResourceLocation sf = parseTexFile(sk.starflowTexture);
+            if (sf != null) out.putIfAbsent(sf, Boolean.FALSE);
+            ResourceLocation em = parseTexFile(sk.emissiveTexture);
+            if (em != null) out.putIfAbsent(em, Boolean.FALSE);
+        }
+        if (polyMeshModel != null) {
+            for (String rawTex : polyMeshModel.getAllRawBoneTextureIds()) {
+                ResourceLocation bt = parseTexFile(rawTex);
+                if (bt != null) out.put(bt, Boolean.TRUE);
+            }
+            for (ResourceLocation lfx : com.example.taczmeshloader.render.GunLineFx.getTextures(polyMeshModel)) {
+                if (lfx != null) out.putIfAbsent(lfx, Boolean.FALSE);
+            }
+            com.example.taczmeshloader.render.GunSurfacePlan sp = polyMeshModel.getGunSurfacePlan();
+            if (sp != null) {
+                for (var m : sp.materials) {
+                    for (ResourceLocation st : m.textures.values()) {
+                        if (st != null) out.putIfAbsent(st, Boolean.FALSE);
+                    }
+                    for (var skMap : m.skinTextures.values()) {
+                        for (ResourceLocation st : skMap.values()) {
+                            if (st != null) out.putIfAbsent(st, Boolean.FALSE);
+                        }
+                    }
+                }
+            }
+            if ((Object) polyMeshModel instanceof com.example.taczmeshloader.render.dissolve.PolyMeshDissolveAccess acc) {
+                com.example.taczmeshloader.render.dissolve.MeshDissolveConfig dcfg = acc.tml$getDissolveConfig();
+                if (dcfg != null) {
+                    for (var layer : dcfg.layers) {
+                        if (layer.noiseTexture != null) out.putIfAbsent(layer.noiseTexture, Boolean.FALSE);
+                        if (layer.maskTexture != null) out.putIfAbsent(layer.maskTexture, Boolean.FALSE);
+                        if (layer.edgeNoise1 != null) out.putIfAbsent(layer.edgeNoise1, Boolean.FALSE);
+                        if (layer.edgeNoise2 != null) out.putIfAbsent(layer.edgeNoise2, Boolean.FALSE);
+                        if (layer.auxMaskTexture != null) out.putIfAbsent(layer.auxMaskTexture, Boolean.FALSE);
+                        if (layer.gridGlow != null) {
+                            if (layer.gridGlow.tileTexture != null) out.putIfAbsent(layer.gridGlow.tileTexture, Boolean.FALSE);
+                            if (layer.gridGlow.gradTexture != null) out.putIfAbsent(layer.gridGlow.gradTexture, Boolean.FALSE);
+                            if (layer.gridGlow.edgeTexture != null) out.putIfAbsent(layer.gridGlow.edgeTexture, Boolean.FALSE);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private List<GunConfig.FxEmitter> fxBridgeSource;
+    private List<GunConfig.FxEmitter> fxBridgeSelected;
+    private ItemStack fxBridgeStack;
+    private String fxBridgeSkin;
+    private String fxBridgeNbtSig;
+    private com.tacz.guns.api.client.animation.ObjectAnimationRunner[] fxBridgeRunners;
+
+    private static boolean fxNbtMatches(GunConfig.FxEmitter emitter, ItemStack stack) {
+        if (emitter.nbtKey == null || emitter.nbtKey.isEmpty()) return true;
+        String val = (stack != null && !stack.isEmpty() && stack.getTag() != null && stack.getTag().contains(emitter.nbtKey))
+                ? stack.getTag().getString(emitter.nbtKey) : "";
+        if (val == null || val.isEmpty()) {
+            return emitter.nbtDefaultWhenMissing || emitter.nbtValues.contains("");
+        }
+        return emitter.nbtValues.contains(val);
+    }
+
+    private static String fxNbtSignature(List<GunConfig.FxEmitter> emitters, ItemStack stack) {
+        if (emitters == null || stack == null || stack.isEmpty() || stack.getTag() == null) return "";
+        StringBuilder sb = null;
+        for (GunConfig.FxEmitter em : emitters) {
+            if (em.nbtKey != null && !em.nbtKey.isEmpty()) {
+                if (sb == null) sb = new StringBuilder();
+                sb.append(em.nbtKey).append('=').append(stack.getTag().getString(em.nbtKey)).append(';');
+            }
+        }
+        return sb == null ? "" : sb.toString();
+    }
+
+    public List<GunConfig.FxEmitter> activeFxEmitters() {
+        Minecraft mc = Minecraft.getInstance();
+        ItemStack stack = mc.player == null ? ItemStack.EMPTY : mc.player.getMainHandItem();
+        String skin = activeSkinId(stack);
+        if (skin == null || skin.isEmpty()) skin = "base";
+        String nbtSig = fxNbtSignature(fxEmitters, stack);
+        if (fxBridgeSource != fxEmitters || fxBridgeStack != stack
+                || !java.util.Objects.equals(fxBridgeSkin, skin)
+                || !java.util.Objects.equals(fxBridgeNbtSig, nbtSig)) {
+            ArrayList<GunConfig.FxEmitter> selected = new ArrayList<>();
+            if (!stack.isEmpty() && fxEmitters != null) {
+                for (GunConfig.FxEmitter emitter : fxEmitters) {
+                    if (emitter.enabled
+                            && (emitter.skins.isEmpty() || emitter.skins.contains(skin))
+                            && fxNbtMatches(emitter, stack)) {
+                        selected.add(emitter);
+                    }
+                }
+            }
+            fxBridgeSource = fxEmitters;
+            fxBridgeStack = stack;
+            fxBridgeSkin = skin;
+            fxBridgeNbtSig = nbtSig;
+            fxBridgeSelected = java.util.Collections.unmodifiableList(selected);
+            if (fxBridgeRunners != null) java.util.Arrays.fill(fxBridgeRunners, null);
+        }
+        return fxBridgeSelected == null ? List.of() : fxBridgeSelected;
+    }
+
+    public void sampleAnimations() {
+        if (fxBridgeRunners == null) {
+            fxBridgeRunners = new com.tacz.guns.api.client.animation.ObjectAnimationRunner[16];
+        }
+        java.util.Arrays.fill(fxBridgeRunners, null);
+        activeFxEmitters();
+        if (fxBridgeStack == null || fxBridgeStack.isEmpty()) return;
+        var display = TimelessAPI.getGunDisplay(fxBridgeStack);
+        if (display.isEmpty() || !com.example.taczmeshloader.client.GunSkinCatalog.modelBelongsTo(sourceGeo(), fxBridgeStack)) return;
+        var stateMachine = display.get().getAnimationStateMachine();
+        if (stateMachine == null) return;
+        var controller = stateMachine.getAnimationController();
+        if (controller == null) return;
+        for (int track = 0; track < fxBridgeRunners.length; track++) {
+            var runner = controller.getAnimation(track);
+            if (runner != null && runner.getTransitionTo() != null) runner = runner.getTransitionTo();
+            if (runner != null && !runner.isStopped() && !runner.isHolding()) {
+                fxBridgeRunners[track] = runner;
+            }
+        }
+    }
+
+    public com.tacz.guns.api.client.animation.ObjectAnimationRunner animation(GunConfig.FxEmitter emitter) {
+        if (fxBridgeRunners == null || fxBridgeSelected == null || !fxBridgeSelected.contains(emitter)) return null;
+        for (var runner : fxBridgeRunners) {
+            if (runner != null && emitter.animations.contains(runner.getAnimation().name)) return runner;
+        }
+        return null;
+    }
+
     /** LODモデル用テクスチャを固定する。checkLod介入時に呼ぶ。 */
     public void setOverrideTexture(ResourceLocation texture) {
         this.overrideTexture = texture;
@@ -1340,9 +1921,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         @Override public float getRotX()         { return part.xRot; }
         @Override public float getRotY()         { return part.yRot; }
         @Override public float getRotZ()         { return part.zRot; }
-        @Override public float getScaleX()       { return part.xScale == 0 ? 1f : part.xScale; }
-        @Override public float getScaleY()       { return part.yScale == 0 ? 1f : part.yScale; }
-        @Override public float getScaleZ()       { return part.zScale == 0 ? 1f : part.zScale; }
+        @Override public float getScaleX()       { return part.xScale; }
+        @Override public float getScaleY()       { return part.yScale; }
+        @Override public float getScaleZ()       { return part.zScale; }
+        @Override public float getOffsetX()      { return part.offsetX; }
+        @Override public float getOffsetY()      { return part.offsetY; }
+        @Override public float getOffsetZ()      { return part.offsetZ; }
+        @Override public org.joml.Quaternionf getAdditionalQuaternion() { return part.additionalQuaternion; }
         @Override public boolean isVisible()     { return part.visible; }
         @Override public boolean isIlluminated() { return part.illuminated; }
         @Override

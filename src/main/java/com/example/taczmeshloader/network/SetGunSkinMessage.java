@@ -71,6 +71,10 @@ public class SetGunSkinMessage {
             stack.getOrCreateTag().putString(m.nbtKey, m.skinId);
             player.getInventory().setChanged();
             player.containerMenu.broadcastChanges();
+            if (com.tacz.guns.api.item.IGun.getIGunOrNull(stack) != null) {
+                com.tacz.guns.network.NetworkHandler.sendToClientPlayer(
+                        new com.tacz.guns.network.message.ServerMessageRefreshRefitScreen(), player);
+            }
         });
         ctx.setPacketHandled(true);
     }

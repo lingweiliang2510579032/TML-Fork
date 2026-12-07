@@ -1,0 +1,6 @@
+package com.example.taczmeshloader.mixin.draw;
+import org.spongepowered.asm.mixin.Mixin;import org.spongepowered.asm.mixin.injection.*;import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;import com.tacz.guns.client.renderer.item.AnimateGeoItemRenderer;import com.example.taczmeshloader.draw.client.DrawProfileClient;import net.minecraft.world.item.ItemStack;import net.minecraft.world.entity.player.Player;
+@Mixin(value=AnimateGeoItemRenderer.class,remap=false)
+public abstract class DrawInitGateMixin {@Inject(method="tryInit",at=@At("HEAD"),cancellable=true,require=1)private void tml$gate(ItemStack s,Player p,float t,CallbackInfo ci){if(!DrawProfileClient.init((AnimateGeoItemRenderer<?,?>)(Object)this,s,p))ci.cancel();}
+ @Redirect(method="tryInit",at=@At(value="INVOKE",target="Lcom/tacz/guns/client/renderer/item/AnimateGeoItemRenderer;initContext(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/player/Player;F)Lcom/tacz/guns/client/animation/statemachine/ItemAnimationStateContext;"),require=1)private com.tacz.guns.client.animation.statemachine.ItemAnimationStateContext tml$bind(AnimateGeoItemRenderer<?,?> r,ItemStack s,Player p,float t){var c=r.initContext(s,p,t);DrawProfileClient.context(c,s,p,r);return c;}
+}

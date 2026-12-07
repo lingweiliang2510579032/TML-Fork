@@ -17,11 +17,13 @@ flat out int heldSource;
 flat out ivec2 atlas;
 flat out int frameIndex;
 flat out float frameMix;
+out vec3 sourceMaterialViewNormal;
 void main() {
     vec4 view = ModelViewMat * vec4(Position, 1.0);
     gl_Position = ProjMat * view;
     viewPosition = view.xyz;
     viewNormal = mat3(ModelViewMat) * Normal;
+    sourceMaterialViewNormal = transpose(inverse(mat3(ModelViewMat))) * Normal;
     sourceColor = vec4(exp2(Color.rgb * 16.0) - 1.0, exp2(Color.a * 8.0) - 1.0);
     localUV = UV0;
     age = float(UV1.x & 65535) / 65535.0;

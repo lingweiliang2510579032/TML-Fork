@@ -1,0 +1,4 @@
+package com.example.taczmeshloader.mixin.draw;
+import org.spongepowered.asm.mixin.Mixin;import org.spongepowered.asm.mixin.injection.*;import net.minecraftforge.network.simple.SimpleChannel;import com.example.taczmeshloader.draw.client.DrawProfileClient;
+@Mixin(targets="com.tacz.guns.client.gameplay.LocalPlayerDraw",remap=false)
+public abstract class LocalDrawRequestMixin {@org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final private com.tacz.guns.client.gameplay.LocalPlayerDataHolder data;@Redirect(method="draw",at=@At(value="INVOKE",target="Lnet/minecraftforge/network/simple/SimpleChannel;sendToServer(Ljava/lang/Object;)V"),require=1)private void tml$request(SimpleChannel channel,Object message){if(!DrawProfileClient.request(data.clientDrawTimestamp))channel.sendToServer(message);}}

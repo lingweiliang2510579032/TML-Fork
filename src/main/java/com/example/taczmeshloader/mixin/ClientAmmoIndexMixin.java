@@ -147,9 +147,9 @@ public class ClientAmmoIndexMixin {
                 "geo_models/" + modelId.getPath() + ".json");
     }
 
-    /** geo.json が存在しない場合 true */
+    /** geo.json に poly_mesh が含まれない場合 true */
     private static boolean isGeoAbsent(ResourceLocation geoPath) {
-        return Minecraft.getInstance().getResourceManager().getResource(geoPath).isEmpty();
+        return !com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath);
     }
 
     /** POJO からバージョンを判定 */

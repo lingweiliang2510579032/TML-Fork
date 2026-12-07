@@ -2,14 +2,23 @@ package com.example.taczmeshloader.core;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.platform.Window;
+import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
-import java.util.LinkedHashMap;
+import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * poly_mesh の 1 描画ユニット（ライトレベル・キャッシュ対応 VBO 版）。
@@ -36,38 +45,115 @@ public class PolyMesh {
     private static final boolean INVERT_FLAT_NORMAL = false;
     // =========================================================
 
-    // ---- ライトレベルごとのVBOキャッシュ（最大8個） ----
-    private final Map<Integer, VertexBuffer> vboCache = new LinkedHashMap<Integer, VertexBuffer>(8, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Integer, VertexBuffer> eldest) {
-            if (size() > 8) {
-                if (eldest.getValue() != null) eldest.getValue().close();
-                if (evictCallback != null) evictCallback.accept(eldest.getKey());
-                return true;
+    // ---- Single geometry VBO per mesh (lightmap UV2 & tint Color passed per-draw via GL generic attribs) ----
+    private VertexBuffer vbo = null;
+    private int colorAttrIndex = -1;
+    private int uv2AttrIndex = -1;
+    private float lastStarR = 1f, lastStarG = 1f, lastStarB = 1f, lastStarA = 1f;
+    private int lastStarLight = 15728880;
+    private static BufferBuilder sharedUploadBuilder = null;
+
+    private static BufferBuilder acquireUploadBuilder(int minBytes) {
+        if (RenderSystem.isOnRenderThread()) {
+            if (sharedUploadBuilder == null) {
+                sharedUploadBuilder = new BufferBuilder(Math.max(4096, minBytes));
             }
-            return false;
+            return sharedUploadBuilder;
         }
-    };
+        return new BufferBuilder(Math.max(256, minBytes));
+    }
 
-    /** ライト値ごとのキャッシュが淘汰されたときにモデル側へ通知するコールバック */
-    private java.util.function.IntConsumer evictCallback = null;
+    protected static void closeVboSafely(VertexBuffer vbo) {
+        if (vbo == null) return;
+        if (RenderSystem.isOnRenderThread()) {
+            vbo.close();
+        } else {
+            RenderSystem.recordRenderCall(vbo::close);
+        }
+    }
 
+    private static boolean isScreenOpen() {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        return mc != null && mc.screen != null;
+    }
+
+    /** Retained for compatibility; single-VBO design never evicts per-light entries. */
     public void setEvictCallback(java.util.function.IntConsumer callback) {
-        this.evictCallback = callback;
     }
 
     // ---- フォールバック用ベイク済み配列 ----
-    private final float[] bakedX, bakedY, bakedZ;
-    private final float[] bakedNX, bakedNY, bakedNZ;
-    private final float[] bakedU, bakedV;
+    protected final float[] bakedX, bakedY, bakedZ;
+    protected final float[] bakedNX, bakedNY, bakedNZ;
+    protected final float[] bakedU, bakedV;
     private final int vertexCount;
     private final boolean smoothNormals;
 
+    private static final class BakeKey {
+        final JsonObject meshObj;
+        final int texWBits, texHBits, pxBits, pyBits, pzBits;
+
+        BakeKey(JsonObject meshObj, float texWidth, float texHeight, float px, float py, float pz) {
+            this.meshObj = meshObj;
+            this.texWBits = Float.floatToRawIntBits(texWidth);
+            this.texHBits = Float.floatToRawIntBits(texHeight);
+            this.pxBits = Float.floatToRawIntBits(px);
+            this.pyBits = Float.floatToRawIntBits(py);
+            this.pzBits = Float.floatToRawIntBits(pz);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof BakeKey k)) return false;
+            return meshObj == k.meshObj && texWBits == k.texWBits && texHBits == k.texHBits
+                    && pxBits == k.pxBits && pyBits == k.pyBits && pzBits == k.pzBits;
+        }
+
+        @Override
+        public int hashCode() {
+            int h = System.identityHashCode(meshObj);
+            h = 31 * h + texWBits;
+            h = 31 * h + texHBits;
+            h = 31 * h + pxBits;
+            h = 31 * h + pyBits;
+            h = 31 * h + pzBits;
+            return h;
+        }
+    }
+
+    private record BakedGeometry(float[] x, float[] y, float[] z,
+                                 float[] nx, float[] ny, float[] nz,
+                                 float[] u, float[] v,
+                                 int vertexCount, boolean smoothNormals) {}
+
+    private static final java.util.concurrent.ConcurrentHashMap<BakeKey, BakedGeometry> BAKE_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void clearBakeCache() {
+        BAKE_CACHE.clear();
+    }
+
     public PolyMesh(JsonObject meshObj, float texWidth, float texHeight, float[] absPivot) {
         float pivotX = absPivot[0], pivotY = absPivot[1], pivotZ = absPivot[2];
+        BakedGeometry baked = BAKE_CACHE.computeIfAbsent(
+                new BakeKey(meshObj, texWidth, texHeight, pivotX, pivotY, pivotZ),
+                k -> bake(meshObj, texWidth, texHeight, pivotX, pivotY, pivotZ));
+        this.vertexCount = baked.vertexCount;
+        this.smoothNormals = baked.smoothNormals;
+        this.bakedX = baked.x;
+        this.bakedY = baked.y;
+        this.bakedZ = baked.z;
+        this.bakedNX = baked.nx;
+        this.bakedNY = baked.ny;
+        this.bakedNZ = baked.nz;
+        this.bakedU = baked.u;
+        this.bakedV = baked.v;
+    }
 
+    private static BakedGeometry bake(JsonObject meshObj, float texWidth, float texHeight,
+                                      float pivotX, float pivotY, float pivotZ) {
         boolean normalizedUvs = meshObj.has("normalized_uvs") && meshObj.get("normalized_uvs").getAsBoolean();
-        this.smoothNormals = meshObj.has("smooth_normals") && meshObj.get("smooth_normals").getAsBoolean();
+        boolean smoothNormals = meshObj.has("smooth_normals") && meshObj.get("smooth_normals").getAsBoolean();
         float[][] positions = parse2DArray(meshObj.getAsJsonArray("positions"), 3);
         float[][] normals   = parse2DArray(meshObj.getAsJsonArray("normals"), 3);
         float[][] uvs       = parse2DArray(meshObj.getAsJsonArray("uvs"), 2);
@@ -80,10 +166,9 @@ public class PolyMesh {
             }
             if (poly.length >= 3) totalVerts += smoothNormals ? 3 : (poly.length == 3 ? 4 : poly.length);
         }
-        this.vertexCount = totalVerts;
-        this.bakedX  = new float[totalVerts]; this.bakedY  = new float[totalVerts]; this.bakedZ  = new float[totalVerts];
-        this.bakedNX = new float[totalVerts]; this.bakedNY = new float[totalVerts]; this.bakedNZ = new float[totalVerts];
-        this.bakedU  = new float[totalVerts]; this.bakedV  = new float[totalVerts];
+        float[] bakedX  = new float[totalVerts], bakedY  = new float[totalVerts], bakedZ  = new float[totalVerts];
+        float[] bakedNX = new float[totalVerts], bakedNY = new float[totalVerts], bakedNZ = new float[totalVerts];
+        float[] bakedU  = new float[totalVerts], bakedV  = new float[totalVerts];
 
         int vIdx = 0;
         for (int[][] poly : polys) {
@@ -134,6 +219,7 @@ public class PolyMesh {
                 vIdx++;
             }
         }
+        return new BakedGeometry(bakedX, bakedY, bakedZ, bakedNX, bakedNY, bakedNZ, bakedU, bakedV, totalVerts, smoothNormals);
     }
 
     // =========================================================================
@@ -142,15 +228,15 @@ public class PolyMesh {
 
     private static final org.apache.logging.log4j.Logger MESH_PERF_LOG =
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoaderPerf");
+    private static final boolean PERF_DEBUG = Boolean.getBoolean("tml.meshPerf");
 
     public void ensureUploaded(int packedLight) {
-        if (vertexCount == 0 || vboCache.containsKey(packedLight)) return;
+        if (vertexCount == 0 || vbo != null) return;
 
-        long t0 = System.nanoTime();
+        long t0 = PERF_DEBUG ? System.nanoTime() : 0L;
 
         VertexBuffer vertexBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-
-        BufferBuilder builder = new BufferBuilder(vertexCount * DefaultVertexFormat.NEW_ENTITY.getVertexSize());
+        BufferBuilder builder = acquireUploadBuilder(vertexCount * DefaultVertexFormat.NEW_ENTITY.getVertexSize());
         builder.begin(getDrawMode(), DefaultVertexFormat.NEW_ENTITY);
 
         for (int i = 0; i < vertexCount; i++) {
@@ -158,33 +244,316 @@ public class PolyMesh {
                     .color(1f, 1f, 1f, 1f)
                     .uv(bakedU[i], bakedV[i])
                     .overlayCoords(OverlayTexture.NO_OVERLAY)
-                    .uv2(packedLight) // 要求されたライトレベルを焼き付ける
+                    .uv2(0)
                     .normal(bakedNX[i], bakedNY[i], bakedNZ[i])
                     .endVertex();
         }
 
         vertexBuffer.bind();
         vertexBuffer.upload(builder.end());
+
+        // Resolve Color and UV2 attribute slots from runtime format (works with vanilla NEW_ENTITY and Iris ENTITY).
+        VertexFormat fmt = vertexBuffer.getFormat();
+        if (fmt == null) fmt = DefaultVertexFormat.NEW_ENTITY;
+        List<VertexFormatElement> elements = fmt.getElements();
+        int cIdx = -1;
+        int uIdx = -1;
+        for (int idx = 0; idx < elements.size(); idx++) {
+            VertexFormatElement el = elements.get(idx);
+            if (cIdx < 0 && el.equals(DefaultVertexFormat.ELEMENT_COLOR)) cIdx = idx;
+            else if (uIdx < 0 && el.equals(DefaultVertexFormat.ELEMENT_UV2)) uIdx = idx;
+        }
+        this.colorAttrIndex = cIdx;
+        this.uv2AttrIndex = uIdx;
+        if (uIdx >= 0) GlStateManager._disableVertexAttribArray(uIdx);
+        if (cIdx >= 0) GlStateManager._disableVertexAttribArray(cIdx);
         VertexBuffer.unbind();
 
-        vboCache.put(packedLight, vertexBuffer);
+        this.vbo = vertexBuffer;
 
-        double ms = (System.nanoTime() - t0) / 1_000_000.0;
-        MESH_PERF_LOG.info("[MeshyPerf] VBO upload: light={} vertexCount={} cacheSizeAfter={} tookMs={} screenOpen={}",
-                packedLight, vertexCount, vboCache.size(), String.format("%.3f", ms),
-                net.minecraft.client.Minecraft.getInstance().screen != null);
+        if (PERF_DEBUG && MESH_PERF_LOG.isDebugEnabled()) {
+            double ms = (System.nanoTime() - t0) / 1_000_000.0;
+            MESH_PERF_LOG.debug("[MeshyPerf] VBO upload: vertexCount={} uv2Attr={} colorAttr={} tookMs={} screenOpen={}",
+                    vertexCount, uIdx, cIdx, String.format(java.util.Locale.ROOT, "%.3f", ms),
+                    isScreenOpen());
+        }
+    }
+
+    public static int unpackLightU(int packedLight) {
+        return packedLight & 0xFFFF;
+    }
+
+    public static int unpackLightV(int packedLight) {
+        return (packedLight >>> 16) & 0xFFFF;
+    }
+
+    public int getUploadedVboCount() {
+        return vbo != null ? 1 : 0;
     }
 
     public void drawVBO(Matrix4f posePose, int packedLight) {
-        VertexBuffer vbo = vboCache.get(packedLight);
-        if (vbo == null) return;
+        drawVBO(posePose, packedLight, 1f, 1f, 1f, 1f);
+    }
 
-        vbo.bind();
-        vbo.drawWithShader(posePose, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
+    public void drawVBO(Matrix4f posePose, int packedLight, float r, float g, float b, float a) {
+        VertexBuffer vb = this.vbo;
+        if (vb == null) return;
+
+        vb.bind();
+        int uIdx = this.uv2AttrIndex;
+        int cIdx = this.colorAttrIndex;
+        if (uIdx >= 0) {
+            GL30.glVertexAttribI4i(uIdx, unpackLightU(packedLight), unpackLightV(packedLight), 0, 1);
+        }
+        if (cIdx >= 0) {
+            GL20.glVertexAttrib4f(cIdx, r, g, b, a);
+        }
+        vb.drawWithShader(posePose, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
+        if (cIdx >= 0 && (r != 1f || g != 1f || b != 1f || a != 1f)) {
+            GL20.glVertexAttrib4f(cIdx, 1f, 1f, 1f, 1f);
+        }
         VertexBuffer.unbind();
     }
 
-    public boolean isVboReady(int packedLight) { return vboCache.containsKey(packedLight); }
+    /**
+     * Render-thread batch VBO draw scope that uploads pass-wide uniforms/samplers and invokes
+     * {@link ShaderInstance#apply()} ONCE per render pass instead of once per bone, updating only
+     * {@code ModelViewMat} (plus Oculus {@code ExtendedShader}'s {@code ModelViewMatInverse} and
+     * {@code NormalMat} when present) and generic vertex attributes inside the bone loop, then
+     * invoking {@link ShaderInstance#clear()} ONCE on close.
+     */
+    public static final class BatchDrawSession implements AutoCloseable {
+        private static final class ShaderUniformHandles {
+            final int programId;
+            @Nullable final Uniform modelView;
+            @Nullable final Uniform modelViewInverse;
+            @Nullable final Uniform normalMatrix;
+
+            ShaderUniformHandles(ShaderInstance shader) {
+                this.programId = shader.getId();
+                this.modelView = shader.MODEL_VIEW_MATRIX;
+                Uniform mvInv = shader.getUniform("ModelViewMatInverse");
+                if (mvInv == null) {
+                    mvInv = shader.getUniform("iris_ModelViewMatInverse");
+                }
+                this.modelViewInverse = mvInv;
+                Uniform normMat = shader.getUniform("NormalMat");
+                if (normMat == null) {
+                    normMat = shader.getUniform("iris_NormalMat");
+                }
+                this.normalMatrix = normMat;
+            }
+        }
+
+        private static final Map<ShaderInstance, ShaderUniformHandles> HANDLE_CACHE = new WeakHashMap<>();
+        private static final BatchDrawSession PRIMARY = new BatchDrawSession();
+
+        private boolean inUse = false;
+        @Nullable private ShaderInstance shader;
+        @Nullable private ShaderUniformHandles handles;
+        private boolean applied = false;
+        @Nullable private VertexBuffer boundVb = null;
+        private int lastUv2Idx = -2;
+        private int lastPackedLight = 0;
+        private int lastColorIdx = -2;
+        private float lastR = 1f, lastG = 1f, lastB = 1f, lastA = 1f;
+
+        private final Matrix4f scratchMat4 = new Matrix4f();
+        private final Matrix3f scratchMat3 = new Matrix3f();
+        private final float[] scratchFloats16 = new float[16];
+        private final float[] scratchFloats9 = new float[9];
+
+        private BatchDrawSession() {}
+
+        public static BatchDrawSession begin() {
+            BatchDrawSession s = !PRIMARY.inUse ? PRIMARY : new BatchDrawSession();
+            s.open(RenderSystem.getShader());
+            return s;
+        }
+
+        private void open(@Nullable ShaderInstance activeShader) {
+            this.inUse = true;
+            this.shader = activeShader;
+            this.handles = null;
+            this.applied = false;
+            this.boundVb = null;
+            this.lastUv2Idx = -2;
+            this.lastColorIdx = -2;
+            this.lastR = 1f;
+            this.lastG = 1f;
+            this.lastB = 1f;
+            this.lastA = 1f;
+            if (activeShader != null) {
+                ShaderUniformHandles cached = HANDLE_CACHE.get(activeShader);
+                if (cached == null || cached.programId != activeShader.getId()) {
+                    cached = new ShaderUniformHandles(activeShader);
+                    HANDLE_CACHE.put(activeShader, cached);
+                }
+                this.handles = cached;
+                applyShaderPassState(activeShader);
+                this.applied = true;
+            }
+        }
+
+        private void applyShaderPassState(ShaderInstance sh) {
+            for (int i = 0; i < 12; i++) {
+                sh.setSampler("Sampler" + i, RenderSystem.getShaderTexture(i));
+            }
+            if (sh.MODEL_VIEW_MATRIX != null) {
+                sh.MODEL_VIEW_MATRIX.set(RenderSystem.getModelViewMatrix());
+            }
+            if (sh.PROJECTION_MATRIX != null) {
+                sh.PROJECTION_MATRIX.set(RenderSystem.getProjectionMatrix());
+            }
+            if (sh.INVERSE_VIEW_ROTATION_MATRIX != null) {
+                sh.INVERSE_VIEW_ROTATION_MATRIX.set(RenderSystem.getInverseViewRotationMatrix());
+            }
+            if (sh.COLOR_MODULATOR != null) {
+                sh.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+            }
+            if (sh.GLINT_ALPHA != null) {
+                sh.GLINT_ALPHA.set(RenderSystem.getShaderGlintAlpha());
+            }
+            if (sh.FOG_START != null) {
+                sh.FOG_START.set(RenderSystem.getShaderFogStart());
+            }
+            if (sh.FOG_END != null) {
+                sh.FOG_END.set(RenderSystem.getShaderFogEnd());
+            }
+            if (sh.FOG_COLOR != null) {
+                sh.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+            }
+            if (sh.FOG_SHAPE != null) {
+                sh.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+            }
+            if (sh.TEXTURE_MATRIX != null) {
+                sh.TEXTURE_MATRIX.set(RenderSystem.getTextureMatrix());
+            }
+            if (sh.GAME_TIME != null) {
+                sh.GAME_TIME.set(RenderSystem.getShaderGameTime());
+            }
+            if (sh.SCREEN_SIZE != null) {
+                Window window = Minecraft.getInstance().getWindow();
+                sh.SCREEN_SIZE.set((float) window.getWidth(), (float) window.getHeight());
+            }
+            if (sh.LINE_WIDTH != null) {
+                sh.LINE_WIDTH.set(RenderSystem.getShaderLineWidth());
+            }
+            RenderSystem.setupShaderLights(sh);
+            sh.apply();
+        }
+
+        private void resetTrackedAttribsAndUnbind() {
+            if (lastColorIdx >= 0 && (lastR != 1f || lastG != 1f || lastB != 1f || lastA != 1f)) {
+                GL20.glVertexAttrib4f(lastColorIdx, 1f, 1f, 1f, 1f);
+            }
+            lastUv2Idx = -2;
+            lastColorIdx = -2;
+            lastR = 1f;
+            lastG = 1f;
+            lastB = 1f;
+            lastA = 1f;
+            if (boundVb != null) {
+                VertexBuffer.unbind();
+                boundVb = null;
+            }
+        }
+
+        public void draw(PolyMesh mesh, Matrix4f poseMat, int packedLight) {
+            draw(mesh, poseMat, packedLight, 1f, 1f, 1f, 1f);
+        }
+
+        public void draw(PolyMesh mesh, Matrix4f poseMat, int packedLight, float r, float g, float b, float a) {
+            ShaderInstance sh = this.shader;
+            if (sh == null || mesh == null || mesh.vertexCount == 0) {
+                return;
+            }
+            // Subclasses (WeightedPolyMesh) manage dynamic pose skinning via drawVBO().
+            if (mesh.getClass() != PolyMesh.class) {
+                resetTrackedAttribsAndUnbind();
+                if (applied) {
+                    sh.clear();
+                    applied = false;
+                }
+                mesh.drawVBO(poseMat, packedLight, r, g, b, a);
+                return;
+            }
+
+            if (mesh.vbo == null) {
+                if (boundVb != null) {
+                    VertexBuffer.unbind();
+                    boundVb = null;
+                }
+                mesh.ensureUploaded(0);
+                if (mesh.vbo == null) {
+                    return;
+                }
+            }
+            if (!applied) {
+                applyShaderPassState(sh);
+                applied = true;
+            }
+
+            VertexBuffer vb = mesh.vbo;
+            if (boundVb != vb) {
+                vb.bind();
+                boundVb = vb;
+            }
+
+            int uIdx = mesh.uv2AttrIndex;
+            if (uIdx >= 0 && (uIdx != lastUv2Idx || packedLight != lastPackedLight)) {
+                GL30.glVertexAttribI4i(uIdx, unpackLightU(packedLight), unpackLightV(packedLight), 0, 1);
+                lastUv2Idx = uIdx;
+                lastPackedLight = packedLight;
+            }
+            int cIdx = mesh.colorAttrIndex;
+            if (cIdx >= 0 && (cIdx != lastColorIdx || r != lastR || g != lastG || b != lastB || a != lastA)) {
+                GL20.glVertexAttrib4f(cIdx, r, g, b, a);
+                lastColorIdx = cIdx;
+                lastR = r;
+                lastG = g;
+                lastB = b;
+                lastA = a;
+            }
+
+            ShaderUniformHandles h = this.handles;
+            if (h != null) {
+                if (h.modelView != null) {
+                    h.modelView.set(poseMat);
+                    h.modelView.upload();
+                }
+                if (h.modelViewInverse != null) {
+                    scratchMat4.set(poseMat).invert().get(scratchFloats16);
+                    h.modelViewInverse.set(scratchFloats16);
+                    h.modelViewInverse.upload();
+                }
+                if (h.normalMatrix != null) {
+                    scratchMat3.set(poseMat).invert().transpose().get(scratchFloats9);
+                    h.normalMatrix.set(scratchFloats9);
+                    h.normalMatrix.upload();
+                }
+            }
+            vb.draw();
+        }
+
+        @Override
+        public void close() {
+            if (!inUse) return;
+            try {
+                resetTrackedAttribsAndUnbind();
+                if (applied && shader != null) {
+                    shader.clear();
+                }
+            } finally {
+                applied = false;
+                shader = null;
+                handles = null;
+                inUse = false;
+            }
+        }
+    }
+
+    public boolean isVboReady(int packedLight) { return vertexCount == 0 || vbo != null; }
     public int getVertexCount() { return vertexCount; }
     public boolean hasSmoothNormals() { return smoothNormals; }
     public VertexFormat.Mode getDrawMode() {
@@ -192,85 +561,49 @@ public class PolyMesh {
     }
 
     /**
-     * シェーダー状態変化時に VBO キャッシュを全破棄する。
-     *
-     * Oculus がシェーダーパックを切り替えると、シャドウパスの有無や
-     * 法線行列の扱いが変わる。古い VBO には以前の状態で焼き込んだ
-     * ライト値・法線が残っているため、そのまま使うと影が反転する。
-     * キャッシュを破棄して次フレームで再アップロードさせることで解決する。
+     * Releases the uploaded geometry VBO on shader transitions so active format and normals match cleanly.
      */
     public void invalidateVboCache() {
-        invalidateStarflowVbo();          // 流动纹理缓冲同样烘了光照/法线，状态变了必须一起作废
-        int hadEntries = vboCache.size();
-        for (VertexBuffer vbo : vboCache.values()) {
-            if (vbo != null) vbo.close();
-        }
-        vboCache.clear();
-        if (hadEntries > 0) {
-            MESH_PERF_LOG.info("[MeshyPerf] VBO cache invalidated: entriesCleared={} screenOpen={}",
-                    hadEntries, net.minecraft.client.Minecraft.getInstance().screen != null);
+        if (vbo != null) {
+            closeVboSafely(vbo);
+            vbo = null;
+            colorAttrIndex = -1;
+            uv2AttrIndex = -1;
+            if (PERF_DEBUG && MESH_PERF_LOG.isDebugEnabled()) {
+                MESH_PERF_LOG.debug("[MeshyPerf] VBO cache invalidated: screenOpen={}", isScreenOpen());
+            }
         }
     }
 
-    // =========================================================================
-    // 流动纹理叠加层专用 VBO（UV 偏移 / 顶点色烘进缓冲，量化值没变就复用）
-    // =========================================================================
-    private VertexBuffer starVbo = null;
-    private String starKey = null;
-
-    /**
-     * 流动纹理叠加层用：把 UV 偏移与顶点色烘进缓冲。
-     *
-     * <p>为什么：即时模式每帧都要重吐一遍这些顶点并上传（流动材质实测 4~7ms/帧），而同样的几何走
-     * VBO 只要零点几毫秒。偏移量化到 1/4096、颜色量化到 1/100 后进键——纹理滚动速度 0.035/s，
-     * 量化后约一秒才变一次，所以绝大多数帧是"零上传"，观感与逐帧重传完全一致。</p>
-     */
     public void ensureStarflowUploaded(float r, float g, float b, float a, int packedLight) {
         if (vertexCount == 0) return;
-        // 偏移不进键：它走纹理矩阵（每帧只改 uniform）⇒ 这里只有颜色/光照变了才重传
-        String key = Math.round(r * 100f) + "," + Math.round(g * 100f) + "," + Math.round(b * 100f) + "|"
-                + Math.round(a * 100f) + "|" + packedLight;
-        if (starVbo != null && key.equals(starKey)) return;
-
-        if (starVbo == null) starVbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        BufferBuilder builder = new BufferBuilder(vertexCount * DefaultVertexFormat.NEW_ENTITY.getVertexSize());
-        builder.begin(getDrawMode(), DefaultVertexFormat.NEW_ENTITY);
-        for (int i = 0; i < vertexCount; i++) {
-            builder.vertex(bakedX[i], bakedY[i], bakedZ[i])
-                    .color(r, g, b, a)
-                    .uv(bakedU[i], bakedV[i])
-                    .overlayCoords(OverlayTexture.NO_OVERLAY)
-                    .uv2(packedLight)
-                    .normal(bakedNX[i], bakedNY[i], bakedNZ[i])
-                    .endVertex();
-        }
-        starVbo.bind();
-        starVbo.upload(builder.end());
-        VertexBuffer.unbind();
-        starKey = key;
+        this.lastStarR = r;
+        this.lastStarG = g;
+        this.lastStarB = b;
+        this.lastStarA = a;
+        this.lastStarLight = packedLight;
+        ensureUploaded(0);
     }
 
     public void drawStarflowVbo(Matrix4f pose) {
-        if (starVbo == null) return;
-        starVbo.bind();
-        starVbo.drawWithShader(pose, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
-        VertexBuffer.unbind();
+        drawVBO(pose, lastStarLight, lastStarR, lastStarG, lastStarB, lastStarA);
+    }
+
+    public void drawStarflowVbo(Matrix4f pose, float r, float g, float b, float a, int packedLight) {
+        drawVBO(pose, packedLight, r, g, b, a);
     }
 
     public void invalidateStarflowVbo() {
-        if (starVbo != null) {
-            starVbo.close();
-            starVbo = null;
-        }
-        starKey = null;
+        // Shared with the single geometry VBO; invalidated in invalidateVboCache().
     }
 
     public void close() {
-        invalidateStarflowVbo();
-        for (VertexBuffer vbo : vboCache.values()) {
-            if (vbo != null) { vbo.close(); }
+        if (vbo != null) {
+            closeVboSafely(vbo);
+            vbo = null;
+            colorAttrIndex = -1;
+            uv2AttrIndex = -1;
         }
-        vboCache.clear();
     }
 
     // =========================================================================
@@ -286,7 +619,7 @@ public class PolyMesh {
     /**
      * 同上，但顶点 UV 额外加一个偏移（{@code uvOffU}/{@code uvOffV}）。
      *
-     * <p>流动纹理（星空滚动）就用这个：偏移加在**顶点 UV** 上，于是 RenderType 可以固定不变、
+     * <p>星流（星空滚动）就用这个：偏移加在**顶点 UV** 上，于是 RenderType 可以固定不变、
      * 只建一次；早期版本把偏移塞进 RenderType 的 key，导致每滚动一步就新建一个 RenderType
      * （约几十个/秒），既拖帧又堆缓存。</p>
      */
@@ -336,7 +669,7 @@ public class PolyMesh {
     // パースユーティリティ
     // =========================================================================
 
-    private float[][] parse2DArray(JsonArray array, int dim) {
+    private static float[][] parse2DArray(JsonArray array, int dim) {
         if (array == null) return new float[0][0];
         float[][] result = new float[array.size()][dim];
         for (int i = 0; i < array.size(); i++) {
@@ -346,7 +679,7 @@ public class PolyMesh {
         return result;
     }
 
-    private int[][][] parse3DArray(JsonArray array) {
+    private static int[][][] parse3DArray(JsonArray array) {
         if (array == null) return new int[0][0][0];
         int[][][] result = new int[array.size()][][];
         for (int i = 0; i < array.size(); i++) {
