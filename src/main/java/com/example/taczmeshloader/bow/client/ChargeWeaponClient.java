@@ -6,6 +6,7 @@ import com.example.taczmeshloader.bow.ChargeWeaponAmmoHelper;
 import com.example.taczmeshloader.bow.ChargeWeaponConfig;
 import com.example.taczmeshloader.bow.ChargeWeaponNetwork;
 import com.example.taczmeshloader.mixin.bow.ChargeBulletAccessor;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.item.IAmmo;
@@ -32,9 +33,11 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.ComputeFovModifierEvent;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import org.joml.Vector3f;
+import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
 import java.util.Iterator;
@@ -58,6 +61,8 @@ public final class ChargeWeaponClient {
     private static int lastSelectedSlot = -1;
     private static ResourceLocation lastGunId = null;
     private static boolean wasShootKeyDown = false;
+    private static long bufferedTapUntilMs = 0L;
+    private static final long TAP_BUFFER_MS = 150L;
     @Nullable private static GunSoundInstance activeChargeSound = null;
 
     // HUD toast & switch-flash state
@@ -159,6 +164,19 @@ public final class ChargeWeaponClient {
         }
     }
 
+    @SubscribeEvent
+    public static void onMouseButton(InputEvent.MouseButton.Post event) {
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.isSpectator() || !mc.player.isAlive()) return;
+        if (!InputExtraCheck.isInGame() || mc.screen != null) return;
+        if (!isActive()) return;
+        InputConstants.Key shootKey = ShootKey.SHOOT_KEY.getKey();
+        if (shootKey.getType() == InputConstants.Type.MOUSE && event.getButton() == shootKey.getValue()) {
+            bufferedTapUntilMs = System.currentTimeMillis() + TAP_BUFFER_MS;
+        }
+    }
+
     /**
      * Called once per client tick (Phase.END) from {@code ChargeShootKeyMixin} at HEAD of
      * {@code ShootKey.autoShoot}. Returns {@code true} when holding a {@code tml_charge_weapon}
@@ -179,6 +197,7 @@ public final class ChargeWeaponClient {
         }
         if (!InputExtraCheck.isInGame() || mc.screen != null) {
             if (charging) cancelCharge(true);
+            bufferedTapUntilMs = 0L;
             wasShootKeyDown = false;
             return true;
         }
@@ -190,6 +209,7 @@ public final class ChargeWeaponClient {
         if (player.getInventory().selected != lastSelectedSlot
                 || (gunId != null && !gunId.equals(lastGunId))) {
             if (charging) cancelCharge(true);
+            bufferedTapUntilMs = 0L;
             lastSelectedSlot = player.getInventory().selected;
             lastGunId = gunId;
             wasShootKeyDown = ShootKey.SHOOT_KEY.isDown();
@@ -205,6 +225,7 @@ public final class ChargeWeaponClient {
         // Cancel charge if player starts sprinting hard
         if (charging && player.isSprinting() && op.getSynSprintTime() > 0.15f) {
             cancelCharge(true);
+            bufferedTapUntilMs = 0L;
             wasShootKeyDown = keyDown;
             return true;
         }
@@ -212,6 +233,7 @@ public final class ChargeWeaponClient {
         if (keyDown) {
             if (!charging) {
                 if (now >= cooldownUntilMs && now >= switchUntilMs) {
+                    bufferedTapUntilMs = 0L;
                     ChargeWeaponConfig.AmmoSpec active = cfg.resolveActiveAmmo(stack);
                     int avail = ChargeWeaponAmmoHelper.countAmmo(player, active.id);
                     if (avail <= 0 && ChargeWeaponAmmoHelper.findFirstAvailable(player, cfg) == null) {
@@ -234,6 +256,7 @@ public final class ChargeWeaponClient {
                 }
             }
         } else if (charging) {
+            bufferedTapUntilMs = 0L;
             float elapsedSec = (now - chargeStartMs) / 1000.0f;
             float finalCharge = Math.max(chargeProgress, Math.min(1.0f, elapsedSec / skin.chargeTimeSec));
             stopChargeSound();
@@ -242,21 +265,25 @@ public final class ChargeWeaponClient {
             fullChargeNotified = false;
 
             if (finalCharge >= cfg.minChargeRatio) {
-                chargeProgress = 0f;
-                cooldownUntilMs = now + Math.round(skin.cooldownSec * 1000f);
-                ChargeWeaponNetwork.sendToServer(new ChargeWeaponNetwork.ActionC2SPacket(
-                        ChargeWeaponNetwork.Action.RELEASE_FIRE,
-                        finalCharge,
-                        aiming,
-                        player.getXRot(),
-                        player.getYRot()));
-                triggerAnimation(stack, GunAnimationConstant.INPUT_SHOOT);
-                float kick = (0.30f + 0.60f * finalCharge) * (aiming ? 0.50f : 1.0f);
-                player.setXRot(Math.max(-90f, player.getXRot() - kick));
+                fireBowShot(player, stack, skin, aiming, finalCharge, now);
             } else {
                 // Smoothly relax draw instead of firing on an accidental micro-click
                 ChargeWeaponNetwork.sendToServer(new ChargeWeaponNetwork.ActionC2SPacket(
                         ChargeWeaponNetwork.Action.CANCEL_CHARGE, 0f, aiming, player.getXRot(), player.getYRot()));
+            }
+        } else if (bufferedTapUntilMs > 0L) {
+            if (now > bufferedTapUntilMs) {
+                bufferedTapUntilMs = 0L;
+            } else if (now >= cooldownUntilMs && now >= switchUntilMs) {
+                bufferedTapUntilMs = 0L;
+                ChargeWeaponConfig.AmmoSpec active = cfg.resolveActiveAmmo(stack);
+                int avail = ChargeWeaponAmmoHelper.countAmmo(player, active.id);
+                if (avail <= 0 && ChargeWeaponAmmoHelper.findFirstAvailable(player, cfg) == null) {
+                    showToast(Component.translatable("taczmeshloader.bow.no_ammo"), 0xFF6B6B, 1400L);
+                } else {
+                    float quickCharge = Math.max(0.01f, cfg.minChargeRatio);
+                    fireBowShot(player, stack, skin, aiming, quickCharge, now);
+                }
             }
         } else if (chargeProgress > 0f) {
             chargeProgress = Math.max(0f, chargeProgress - 0.16f);
@@ -264,6 +291,22 @@ public final class ChargeWeaponClient {
 
         wasShootKeyDown = keyDown;
         return true;
+    }
+
+    private static void fireBowShot(LocalPlayer player, ItemStack stack,
+                                    ChargeWeaponConfig.SkinSpec skin, boolean aiming,
+                                    float finalCharge, long now) {
+        chargeProgress = 0f;
+        cooldownUntilMs = now + Math.round(skin.cooldownSec * 1000f);
+        ChargeWeaponNetwork.sendToServer(new ChargeWeaponNetwork.ActionC2SPacket(
+                ChargeWeaponNetwork.Action.RELEASE_FIRE,
+                finalCharge,
+                aiming,
+                player.getXRot(),
+                player.getYRot()));
+        triggerAnimation(stack, GunAnimationConstant.INPUT_SHOOT);
+        float kick = (0.30f + 0.60f * finalCharge) * (aiming ? 0.50f : 1.0f);
+        player.setXRot(Math.max(-90f, player.getXRot() - kick));
     }
 
     private static void beginCharge(LocalPlayer player, ItemStack stack, ChargeWeaponConfig cfg,
@@ -295,6 +338,7 @@ public final class ChargeWeaponClient {
         if (cfg == null) return;
         long now = System.currentTimeMillis();
         if (now < switchUntilMs) return;
+        bufferedTapUntilMs = 0L;
         if (charging) {
             cancelCharge(true);
         }
@@ -317,6 +361,7 @@ public final class ChargeWeaponClient {
         charging = false;
         chargeStartMs = -1L;
         fullChargeNotified = false;
+        bufferedTapUntilMs = 0L;
         if (notifyServer && wasCharging) {
             Minecraft mc = Minecraft.getInstance();
             LocalPlayer p = mc.player;
@@ -335,6 +380,7 @@ public final class ChargeWeaponClient {
         lastSelectedSlot = -1;
         lastGunId = null;
         wasShootKeyDown = false;
+        bufferedTapUntilMs = 0L;
     }
 
     private static void stopChargeSound() {
@@ -458,7 +504,7 @@ public final class ChargeWeaponClient {
 
     /**
      * Spawns a slim, non-obstructive interpolated MC particle trail along each tick's arrow flight
-     * segment. Strictly skips particles within 3.2 blocks of the camera so firing (even 3-arrow
+     * segment. Strictly skips particles within 4.2 blocks of the camera so firing (even 3-arrow
      * volleys or ADS) never obscures the player's view.
      */
     public static void spawnArrowTrail(EntityKineticBullet bullet, ChargeArrowData data) {
@@ -484,7 +530,7 @@ public final class ChargeWeaponClient {
         ParticleOptions primary = resolveTrailParticle(data);
 
         int steps = Math.max(2, Math.min(4, (int) Math.ceil(vel.length() * 1.0)));
-        final double minCamDistSq = 3.2 * 3.2;
+        final double minCamDistSq = 4.2 * 4.2;
         for (int i = 1; i <= steps; i++) {
             double t = (double) i / (double) steps;
             double px = x0 + (x1 - x0) * t;
@@ -494,11 +540,12 @@ public final class ChargeWeaponClient {
             mc.level.addParticle(dust, px, py, pz, 0.0, 0.0, 0.0);
         }
         // Single crisp elemental accent particle at the arrow tail (only when well clear of camera)
-        if (camPos.distanceToSqr(x1, y1, z1) >= minCamDistSq) {
+        if (primary != null && camPos.distanceToSqr(x1, y1, z1) >= minCamDistSq) {
             mc.level.addParticle(primary, x1, y1, z1, -vel.x * 0.02, -vel.y * 0.02, -vel.z * 0.02);
         }
     }
 
+    @Nullable
     private static ParticleOptions resolveTrailParticle(ChargeArrowData data) {
         return switch (data.effectType) {
             case PENETRATE -> ParticleTypes.ELECTRIC_SPARK;
@@ -506,7 +553,7 @@ public final class ChargeWeaponClient {
             case BURN -> ParticleTypes.FLAME;
             case ICE -> ParticleTypes.SNOWFLAKE;
             case VENOM -> ParticleTypes.SNEEZE;
-            default -> data.chargeRatio >= 0.70f ? ParticleTypes.CRIT : ParticleTypes.END_ROD;
+            default -> data.chargeRatio >= 0.70f ? ParticleTypes.CRIT : null;
         };
     }
 

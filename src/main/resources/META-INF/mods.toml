@@ -6,7 +6,7 @@ mixinConfigs="taczmeshloader.mixins.json"
 
 [[mods]]
 modId="taczmeshloader"
-version="0.1.30"
+version="0.1.31"
 displayName="TML-Fork"
 authors="VellEagle（原作者）、雨夜（TML-Fork）"
 displayURL="https://github.com/lingweiliang2510579032/TML-Fork"

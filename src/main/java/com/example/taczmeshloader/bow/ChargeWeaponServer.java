@@ -246,7 +246,7 @@ public final class ChargeWeaponServer {
         }
 
         // Instant auto-nock: if current arrow stock ran out, immediately switch to next available type
-        st.cooldownUntilMs = now + Math.round(skin.cooldownSec * 1000f);
+        st.cooldownUntilMs = now + Math.max(0L, Math.round(skin.cooldownSec * 1000f) - 40L);
         int remaining = ChargeWeaponAmmoHelper.countAmmo(player, ammo.id);
         if (remaining > 0) {
             gun.setCurrentAmmoCount(stack, 1);
