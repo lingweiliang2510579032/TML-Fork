@@ -10,3 +10,5 @@
 *.log
 *.bak*
 .env*
+__pycache__/
+*.pyc

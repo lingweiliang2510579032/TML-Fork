@@ -2,7 +2,7 @@
 
 面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`0.1.30`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
-> **枪包制作教程**：如果你想手工制作支持 TML-Fork 的网格枪包（模型对齐、`poly_mesh` 写法、皮肤、自发光、粒子、挂饰、终结击杀特效、蓄力弓等），请直接阅读 **[TML-Fork 枪包制作与配置指南](docs/GUNPACK_GUIDE.md)**。
+> **枪包制作教程与配套工具**：如果你想手工制作支持 TML-Fork 的网格枪包（模型对齐、`poly_mesh` 导出、皮肤、自发光、粒子、挂饰、终结击杀特效、蓄力弓以及超大枪包瘦身优化），请阅读 **[TML-Fork 枪包制作与配置指南](docs/GUNPACK_GUIDE.md)**，并可直接选用 **[`tools/` 通用制作与优化脚本](tools/README.md)**。
 
 ## 环境兼容
 
@@ -19,6 +19,15 @@
 - **数据驱动特效系统**：支持公告板粒子、光束、运动拖尾与 3D 网格粒子，内置生命周期曲线、序列帧、阻力/吸引子、皮肤与 NBT 过滤及按需 HDR 泛光后处理。
 - **外观改装系统**：武器多皮肤（含瞄具联动换皮）、物理摆动挂饰（Charm）、3D 终结击杀特效（KillFX）与 HUD 击杀图标（KillIcon），均自动接入 TaCZ 改装界面与配件工作台页签。
 - **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制，以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
+
+## 配套枪包制作与优化脚本
+
+仓库 [`tools/`](tools/README.md) 目录附带面向创作者的通用 Python / Blender 脚本（零特定武器硬编码，开箱即用）：
+
+- `tools/obj_to_polymesh.py`：OBJ 网格转 `poly_mesh` `_geo.json` 并支持注入参照枪模板；
+- `tools/blender_export_polymesh.py`：Blender 3.6 / 4.x 一键按对象名导出多骨骼 `poly_mesh`；
+- `tools/optimize_gunpack.py`：超大枪包体积诊断、重复贴图去重、贴图分辨率封顶与法线重归一化、安全 PNG→JPG 与 `_geo.json` 紧凑化；
+- `tools/validate_and_pack.py`：枪包全量静态体检、双份音效同步与一键规范 `.zip` 打包。
 
 ## 从源码构建
 
