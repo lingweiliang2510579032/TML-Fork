@@ -52,6 +52,9 @@ public class TacZMeshLoaderMod {
 
         MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.ChargeArrowZoneManager.class);
         MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.ChargeWeaponServer.class);
+        if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
+            MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillServer.class);
+        }
 
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> ClientInit::register);
     }
@@ -73,6 +76,13 @@ public class TacZMeshLoaderMod {
             com.example.taczmeshloader.killfx.KillFxModule.initClient();
             com.example.taczmeshloader.killicon.KillIconModule.initClient();
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.client.ChargeWeaponClient.class);
+            if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
+                MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeModeSwitchClient.class);
+                MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillClient.class);
+                MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.MeleeSkillVfxRenderer.class);
+                FMLJavaModLoadingContext.get().getModEventBus()
+                        .addListener(com.example.taczmeshloader.lrtactical.LrMeleeSkillHudOverlay::onRegisterGuiOverlays);
+            }
             FMLJavaModLoadingContext.get().getModEventBus()
                     .addListener(com.example.taczmeshloader.bow.client.ChargeWeaponHudOverlay::onRegisterGuiOverlays);
 

@@ -1,52 +1,106 @@
 package com.example.taczmeshloader.lrtactical;
+
 import com.example.taczmeshloader.core.PolyMeshModel;
+import com.example.taczmeshloader.render.MeshyBuffers;
 import com.example.taczmeshloader.render.MeshyRenderTypes;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+
 import java.util.*;
+
 /** Completes LR's base pass: PolyMeshModel excludes all per-bone texture overrides. */
 public final class LrBoneTexturePass {
+    private static final int FULL_BRIGHT = 15728880;
+    private static final List<String> PASS_ORDER = List.of("opaque", "glow_opaque", "glass", "glow");
+
     private LrBoneTexturePass() {}
+
+    private static String classifyMode(PolyMeshModel model, String boneName) {
+        if (model.isGlowOpaqueBone(boneName)) return "glow_opaque";
+        if (model.isGlowBone(boneName)) return "glow";
+        if (boneName.toLowerCase(Locale.ROOT).contains("translucent")) return "glass";
+        return "opaque";
+    }
+
+    private static String glowStateKey(PolyMeshModel model, String boneName, String skin) {
+        float[] scroll = model.getGlowScroll(boneName);
+        float[] tint = model.getGlowTint(boneName, skin);
+        float alpha = model.getGlowAlpha(boneName);
+        return (scroll == null ? "0,0" : Float.floatToRawIntBits(scroll[0]) + "," + Float.floatToRawIntBits(scroll[1]))
+                + "|"
+                + (tint == null ? "1,1,1" : Float.floatToRawIntBits(tint[0]) + ","
+                        + Float.floatToRawIntBits(tint[1]) + "," + Float.floatToRawIntBits(tint[2]))
+                + "|"
+                + Float.floatToRawIntBits(alpha);
+    }
+
     public static void render(PolyMeshModel model, PoseStack pose, MultiBufferSource.BufferSource buffers,
                               ItemStack stack, String skinKey, int light, int overlay) {
         if (!model.hasBoneOverrides()) return;
         String skin = stack != null && stack.hasTag() ? stack.getTag().getString(skinKey) : "";
-        Map<String,Set<String>> groups=new LinkedHashMap<>();
-        Map<String,ResourceLocation> textures=new HashMap<>();
-        for (var e:model.getBoneTextures(skin).entrySet()) {
-            String id=e.getValue(); int colon=id.indexOf(':');
-            String ns=colon<0?"minecraft":id.substring(0,colon), path=colon<0?id:id.substring(colon+1);
-            if (!path.startsWith("textures/")) path="textures/"+path;
+        Map<String, String> overrides = model.getBoneTextures(skin);
+        if (overrides.isEmpty()) return;
+        Map<String, Set<String>> groups = new LinkedHashMap<>();
+        Map<String, ResourceLocation> textures = new HashMap<>();
+        for (var e : overrides.entrySet()) {
+            String id = e.getValue();
+            int colon = id.indexOf(':');
+            String ns = colon < 0 ? "minecraft" : id.substring(0, colon);
+            String path = colon < 0 ? id : id.substring(colon + 1);
+            if (!path.startsWith("textures/")) path = "textures/" + path;
             if (!path.endsWith(".png")) path += ".png";
-            ResourceLocation texture=ResourceLocation.tryParse(ns+":"+path);
-            if(texture==null) continue;
-            // Same distinction as PolyMeshModel: translucent marker belongs to the bone name.
-            boolean glow=model.isGlowBone(e.getKey());
-            String mode=glow?"glow":e.getKey().toLowerCase(Locale.ROOT).contains("translucent")?"glass":"opaque";
-            // Glow values can differ per bone; don't merge distinct source tint/scroll/opacity.
-            String key=texture+"|"+mode+(glow?"|"+e.getKey():"");
-            groups.computeIfAbsent(key,k->new LinkedHashSet<>()).add(e.getKey());textures.put(key,texture);
+            ResourceLocation texture = ResourceLocation.tryParse(ns + ":" + path);
+            if (texture == null) continue;
+            String mode = classifyMode(model, e.getKey());
+            boolean isGlowVariant = "glow".equals(mode) || "glow_opaque".equals(mode);
+            // Batch glow bones that share identical texture, mode, scroll, tint, and alpha into one draw call.
+            String key = texture + "|" + mode + (isGlowVariant ? "|" + glowStateKey(model, e.getKey(), skin) : "");
+            groups.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(e.getKey());
+            textures.put(key, texture);
         }
-        // Opaque first; transparent and emissive overlays follow without writing depth.
-        for(String mode:List.of("opaque","glass","glow")) for(var group:groups.entrySet()) {
-            String bone=group.getValue().iterator().next();
-            boolean glow=model.isGlowBone(bone);
-            String actual=glow?"glow":bone.toLowerCase(Locale.ROOT).contains("translucent")?"glass":"opaque";
-            if(!actual.equals(mode))continue;
-            ResourceLocation texture=textures.get(group.getKey());
-            RenderType type;
-            float r=1,g=1,b=1,a=1;
-            if(glow) {
-                float[] scroll=model.getGlowScroll(bone);float t=(float)((System.nanoTime()/1e9)%3600);
-                type=MeshyRenderTypes.starflow(texture,scroll==null?0:(t*scroll[0])%1,scroll==null?0:(t*scroll[1])%1);
-                float[] tint=model.getGlowTint(bone,skin); if(tint!=null){r=tint[0];g=tint[1];b=tint[2];}
-                a=model.getGlowAlpha(bone);
-            } else type=actual.equals("glass")?MeshyRenderTypes.translucentGlass(texture):RenderType.entityCutoutNoCull(texture);
-            model.renderBonesSubset(pose,buffers,type,group.getValue(),glow?15728880:light,overlay,r,g,b,a);
-            if(!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(buffers)) buffers.endBatch(type);
+        // Depth-writing passes (opaque + fullbright glow_opaque) execute before transparent/additive overlays.
+        for (String mode : PASS_ORDER) {
+            for (var group : groups.entrySet()) {
+                String bone = group.getValue().iterator().next();
+                String actual = classifyMode(model, bone);
+                if (!actual.equals(mode)) continue;
+                ResourceLocation texture = textures.get(group.getKey());
+                RenderType type;
+                float r = 1f, g = 1f, b = 1f, a = 1f;
+                int passLight = light;
+                if ("glow_opaque".equals(actual)) {
+                    float[] scroll = model.getGlowScroll(bone);
+                    float su = 0f, sv = 0f;
+                    if (scroll != null && (scroll[0] != 0f || scroll[1] != 0f)) {
+                        float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
+                        su = (t * scroll[0]) % 1f;
+                        sv = (t * scroll[1]) % 1f;
+                    }
+                    type = (su != 0f || sv != 0f)
+                            ? MeshyRenderTypes.flowOpaque(texture, su, sv)
+                            : RenderType.entityCutoutNoCull(texture);
+                    float[] tint = model.getGlowTint(bone, skin);
+                    if (tint != null) { r = tint[0]; g = tint[1]; b = tint[2]; }
+                    passLight = FULL_BRIGHT;
+                } else if ("glow".equals(actual)) {
+                    float[] scroll = model.getGlowScroll(bone);
+                    float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
+                    type = MeshyRenderTypes.starflow(texture, scroll == null ? 0 : (t * scroll[0]) % 1, scroll == null ? 0 : (t * scroll[1]) % 1);
+                    float[] tint = model.getGlowTint(bone, skin);
+                    if (tint != null) { r = tint[0]; g = tint[1]; b = tint[2]; }
+                    a = model.getGlowAlpha(bone);
+                    passLight = FULL_BRIGHT;
+                } else {
+                    type = "glass".equals(actual)
+                            ? MeshyRenderTypes.translucentGlass(texture)
+                            : RenderType.entityCutoutNoCull(texture);
+                }
+                model.renderBonesSubset(pose, buffers, type, group.getValue(), passLight, overlay, r, g, b, a);
+                if (!MeshyBuffers.endOculusBatch(buffers)) buffers.endBatch(type);
+            }
         }
     }
 }

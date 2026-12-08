@@ -1,6 +1,14 @@
 package com.example.taczmeshloader.client;
 
+import com.example.taczmeshloader.charm.CharmCatalog;
+import com.example.taczmeshloader.charm.CharmDefinition;
+import com.example.taczmeshloader.charm.CharmEditorScreen;
+import com.example.taczmeshloader.charm.CharmLogic;
+import com.example.taczmeshloader.charm.CharmPickerScreen;
+import com.example.taczmeshloader.charm.CharmPresetStore;
 import com.example.taczmeshloader.charm.CharmSocketConfig;
+import com.example.taczmeshloader.charm.CharmTransform;
+import com.example.taczmeshloader.charm.CharmUiStyle;
 import com.example.taczmeshloader.charm.GunCharmSlot;
 import com.example.taczmeshloader.charm.ManageGunCharmC2SPacket;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
@@ -74,7 +82,9 @@ public final class MeleeSkinScreen extends Screen {
         if (id == null) return;
 
         boolean skinOk = GunSkinCatalog.refittable(stack) != null;
-        boolean charmOk = CharmSocketConfig.forStack(stack) != null || WeaponCharmItem.hasGunCharm(stack);
+        CharmSocketConfig sc = CharmSocketConfig.forStack(stack);
+        boolean charmOk = ((sc == null || !sc.isDisabled()) && CharmCatalog.supportsCharmSlot(id, null) && !CharmCatalog.all().isEmpty())
+                || WeaponCharmItem.hasGunCharm(stack);
         boolean killFxOk = KillFxRegistry.supportsKillFxSlotClient(stack) || KillFxCardItem.hasWeaponKillFx(stack);
         boolean killIconOk = KillIconRegistry.supportsKillIconSlotClient(stack) || KillIconCardItem.hasWeaponKillIcon(stack);
         if (!skinOk && !charmOk && !killFxOk && !killIconOk) return;
@@ -95,7 +105,8 @@ public final class MeleeSkinScreen extends Screen {
 
         GunSkinCatalog.Info skinInfo = GunSkinCatalog.refittable(weapon);
         boolean skinSupported = skinInfo != null;
-        boolean charmSupported = CharmSocketConfig.forStack(weapon) != null;
+        CharmSocketConfig sc = CharmSocketConfig.forStack(weapon);
+        boolean charmSupported = (sc == null || !sc.isDisabled()) && CharmCatalog.supportsCharmSlot(weaponId, null);
         boolean hasEquippedCharm = WeaponCharmItem.hasGunCharm(weapon);
         boolean killFxSupported = KillFxRegistry.supportsKillFxSlotClient(weapon);
         boolean hasEquippedKillFx = KillFxCardItem.hasWeaponKillFx(weapon);
@@ -257,6 +268,32 @@ public final class MeleeSkinScreen extends Screen {
                 ));
             }
             addPageButtons(colX, totalPage);
+            addRenderableWidget(new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.picker_btn"),
+                    b -> {
+                        if (minecraft != null) minecraft.setScreen(new CharmPickerScreen(this, weaponSlot));
+                    }
+            ));
+            CharmUiStyle.TacticalButton editPosBtn = new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y + 18, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.editor_btn"),
+                    b -> {
+                        if (minecraft != null && WeaponCharmItem.hasGunCharm(inv.getItem(weaponSlot))) {
+                            minecraft.setScreen(new CharmEditorScreen(this, weaponSlot));
+                        }
+                    }
+            ).accent(hasEquippedCharm);
+            editPosBtn.active = hasEquippedCharm;
+            addRenderableWidget(editPosBtn);
+        } else if (hasEquippedCharm) {
+            addRenderableWidget(new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y + 18, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.editor_btn"),
+                    b -> {
+                        if (minecraft != null) minecraft.setScreen(new CharmEditorScreen(this, weaponSlot));
+                    }
+            ).accent(true));
         }
         if (hasEquippedCharm) {
             addRenderableWidget(new RefitUnloadButton(charmX + 5, TYPE_ROW_Y + SLOT + 2,
@@ -362,7 +399,25 @@ public final class MeleeSkinScreen extends Screen {
     }
 
     private void sendSkin(SetGunSkinMessage message) { GunSkinNetwork.CHANNEL.sendToServer(message); }
-    private void sendCharm(String charmId) { GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(weaponSlot, charmId)); }
+    private void sendCharm(String charmId) {
+        CharmTransform preset = null;
+        if (charmId != null && !charmId.isEmpty() && minecraft != null && minecraft.player != null) {
+            CharmDefinition def = CharmCatalog.get(ResourceLocation.tryParse(charmId));
+            if (def != null) {
+                ItemStack weapon = minecraft.player.getInventory().getItem(weaponSlot);
+                String skinId = "";
+                try {
+                    String key = GunSkinCatalog.nbtKeyOfGun(weapon);
+                    if (weapon.getTag() != null && weapon.getTag().contains(key)) {
+                        skinId = weapon.getTag().getString(key);
+                    }
+                } catch (Throwable ignored) {
+                }
+                preset = CharmPresetStore.getPreset(weaponId, skinId, def.mountType());
+            }
+        }
+        GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(weaponSlot, charmId, preset));
+    }
     private void sendKillFx(String killFxId) { GunSkinNetwork.CHANNEL.sendToServer(new ManageWeaponKillFxC2SPacket(weaponSlot, killFxId)); }
     private void sendKillIcon(String killIconId) { GunSkinNetwork.CHANNEL.sendToServer(new ManageWeaponKillIconC2SPacket(weaponSlot, killIconId)); }
     private void rebuild() { clearWidgets(); init(); }

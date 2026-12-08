@@ -41,6 +41,7 @@
     "AimKeyMixin",
     "ZoomKeyMixin",
     "lrtactical.LrKnifeImpactMixin",
+    "lrtactical.LrMeleeSkillInputMixin",
     "AimSecondaryMixin",
     "AimKeySecondaryMixin",
     "ShootSecondaryMixin",
@@ -73,7 +74,10 @@
     "bow.ChargeGunHudMixin",
     "bow.ChargeCrosshairMixin",
     "ProgramIdAccessor",
-    "TmlShaderBinaryCacheMixin"
+    "TmlShaderBinaryCacheMixin",
+    "BedrockGunModelCharmMixin",
+    "CharmEditorRefitMixin",
+    "CharmEditorCameraMixin"
   ],
   "injectors": {
     "defaultRequire": 1
@@ -95,6 +99,10 @@
     "bow.ChargeAmmoItemMixin",
     "bow.ChargeAmmoBoxMixin",
     "bow.ChargeServerFireSelectMixin",
-    "bow.ChargeServerReloadMixin"
+    "bow.ChargeServerReloadMixin",
+    "lrtactical.LrMeleeIndexManagerMixin",
+    "lrtactical.LrMeleeNetworkCacheMixin",
+    "lrtactical.LrMeleeCreativeTabMixin",
+    "lrtactical.LrMeleeSkillCombatMixin"
   ]
 }

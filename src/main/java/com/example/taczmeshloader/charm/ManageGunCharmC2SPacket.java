@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * C2S network packet to equip, swap, or unequip a weapon charm on the player's held gun.
+ * C2S network packet to equip, swap, or unequip a weapon charm / doll on the player's held weapon.
  */
 public final class ManageGunCharmC2SPacket {
 
@@ -30,21 +30,33 @@ public final class ManageGunCharmC2SPacket {
 
     private final int gunSlot;
     private final String charmId;
+    @Nullable
+    private final CharmTransform initialTransform;
 
     public ManageGunCharmC2SPacket(int gunSlot, @Nullable String charmId) {
+        this(gunSlot, charmId, null);
+    }
+
+    public ManageGunCharmC2SPacket(int gunSlot, @Nullable String charmId, @Nullable CharmTransform initialTransform) {
         this.gunSlot = gunSlot;
         this.charmId = charmId == null ? "" : charmId.trim();
+        this.initialTransform = initialTransform != null ? initialTransform.sanitize() : null;
     }
 
     public static void encode(ManageGunCharmC2SPacket msg, FriendlyByteBuf buf) {
         buf.writeVarInt(msg.gunSlot);
         buf.writeUtf(msg.charmId, MAX_CHARM_ID_LEN);
+        buf.writeBoolean(msg.initialTransform != null);
+        if (msg.initialTransform != null) {
+            msg.initialTransform.encode(buf);
+        }
     }
 
     public static ManageGunCharmC2SPacket decode(FriendlyByteBuf buf) {
         int slot = buf.readVarInt();
         String charm = buf.readUtf(MAX_CHARM_ID_LEN);
-        return new ManageGunCharmC2SPacket(slot, charm);
+        CharmTransform initial = buf.readBoolean() ? CharmTransform.decode(buf) : null;
+        return new ManageGunCharmC2SPacket(slot, charm, initial);
     }
 
     public static void handle(ManageGunCharmC2SPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -95,7 +107,19 @@ public final class ManageGunCharmC2SPacket {
                         );
                         return;
                     }
+                    ResourceLocation prevCharmId = CharmLogic.readGunCharmId(weaponStack);
+                    CharmDefinition prevDef = prevCharmId != null ? CharmCatalog.get(prevCharmId) : null;
+                    String oldMount = prevDef != null ? prevDef.mountType() : null;
+
                     result = CharmLogic.installOrSwap(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), targetId, creative);
+                    if (result == CharmLogic.Result.SUCCESS) {
+                        CharmLogic.applyTransformOnEquip(
+                                player.getInventory().getItem(msg.gunSlot),
+                                oldMount,
+                                def.mountType(),
+                                msg.initialTransform
+                        );
+                    }
                 }
 
                 switch (result) {

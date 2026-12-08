@@ -17,36 +17,31 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
 import javax.annotation.Nullable;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Per-weapon socket configuration parsed from a weapon geo JSON's {@code extras.charm_socket} object.
- *
- * <p>Schema:
- * <pre>{@code
- * "extras": {
- *   "charm_socket": {
- *     "bone": "Charm_Socket",
- *     "offset": [0.0, 0.0, 0.0],
- *     "rotation_deg": [0.0, 0.0, 0.0],
- *     "scale": 1.0,
- *     "skin_overrides": {
- *       "<skin_id>": { "bone": "...", "offset": [...], "rotation_deg": [...], "scale": 1.0 }
- *     }
- *   }
- * }
- * }</pre>
+ * Per-weapon socket configuration parsed from a weapon geo JSON's {@code extras.charm_socket}
+ * and optional {@code extras.doll_socket} objects, plus universal fallback bone resolution
+ * and runtime {@link CharmTransform} merging.
  */
 public final class CharmSocketConfig {
 
     private static final int MAX_GEO_BYTES = 128 * 1024 * 1024;
     private static final Map<ResourceLocation, Optional<CharmSocketConfig>> GEO_CACHE = new ConcurrentHashMap<>();
+
+    private static final List<String> FALLBACK_BONE_PRIORITY = List.of(
+            "body", "gun_body", "receiver", "gun", "gun_default",
+            "b_main", "b_root", "main_b_root", "root", "right_weapon", "left_weapon"
+    );
 
     public record ResolvedSocket(
             String bone,
@@ -66,50 +61,205 @@ public final class CharmSocketConfig {
             @Nullable Float scale
     ) {}
 
-    private final ResolvedSocket base;
-    private final Map<String, SkinOverride> skinOverrides;
+    private static final class SocketSpec {
+        final ResolvedSocket base;
+        final Map<String, SkinOverride> skinOverrides;
+        final Set<String> referencedBones;
+
+        SocketSpec(ResolvedSocket base, Map<String, SkinOverride> skinOverrides) {
+            this.base = base;
+            this.skinOverrides = Collections.unmodifiableMap(skinOverrides);
+            LinkedHashSet<String> bones = new LinkedHashSet<>();
+            bones.add(base.bone());
+            for (SkinOverride ov : skinOverrides.values()) {
+                if (ov.bone() != null && !ov.bone().isBlank()) {
+                    bones.add(ov.bone());
+                }
+            }
+            this.referencedBones = Collections.unmodifiableSet(bones);
+        }
+
+        ResolvedSocket resolveForSkin(@Nullable String skinId) {
+            if (skinId == null || skinId.isBlank() || skinOverrides.isEmpty()) {
+                return base;
+            }
+            SkinOverride ov = skinOverrides.get(skinId);
+            if (ov == null) {
+                return base;
+            }
+            String bone = (ov.bone() != null && !ov.bone().isBlank()) ? ov.bone() : base.bone();
+            float[] off = ov.offset();
+            float ox = off != null && off.length >= 3 ? off[0] : base.offsetX();
+            float oy = off != null && off.length >= 3 ? off[1] : base.offsetY();
+            float oz = off != null && off.length >= 3 ? off[2] : base.offsetZ();
+            float[] rot = ov.rotationDeg();
+            float rx = rot != null && rot.length >= 3 ? rot[0] : base.rotXDeg();
+            float ry = rot != null && rot.length >= 3 ? rot[1] : base.rotYDeg();
+            float rz = rot != null && rot.length >= 3 ? rot[2] : base.rotZDeg();
+            float sc = ov.scale() != null ? ov.scale() : base.scale();
+            return new ResolvedSocket(bone, ox, oy, oz, rx, ry, rz, sc);
+        }
+    }
+
+    @Nullable
+    private final SocketSpec pendantSpec;
+    @Nullable
+    private final SocketSpec dollSpec;
+    private final boolean disabled;
     private final Set<String> referencedBones;
 
-    private CharmSocketConfig(ResolvedSocket base, Map<String, SkinOverride> skinOverrides) {
-        this.base = base;
-        this.skinOverrides = Collections.unmodifiableMap(skinOverrides);
+    private CharmSocketConfig(
+            @Nullable SocketSpec pendantSpec,
+            @Nullable SocketSpec dollSpec,
+            boolean disabled
+    ) {
+        this.pendantSpec = pendantSpec;
+        this.dollSpec = dollSpec;
+        this.disabled = disabled;
         LinkedHashSet<String> bones = new LinkedHashSet<>();
-        bones.add(base.bone());
-        for (SkinOverride ov : skinOverrides.values()) {
-            if (ov.bone() != null && !ov.bone().isBlank()) {
-                bones.add(ov.bone());
-            }
-        }
+        if (pendantSpec != null) bones.addAll(pendantSpec.referencedBones);
+        if (dollSpec != null) bones.addAll(dollSpec.referencedBones);
         this.referencedBones = Collections.unmodifiableSet(bones);
     }
 
+    public boolean isDisabled() {
+        return disabled;
+    }
+
+    @Nullable
     public ResolvedSocket base() {
-        return base;
+        return pendantSpec != null ? pendantSpec.base : (dollSpec != null ? dollSpec.base : null);
+    }
+
+    @Nullable
+    public ResolvedSocket dollBase() {
+        return dollSpec != null ? dollSpec.base : null;
     }
 
     public Set<String> allReferencedBones() {
         return referencedBones;
     }
 
+    @Nullable
     public ResolvedSocket resolveForSkin(@Nullable String skinId) {
-        if (skinId == null || skinId.isBlank() || skinOverrides.isEmpty()) {
+        return resolveForSkin(skinId, CharmDefinition.MOUNT_PENDANT);
+    }
+
+    @Nullable
+    public ResolvedSocket resolveForSkin(@Nullable String skinId, @Nullable String mountType) {
+        if (disabled) return null;
+        boolean wantDoll = CharmDefinition.MOUNT_DOLL.equalsIgnoreCase(mountType);
+        SocketSpec primary = wantDoll && dollSpec != null ? dollSpec : pendantSpec;
+        if (primary == null) {
+            primary = dollSpec;
+        }
+        return primary != null ? primary.resolveForSkin(skinId) : null;
+    }
+
+    /**
+     * Resolves the effective mount socket for any weapon (explicit socket, universal fallback
+     * bone, and optional per-gun player {@link CharmTransform} override).
+     *
+     * @return resolved socket, or {@code null} only when {@code weaponCfg} explicitly sets {@code disabled: true}
+     */
+    @Nullable
+    public static ResolvedSocket resolveEffectiveSocket(
+            @Nullable CharmSocketConfig weaponCfg,
+            @Nullable Collection<String> availableBones,
+            @Nullable String activeSkinId,
+            @Nullable String mountType,
+            @Nullable CharmTransform override
+    ) {
+        if (weaponCfg != null && weaponCfg.isDisabled()) {
+            return null;
+        }
+        boolean isDoll = CharmDefinition.MOUNT_DOLL.equalsIgnoreCase(mountType);
+        ResolvedSocket base = weaponCfg != null ? weaponCfg.resolveForSkin(activeSkinId, mountType) : null;
+        if (base == null) {
+            String fallbackBone = pickFallbackBone(availableBones);
+            if (fallbackBone == null || fallbackBone.isEmpty()) {
+                return null;
+            }
+            if (isDoll) {
+                base = new ResolvedSocket(fallbackBone, 0.07f, -0.14f, 0.0f, 0f, 0f, 0f, 1.0f);
+            } else {
+                base = new ResolvedSocket(fallbackBone, 0.09f, -0.05f, 0.0f, 0f, 0f, 0f, 1.0f);
+            }
+        } else if (availableBones != null && !availableBones.isEmpty() && !availableBones.contains(base.bone())) {
+            String fallbackBone = pickFallbackBone(availableBones);
+            if (fallbackBone != null && !fallbackBone.isEmpty()) {
+                base = new ResolvedSocket(
+                        fallbackBone,
+                        base.offsetX(), base.offsetY(), base.offsetZ(),
+                        base.rotXDeg(), base.rotYDeg(), base.rotZDeg(),
+                        base.scale()
+                );
+            }
+        }
+
+        if (override == null) {
             return base;
         }
-        SkinOverride ov = skinOverrides.get(skinId);
-        if (ov == null) {
-            return base;
+        CharmTransform clean = override.sanitize();
+        String chosenBone = base.bone();
+        if (!clean.bone().isEmpty()) {
+            if (availableBones == null || availableBones.isEmpty() || availableBones.contains(clean.bone())) {
+                chosenBone = clean.bone();
+            }
         }
-        String bone = (ov.bone() != null && !ov.bone().isBlank()) ? ov.bone() : base.bone();
-        float[] off = ov.offset();
-        float ox = off != null && off.length >= 3 ? off[0] : base.offsetX();
-        float oy = off != null && off.length >= 3 ? off[1] : base.offsetY();
-        float oz = off != null && off.length >= 3 ? off[2] : base.offsetZ();
-        float[] rot = ov.rotationDeg();
-        float rx = rot != null && rot.length >= 3 ? rot[0] : base.rotXDeg();
-        float ry = rot != null && rot.length >= 3 ? rot[1] : base.rotYDeg();
-        float rz = rot != null && rot.length >= 3 ? rot[2] : base.rotZDeg();
-        float sc = ov.scale() != null ? ov.scale() : base.scale();
-        return new ResolvedSocket(bone, ox, oy, oz, rx, ry, rz, sc);
+        return new ResolvedSocket(
+                chosenBone,
+                clean.offsetX(),
+                clean.offsetY(),
+                clean.offsetZ(),
+                clean.rotXDeg(),
+                clean.rotYDeg(),
+                clean.rotZDeg(),
+                clean.scale()
+        );
+    }
+
+    /** Picks a stable structural bone from any gun/melee skeleton when no socket was authored. */
+    @Nullable
+    public static String pickFallbackBone(@Nullable Collection<String> availableBones) {
+        if (availableBones == null || availableBones.isEmpty()) {
+            return null;
+        }
+        for (String target : FALLBACK_BONE_PRIORITY) {
+            for (String candidate : availableBones) {
+                if (candidate != null && candidate.equalsIgnoreCase(target)) {
+                    return candidate;
+                }
+            }
+        }
+        for (String candidate : availableBones) {
+            if (candidate != null && !candidate.isEmpty() && !isUtilityBoneName(candidate)) {
+                return candidate;
+            }
+        }
+        for (String candidate : availableBones) {
+            if (candidate != null && !candidate.isEmpty()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    public static boolean isUtilityBoneName(@Nullable String name) {
+        if (name == null || name.isEmpty()) return true;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.equals("views")
+                || lower.equals("view")
+                || lower.equals("camera")
+                || lower.equals("constraint")
+                || lower.startsWith("idle_view")
+                || lower.startsWith("iron_view")
+                || lower.startsWith("refit_")
+                || lower.startsWith("lefthand")
+                || lower.startsWith("righthand")
+                || lower.startsWith("muzzle")
+                || lower.startsWith("shell")
+                || lower.startsWith("positioning");
     }
 
     @Nullable
@@ -121,10 +271,28 @@ public final class CharmSocketConfig {
 
     @Nullable
     public static CharmSocketConfig fromExtras(@Nullable JsonObject extras) {
-        if (extras == null || !extras.has("charm_socket") || !extras.get("charm_socket").isJsonObject()) {
+        if (extras == null) return null;
+        boolean disabled = false;
+        SocketSpec pendantSpec = null;
+        SocketSpec dollSpec = null;
+        if (extras.has("charm_socket") && extras.get("charm_socket").isJsonObject()) {
+            JsonObject cs = extras.getAsJsonObject("charm_socket");
+            disabled = CharmDefinition.optBoolean(cs, "disabled", false);
+            if (!disabled) {
+                pendantSpec = parseSocketSpec(cs);
+            }
+        }
+        if (!disabled && extras.has("doll_socket") && extras.get("doll_socket").isJsonObject()) {
+            dollSpec = parseSocketSpec(extras.getAsJsonObject("doll_socket"));
+        }
+        if (!disabled && pendantSpec == null && dollSpec == null) {
             return null;
         }
-        JsonObject cs = extras.getAsJsonObject("charm_socket");
+        return new CharmSocketConfig(pendantSpec, dollSpec, disabled);
+    }
+
+    @Nullable
+    private static SocketSpec parseSocketSpec(JsonObject cs) {
         String bone = CharmDefinition.optString(cs, "bone");
         if (bone == null || bone.isBlank()) {
             return null;
@@ -155,7 +323,7 @@ public final class CharmSocketConfig {
                 rotDeg[0], rotDeg[1], rotDeg[2],
                 scale
         );
-        return new CharmSocketConfig(base, overrides);
+        return new SocketSpec(base, overrides);
     }
 
     @Nullable

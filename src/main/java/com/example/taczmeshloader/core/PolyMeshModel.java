@@ -80,6 +80,8 @@ public class PolyMeshModel {
     private final java.util.Map<String, String> boneTextures = new java.util.LinkedHashMap<>();
     /** 每骨是否走"发光"渲染（additive + 全亮；配合 boneTextures 使用）。 */
     private final Set<String> glowBones = new HashSet<>();
+    /** 每骨发光件是否以不透明全亮深度写入方式渲染（"glow": {"opaque": true}）。 */
+    private final Set<String> glowOpaqueBones = new HashSet<>();
     /** 发光骨的叠加层滚动速度（UV/秒，配合 "glow": {"speed_u":..,"speed_v":..} 使用）。
      *  例：能量条从枪托流向枪口 = 沿该条 UV 的 u 反向推进，靠这里的速度由渲染侧按时间驱动。 */
     private final java.util.Map<String, float[]> glowScroll = new java.util.LinkedHashMap<>();
@@ -175,9 +177,22 @@ public class PolyMeshModel {
                 target, tree.contains(target), tree.size(), fxCapturePath.size(), fxCapturePath);
     }
 
-    private void collectBoneNames(IPolyMeshBone bone, java.util.Set<String> out) {
-        out.add(bone.getName());
+    public void collectBoneNames(IPolyMeshBone bone, java.util.Set<String> out) {
+        String n = bone.getName();
+        if (n != null && !n.isEmpty()) out.add(n);
         for (IPolyMeshBone child : bone.getChildren()) collectBoneNames(child, out);
+    }
+
+    /** Returns an unmodifiable, cached list of all bone names in this model (zero-GC after first call). */
+    public List<String> getAllBoneNames() {
+        List<String> cached = cachedBoneNames;
+        if (cached == null) {
+            Set<String> set = new LinkedHashSet<>();
+            collectBoneNames(root, set);
+            cached = Collections.unmodifiableList(new ArrayList<>(set));
+            cachedBoneNames = cached;
+        }
+        return cached;
     }
 
     @Nullable
@@ -203,6 +218,7 @@ public class PolyMeshModel {
             Util.memoize(RenderType::entityTranslucentCull);
 
     private final PolyMeshPoseCache poseCache;
+    @Nullable private List<String> cachedBoneNames;
     private final PoseStack leafScratchStack = new PoseStack();
     private boolean flatLeafDispatch = false;
     private int flatLeafBoneId = -1;
@@ -353,6 +369,9 @@ public class PolyMeshModel {
                 } else if (gl.isJsonObject()) {
                     glowBones.add(name);
                     JsonObject go = gl.getAsJsonObject();
+                    if (go.has("opaque") && go.get("opaque").isJsonPrimitive() && go.get("opaque").getAsBoolean()) {
+                        glowOpaqueBones.add(name);
+                    }
                     float su = go.has("speed_u") ? go.get("speed_u").getAsFloat() : 0f;
                     float sv = go.has("speed_v") ? go.get("speed_v").getAsFloat() : 0f;
                     if (su != 0f || sv != 0f) glowScroll.put(name, new float[]{su, sv});
@@ -1269,6 +1288,8 @@ public class PolyMeshModel {
     }
 
     public boolean isGlowBone(String bone) { return glowBones.contains(bone); }
+
+    public boolean isGlowOpaqueBone(String bone) { return glowOpaqueBones.contains(bone); }
 
     /** 该发光骨叠加层的强度（geo "glow".alpha）；未配置 = 1.0。 */
     public float getGlowAlpha(String bone) { return glowAlpha.getOrDefault(bone, 1f); }

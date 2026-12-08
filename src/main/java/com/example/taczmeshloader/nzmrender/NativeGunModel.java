@@ -137,6 +137,9 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
     private boolean localSprintActive = false;
     private final Matrix4f anchorCurrentScratch = new Matrix4f(), anchorRestScratch = new Matrix4f(), localPartScratch = new Matrix4f();
     private final Matrix4f identityLayoutScratch = new Matrix4f(), weaponProjectionScratch = new Matrix4f(), prevProjectionScratch = new Matrix4f();
+    private final Matrix4f charmSocketMatScratch = new Matrix4f();
+    private NativeSkeletalMesh charmBonesRightRef, charmBonesLeftRef;
+    private java.util.List<String> charmCombinedBones = java.util.Collections.emptyList();
 
     private static boolean isShadowPass() {
         return com.example.taczmeshloader.render.OculusStateGuard.isShadowPass();
@@ -951,6 +954,9 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             applyView(stack, anchorDelta(), nativeViewNormal);
                             applyView(stack, presentation.viewMatrix(firstPerson, arms, nativeView), nativeViewNormal);
                         }
+                        if (firstPerson && com.example.taczmeshloader.charm.CharmEditorSession.isOrbitMode()) {
+                            com.example.taczmeshloader.charm.CharmEditorSession.applyFreeOrbitTransform(stack, -0.75f);
+                        }
                         Matrix4f base = sourceBase.set(stack.last().pose());
                         Matrix4f leftLayout = firstPerson
                                 ? presentation.calibration.correction(nativeView, skinId, true, handWeight)
@@ -1082,6 +1088,9 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             } else {
                                 NzmScorpionFx.renderRemote(holder, stack, buffers, sourceAnchors, now);
                             }
+                        }
+                        if (!inShadowPass && shadowFrame == null) {
+                            renderNativeEquippedCharm(geometry, buffers, gun, skinId, firstPerson, local, late, context, light, overlay);
                         }
                     } finally {
                         if (previousProjection != null) {
@@ -1276,6 +1285,122 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
             }
         } else {
             part.mesh().renderMaterials(stack, buffers, materials, skin, rig, state);
+        }
+    }
+
+    private void renderNativeEquippedCharm(
+            NativeModeGeometry geometry,
+            MultiBufferSource.BufferSource buffers,
+            ItemStack gun,
+            String skinId,
+            boolean firstPerson,
+            boolean local,
+            boolean late,
+            ItemDisplayContext context,
+            int light,
+            int overlay
+    ) {
+        String rawCharmId = com.example.taczmeshloader.charm.WeaponCharmItem.rawGunCharmId(gun);
+        if (rawCharmId == null || context == ItemDisplayContext.GUI) {
+            return;
+        }
+        ResourceLocation charmId = ResourceLocation.tryParse(rawCharmId);
+        com.example.taczmeshloader.charm.CharmDefinition def = com.example.taczmeshloader.charm.CharmCatalog.get(charmId);
+        if (def == null) {
+            return;
+        }
+        com.example.taczmeshloader.charm.CharmSocketConfig socketCfg =
+                com.example.taczmeshloader.charm.CharmSocketConfig.forStack(gun);
+        if (socketCfg != null && socketCfg.isDisabled()) {
+            return;
+        }
+
+        NativePresentation.Part rightPart = geometry.part("right_weapon");
+        NativePresentation.Part leftPart = geometry.part("left_weapon");
+        NativeSkeletalMesh rightMesh = rightPart != null ? rightPart.mesh() : null;
+        NativeSkeletalMesh leftMesh = leftPart != null ? leftPart.mesh() : null;
+        if (rightMesh == null && leftMesh == null) {
+            return;
+        }
+
+        if (rightMesh != charmBonesRightRef || leftMesh != charmBonesLeftRef) {
+            java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+            if (rightMesh != null) {
+                names.add("right_weapon");
+                names.addAll(rightMesh.getBoneNames());
+            }
+            if (leftMesh != null) {
+                names.add("left_weapon");
+                for (String lb : leftMesh.getBoneNames()) {
+                    if (names.contains(lb)) {
+                        names.add("left_weapon:" + lb);
+                    } else {
+                        names.add(lb);
+                    }
+                }
+            }
+            charmCombinedBones = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(names));
+            charmBonesRightRef = rightMesh;
+            charmBonesLeftRef = leftMesh;
+        }
+
+        if (firstPerson && com.example.taczmeshloader.charm.CharmEditorSession.isActive()
+                && com.example.taczmeshloader.charm.CharmEditorSession.isEditingGun(gun, def.mountType())) {
+            com.example.taczmeshloader.charm.CharmEditorSession.reportAvailableBones(charmCombinedBones, charmCombinedBones);
+        }
+
+        com.example.taczmeshloader.charm.CharmTransform effectiveTransform =
+                com.example.taczmeshloader.charm.CharmEditorSession.effectiveTransformForRender(gun, def.mountType());
+        com.example.taczmeshloader.charm.CharmSocketConfig.ResolvedSocket sock =
+                com.example.taczmeshloader.charm.CharmSocketConfig.resolveEffectiveSocket(
+                        socketCfg, charmCombinedBones, skinId, def.mountType(), effectiveTransform);
+        if (sock == null) {
+            return;
+        }
+
+        String bone = sock.bone();
+        if ("left_weapon".equals(bone)) {
+            charmSocketMatScratch.set(placedLeft);
+        } else if ("right_weapon".equals(bone)) {
+            charmSocketMatScratch.set(placedRight);
+        } else if (bone.startsWith("left_weapon:") && leftMesh != null) {
+            String realBone = bone.substring("left_weapon:".length());
+            placedLeft.mul(leftMesh.boneWorld(realBone), charmSocketMatScratch);
+        } else if (rightMesh != null && rightMesh.hasBone(bone)) {
+            placedRight.mul(rightMesh.boneWorld(bone), charmSocketMatScratch);
+        } else if (leftMesh != null && leftMesh.hasBone(bone)) {
+            placedLeft.mul(leftMesh.boneWorld(bone), charmSocketMatScratch);
+        } else {
+            charmSocketMatScratch.set(rightMesh != null ? placedRight : placedLeft);
+        }
+
+        if (context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                || context == ItemDisplayContext.HEAD) {
+            float tx = charmSocketMatScratch.m30();
+            float ty = charmSocketMatScratch.m31();
+            float tz = charmSocketMatScratch.m32();
+            if (tx * tx + ty * ty + tz * tz > 256.0f) {
+                return;
+            }
+        }
+
+        if (firstPerson && com.example.taczmeshloader.charm.CharmEditorSession.isActive()
+                && com.example.taczmeshloader.charm.CharmEditorSession.isEditingGun(gun, def.mountType())) {
+            com.example.taczmeshloader.charm.CharmEditorSession.setActiveResolvedBone(bone);
+        }
+
+        if (local && late) {
+            try (NativeLatePass.Capture capture = NativeLatePass.begin(this, RenderedHand.stack())) {
+                com.example.taczmeshloader.charm.CharmRenderer.renderAtSocketMatrix(
+                        this, gun, charmSocketMatScratch, sock, def, effectiveTransform,
+                        capture.buffers(), context, light, overlay);
+                capture.enqueue();
+            }
+        } else {
+            com.example.taczmeshloader.charm.CharmRenderer.renderAtSocketMatrix(
+                    this, gun, charmSocketMatScratch, sock, def, effectiveTransform,
+                    buffers, context, light, overlay);
         }
     }
 

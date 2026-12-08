@@ -153,6 +153,94 @@ public final class KnifeMarks {
                 + "/combo=" + combo + "/hands=" + hands + "/strokes=" + (created - before);
     }
 
+    /**
+     * Stamps a multi-crack ground shatter crater on upward-facing terrain around a heavy slam impact.
+     */
+    public static void emitGroundShatter(double cx, double cy, double cz, float yawRad,
+                                         float radius, int radialCount) {
+        if (!enabled || radius <= 0.2f || radialCount <= 0) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return;
+        BlockHitResult hit = mc.level.clip(new ClipContext(
+                new Vec3(cx, cy + 0.6, cz), new Vec3(cx, cy - 0.8, cz),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        if (hit.getType() != HitResult.Type.BLOCK || hit.isInside() || hit.getDirection() != Direction.UP) return;
+
+        double fwdX = -Math.sin(yawRad);
+        double fwdZ = Math.cos(yawRad);
+        double sideX = -fwdZ;
+        double sideZ = fwdX;
+        double cleaveAngle = Math.atan2(fwdZ, fwdX);
+
+        // 1. Primary forward cleave gouge + V-flanking fracture lines
+        createGroundMark(mc, hit, cleaveAngle, Math.min(3.0, radius * 0.98), 0.28,
+                fwdX * 0.30, fwdZ * 0.30, 0);
+        createGroundMark(mc, hit, cleaveAngle + Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
+                (fwdX * 0.18 + sideX * 0.24), (fwdZ * 0.18 + sideZ * 0.24), 0);
+        createGroundMark(mc, hit, cleaveAngle - Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
+                (fwdX * 0.18 - sideX * 0.24), (fwdZ * 0.18 - sideZ * 0.24), 0);
+
+        // 2. Radial jagged crater cracks fanned 360° around slam center
+        int n = Math.min(16, radialCount);
+        for (int i = 0; i < n; i++) {
+            double ang = (2.0 * Math.PI * i) / n + Math.sin(i * 2.39996) * 0.20;
+            double dx = Math.cos(ang);
+            double dz = Math.sin(ang);
+            double len = radius * (0.44 + 0.36 * ((i * 37) % 10) / 9.0);
+            double wid = 0.11 + 0.06 * ((i * 53) % 5) / 4.0;
+            double off = radius * 0.30;
+            createGroundMark(mc, hit, ang, len, wid, dx * off, dz * off, 255);
+        }
+    }
+
+    private static boolean createGroundMark(Minecraft mc, BlockHitResult hit, double worldAngle,
+                                            double length, double width,
+                                            double offsetWorldX, double offsetWorldZ, int style) {
+        resetWorld(mc.level);
+        BlockPos pos = hit.getBlockPos();
+        if (!mc.level.hasChunkAt(pos)) return false;
+        BlockState state = mc.level.getBlockState(pos);
+        if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) return false;
+        Face face = face(mc, hit, state);
+        if (face == null || face.axis != 1 || face.sign <= 0) return false;
+
+        double centerU = face.u + offsetWorldX;
+        double centerV = face.v + offsetWorldZ;
+        double extentU = (Math.abs(Math.cos(worldAngle)) * length + Math.abs(Math.sin(worldAngle)) * width) * .5;
+        double extentV = (Math.abs(Math.sin(worldAngle)) * length + Math.abs(Math.cos(worldAngle)) * width) * .5;
+        int sky = mc.level.getBrightness(LightLayer.SKY, pos.above());
+        int block = mc.level.getBrightness(LightLayer.BLOCK, pos.above());
+        int light = Math.max(block, (int) (sky * (1 - mc.level.getSkyDarken() / 15.0)));
+        int shade = Math.max(45, (int) (255 * Math.min(1, .18 + light / 18.0)));
+        int seed = (sequence * 73) & 255;
+        long born = mc.level.getGameTime();
+        int fragments = 0;
+
+        for (int du = (int) Math.floor(centerU - extentU); du <= (int) Math.floor(centerU + extentU); du++) {
+            for (int dv = (int) Math.floor(centerV - extentV); dv <= (int) Math.floor(centerV + extentV); dv++) {
+                BlockPos target = pos.offset(du, 0, dv);
+                if (!mc.level.hasChunkAt(target)) continue;
+                BlockState targetState = mc.level.getBlockState(target);
+                if (targetState.isAir() || targetState.getRenderShape() != RenderShape.MODEL) continue;
+                for (AABB box : targetState.getCollisionShape(mc.level, target, CollisionContext.of(mc.player)).toAabbs()) {
+                    if (Math.abs(box.maxY - face.plane) > 1e-5) continue;
+                    float[] vertices = KnifeMarkGeometry.clippedSlash(1, 1, box.maxY,
+                            centerU - du, centerV - dv,
+                            box.minX, box.minZ, box.maxX, box.maxZ,
+                            worldAngle, length, width);
+                    if (vertices.length == 0) continue;
+                    if (MARKS.size() == MAX_MARKS) MARKS.remove(0);
+                    MARKS.add(new Mark(target.immutable(), targetState, born, vertices, seed, shade, style));
+                    fragments++;
+                }
+            }
+        }
+        if (fragments == 0) return false;
+        sequence++;
+        created++;
+        return true;
+    }
+
     private static Face face(Minecraft mc, BlockHitResult hit, BlockState state) {
         Direction direction = hit.getDirection();
         int axis = direction.getAxis().ordinal(), sign = direction.getAxisDirection().getStep();

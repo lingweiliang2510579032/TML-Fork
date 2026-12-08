@@ -2,12 +2,18 @@ package com.example.taczmeshloader.client;
 
 import com.example.taczmeshloader.charm.CharmCatalog;
 import com.example.taczmeshloader.charm.CharmDefinition;
+import com.example.taczmeshloader.charm.CharmEditorScreen;
 import com.example.taczmeshloader.charm.CharmLogic;
+import com.example.taczmeshloader.charm.CharmPickerScreen;
+import com.example.taczmeshloader.charm.CharmPresetStore;
 import com.example.taczmeshloader.charm.CharmSocketConfig;
+import com.example.taczmeshloader.charm.CharmTransform;
+import com.example.taczmeshloader.charm.CharmUiStyle;
 import com.example.taczmeshloader.charm.GunCharmSlot;
 import com.example.taczmeshloader.charm.ManageGunCharmC2SPacket;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
 import com.example.taczmeshloader.item.SkinCardItem;
+import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.killfx.GunKillFxSlot;
 import com.example.taczmeshloader.killfx.KillFxCardItem;
 import com.example.taczmeshloader.killfx.KillFxDefinition;
@@ -212,7 +218,7 @@ public final class GunSkinScreenHook {
     }
 
     /** 状态变化后立刻重排（TaCZ 的 init() 清空之后在同一帧内把我们的控件补回去，避免闪一下）。 */
-    private static void refresh(GunRefitScreen screen) {
+    public static void refresh(GunRefitScreen screen) {
         attach(screen);
     }
 
@@ -228,7 +234,9 @@ public final class GunSkinScreenHook {
         ItemStack gun = inv.getItem(gunSlot);
         GunSkinCatalog.Info info = GunSkinCatalog.refittable(gun);
         CharmSocketConfig socketCfg = CharmSocketConfig.forStack(gun);
-        boolean socketSupported = socketCfg != null;
+        ResourceLocation gunIdForCharm = SkinWeapon.id(gun);
+        boolean socketSupported = (socketCfg == null || !socketCfg.isDisabled())
+                && CharmCatalog.supportsCharmSlot(gunIdForCharm, null);
         boolean hasEquippedCharm = WeaponCharmItem.hasGunCharm(gun);
         boolean charmsAvailable = !com.example.taczmeshloader.charm.CharmCatalog.all().isEmpty() || hasEquippedCharm;
         if (!charmsAvailable) {
@@ -468,6 +476,28 @@ public final class GunSkinScreenHook {
                 out.add(new RefitTurnPageButton(colX, LIST_Y - 10, true,
                         b -> { charmPage--; screen.resize(mc, screen.width, screen.height); refresh(screen); }));
             }
+            out.add(new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.picker_btn"),
+                    b -> mc.setScreen(new CharmPickerScreen(screen, gunSlot))
+            ));
+            CharmUiStyle.TacticalButton editPosBtn = new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y + 18, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.editor_btn"),
+                    b -> {
+                        if (WeaponCharmItem.hasGunCharm(mc.player != null ? mc.player.getInventory().getItem(gunSlot) : ItemStack.EMPTY)) {
+                            mc.setScreen(new CharmEditorScreen(screen, gunSlot));
+                        }
+                    }
+            ).accent(hasEquippedCharm);
+            editPosBtn.active = hasEquippedCharm;
+            out.add(editPosBtn);
+        } else if (hasEquippedCharm) {
+            out.add(new CharmUiStyle.TacticalButton(
+                    colX - 58, LIST_Y + 18, 54, 16,
+                    Component.translatable("taczmeshloader.refit.charm.editor_btn"),
+                    b -> mc.setScreen(new CharmEditorScreen(screen, gunSlot))
+            ).accent(true));
         }
         if (hasEquippedCharm) {
             out.add(new RefitUnloadButton(charmTypeX + 5, rowY - UNLOAD_ABOVE_OFFSET_Y,
@@ -676,8 +706,23 @@ public final class GunSkinScreenHook {
     }
 
     private static void installCharm(GunRefitScreen screen, int gunSlot, ResourceLocation charmId) {
-        GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(gunSlot, charmId.toString()));
-        screen.resize(Minecraft.getInstance(), screen.width, screen.height);
+        Minecraft mc = Minecraft.getInstance();
+        CharmTransform preset = null;
+        CharmDefinition def = CharmCatalog.get(charmId);
+        if (def != null && mc.player != null) {
+            ItemStack gun = mc.player.getInventory().getItem(gunSlot);
+            String skinId = "";
+            try {
+                String key = GunSkinCatalog.nbtKeyOfGun(gun);
+                if (gun.getTag() != null && gun.getTag().contains(key)) {
+                    skinId = gun.getTag().getString(key);
+                }
+            } catch (Throwable ignored) {
+            }
+            preset = CharmPresetStore.getPreset(SkinWeapon.id(gun), skinId, def.mountType());
+        }
+        GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(gunSlot, charmId.toString(), preset));
+        screen.resize(mc, screen.width, screen.height);
         refresh(screen);
     }
 

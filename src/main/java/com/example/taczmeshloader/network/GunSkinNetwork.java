@@ -5,12 +5,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
 
-/** TML 自己的网络通道（目前只有"设置枪皮肤"）。 */
+/** TML network channel for skins, charms, killfx, bow, melee mode/skill, and dual-wield sync. */
 public final class GunSkinNetwork {
 
     private GunSkinNetwork() {}
 
-    private static final String VERSION = "3";
+    private static final String VERSION = "6";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(TacZMeshLoaderMod.MOD_ID, "main"),
             () -> VERSION, VERSION::equals, VERSION::equals);
@@ -27,6 +27,11 @@ public final class GunSkinNetwork {
                 com.example.taczmeshloader.charm.ManageGunCharmC2SPacket::decode,
                 com.example.taczmeshloader.charm.ManageGunCharmC2SPacket::handle);
         CHANNEL.registerMessage(id++,
+                com.example.taczmeshloader.charm.UpdateGunCharmTransformC2SPacket.class,
+                com.example.taczmeshloader.charm.UpdateGunCharmTransformC2SPacket::encode,
+                com.example.taczmeshloader.charm.UpdateGunCharmTransformC2SPacket::decode,
+                com.example.taczmeshloader.charm.UpdateGunCharmTransformC2SPacket::handle);
+        CHANNEL.registerMessage(id++,
                 com.example.taczmeshloader.killfx.ManageWeaponKillFxC2SPacket.class,
                 com.example.taczmeshloader.killfx.ManageWeaponKillFxC2SPacket::encode,
                 com.example.taczmeshloader.killfx.ManageWeaponKillFxC2SPacket::decode,
@@ -39,6 +44,10 @@ public final class GunSkinNetwork {
                 com.example.taczmeshloader.killicon.ManageWeaponKillIconC2SPacket::handle);
         com.example.taczmeshloader.killicon.KillIconModule.registerPackets(CHANNEL, id++);
         com.example.taczmeshloader.bow.ChargeWeaponNetwork.register(CHANNEL, id);
+        id += 2;
+        com.example.taczmeshloader.lrtactical.MeleeModeSwitchNetwork.register(CHANNEL, id);
+        id += 2;
+        com.example.taczmeshloader.lrtactical.MeleeSkillNetwork.register(CHANNEL, id);
         id += 2;
         com.example.taczmeshloader.scorpion.ScorpionNetwork.register();
     }

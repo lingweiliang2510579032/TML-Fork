@@ -1,0 +1,306 @@
+package com.example.taczmeshloader.lrtactical;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import net.minecraft.resources.ResourceLocation;
+
+import javax.annotation.Nullable;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Data-driven registry for melee active skill / combo energy bars parsed from optional
+ * {@code tml_melee_skill} blocks inside LRTactical melee index JSONs.
+ * Contains zero hardcoded weapon, pack, or item IDs and no client/LRTactical class dependencies.
+ */
+public final class MeleeSkillRegistry {
+
+    public static final String JSON_KEY = "tml_melee_skill";
+
+    public static final class HudSpec {
+        public final ResourceLocation texture;
+        public final int texW;
+        public final int texH;
+        public final String anchor;
+        public final float scale;
+        public final int offsetX;
+        public final int offsetY;
+        public final int[] bgRect;
+        public final int[] fillRect;
+        public final int[] fillOffset;
+        public final int[] readyFrameRect;
+        public final int[] flashFrameRect;
+        public final int[] frameOffset;
+        public final int[] promptRect;
+        public final int[] promptOffset;
+
+        public HudSpec(ResourceLocation texture, int texW, int texH, String anchor, float scale, int offsetX, int offsetY,
+                       int[] bgRect, int[] fillRect, int[] fillOffset,
+                       int[] readyFrameRect, int[] flashFrameRect, int[] frameOffset,
+                       int[] promptRect, int[] promptOffset) {
+            this.texture = texture;
+            this.texW = Math.max(1, texW);
+            this.texH = Math.max(1, texH);
+            this.anchor = (anchor == null || anchor.isEmpty()) ? "center" : anchor.toLowerCase(java.util.Locale.ROOT);
+            this.scale = Math.max(0.1f, scale);
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
+            this.bgRect = bgRect;
+            this.fillRect = fillRect;
+            this.fillOffset = fillOffset;
+            this.readyFrameRect = readyFrameRect;
+            this.flashFrameRect = flashFrameRect;
+            this.frameOffset = frameOffset;
+            this.promptRect = promptRect;
+            this.promptOffset = promptOffset;
+        }
+    }
+
+    public static final class VfxSpec {
+        public final float[] ringColor;
+        public final float[] coreColor;
+        public final float ringRadius;
+        public final int durationTicks;
+        public final float impactForwardOffset;
+        public final float groundCrackRadius;
+        public final int groundCrackCount;
+        public final int fissureDurationTicks;
+        public final boolean forwardWave;
+        @Nullable public final ResourceLocation burstTexture;
+        @Nullable public final ResourceLocation lightningTexture;
+
+        public VfxSpec(float[] ringColor, float[] coreColor, float ringRadius, int durationTicks,
+                       float impactForwardOffset, float groundCrackRadius, int groundCrackCount,
+                       int fissureDurationTicks, boolean forwardWave,
+                       @Nullable ResourceLocation burstTexture, @Nullable ResourceLocation lightningTexture) {
+            this.ringColor = ringColor;
+            this.coreColor = coreColor;
+            this.ringRadius = Math.max(1.0f, ringRadius);
+            this.durationTicks = Math.max(4, durationTicks);
+            this.impactForwardOffset = Math.max(0.0f, Math.min(6.0f, impactForwardOffset));
+            this.groundCrackRadius = Math.max(0.0f, Math.min(8.0f, groundCrackRadius));
+            this.groundCrackCount = Math.max(0, Math.min(16, groundCrackCount));
+            this.fissureDurationTicks = Math.max(0, Math.min(200, fissureDurationTicks));
+            this.forwardWave = forwardWave;
+            this.burstTexture = burstTexture;
+            this.lightningTexture = lightningTexture;
+        }
+    }
+
+    public static final class SkillSpec {
+        public final float maxEnergy;
+        public final int segments;
+        public final float passivePerSec;
+        public final float decayPerSec;
+        public final int decayDelayTicks;
+        public final int readyDecayDelayTicks;
+        public final float gainOnLeftSwing;
+        public final float gainOnHit;
+        public final float gainOnKill;
+        public final int triggerDelayTicks;
+        public final int cooldownTicks;
+        public final float aoeRadius;
+        public final float aoeDamageMultiplier;
+        public final float aoeKnockback;
+        public final float aoeHealPerHit;
+        public final float aoeMaxHeal;
+        @Nullable public final ResourceLocation sound;
+        public final String readyHintKey;
+        public final String triggerHintKey;
+        @Nullable public final HudSpec hud;
+        public final VfxSpec vfx;
+
+        public SkillSpec(float maxEnergy, int segments, float passivePerSec,
+                         float decayPerSec, int decayDelayTicks, int readyDecayDelayTicks,
+                         float gainOnLeftSwing, float gainOnHit, float gainOnKill,
+                         int triggerDelayTicks, int cooldownTicks, float aoeRadius,
+                         float aoeDamageMultiplier, float aoeKnockback,
+                         float aoeHealPerHit, float aoeMaxHeal,
+                         @Nullable ResourceLocation sound,
+                         String readyHintKey, String triggerHintKey,
+                         @Nullable HudSpec hud, VfxSpec vfx) {
+            this.maxEnergy = Math.max(1.0f, maxEnergy);
+            this.segments = Math.max(1, segments);
+            this.passivePerSec = Math.max(0.0f, passivePerSec);
+            this.decayPerSec = Math.max(0.0f, decayPerSec);
+            this.decayDelayTicks = Math.max(0, Math.min(400, decayDelayTicks));
+            this.readyDecayDelayTicks = readyDecayDelayTicks < 0
+                    ? this.decayDelayTicks
+                    : Math.max(0, Math.min(600, readyDecayDelayTicks));
+            this.gainOnLeftSwing = Math.max(0.0f, gainOnLeftSwing);
+            this.gainOnHit = Math.max(0.0f, gainOnHit);
+            this.gainOnKill = Math.max(0.0f, gainOnKill);
+            this.triggerDelayTicks = Math.max(0, Math.min(60, triggerDelayTicks));
+            this.cooldownTicks = Math.max(4, cooldownTicks);
+            this.aoeRadius = Math.max(1.0f, Math.min(16.0f, aoeRadius));
+            this.aoeDamageMultiplier = Math.max(0.5f, aoeDamageMultiplier);
+            this.aoeKnockback = Math.max(0.0f, aoeKnockback);
+            this.aoeHealPerHit = Math.max(0.0f, aoeHealPerHit);
+            this.aoeMaxHeal = Math.max(0.0f, aoeMaxHeal);
+            this.sound = sound;
+            this.readyHintKey = readyHintKey == null ? "" : readyHintKey;
+            this.triggerHintKey = triggerHintKey == null ? "" : triggerHintKey;
+            this.hud = hud;
+            this.vfx = vfx;
+        }
+    }
+
+    private static final Map<ResourceLocation, SkillSpec> SPECS = new ConcurrentHashMap<>();
+
+    private MeleeSkillRegistry() {}
+
+    public static void clear() {
+        SPECS.clear();
+    }
+
+    public static void parseAndRegister(@Nullable ResourceLocation id, @Nullable JsonObject root) {
+        if (id == null || root == null) return;
+        if (!root.has(JSON_KEY) || !root.get(JSON_KEY).isJsonObject()) {
+            SPECS.remove(id);
+            return;
+        }
+        JsonObject obj = root.getAsJsonObject(JSON_KEY);
+        float maxEnergy = optFloat(obj, "max_energy", 100f);
+        int segments = optInt(obj, "segments", 3);
+        float passivePerSec = optFloat(obj, "passive_per_sec", 0f);
+        float decayPerSec = optFloat(obj, "decay_per_sec", 0f);
+        int decayDelayTicks = optInt(obj, "decay_delay_ticks", 24);
+        int readyDecayDelayTicks = optInt(obj, "ready_decay_delay_ticks", -1);
+        float gainOnLeftSwing = optFloat(obj, "gain_on_left_swing", 0f);
+        float gainOnHit = optFloat(obj, "gain_on_hit", 15f);
+        float gainOnKill = optFloat(obj, "gain_on_kill", 25f);
+        int triggerDelayTicks = optInt(obj, "trigger_delay_ticks", 10);
+        int cooldownTicks = optInt(obj, "cooldown_ticks", 28);
+        float aoeRadius = optFloat(obj, "aoe_radius", 6.0f);
+        float aoeDamageMultiplier = optFloat(obj, "aoe_damage_multiplier", 3.0f);
+        float aoeKnockback = optFloat(obj, "aoe_knockback", 1.5f);
+        float aoeHealPerHit = optFloat(obj, "aoe_heal_per_hit", 0f);
+        float aoeMaxHeal = optFloat(obj, "aoe_max_heal", 0f);
+        ResourceLocation sound = optResource(obj, "sound");
+        String readyHintKey = optString(obj, "ready_hint_key", "");
+        String triggerHintKey = optString(obj, "trigger_hint_key", "");
+
+        HudSpec hud = null;
+        if (obj.has("hud") && obj.get("hud").isJsonObject()) {
+            JsonObject h = obj.getAsJsonObject("hud");
+            ResourceLocation tex = normalizeTexture(optResource(h, "texture"));
+            if (tex != null) {
+                hud = new HudSpec(
+                        tex,
+                        optInt(h, "tex_w", 256),
+                        optInt(h, "tex_h", 256),
+                        optString(h, "anchor", "center"),
+                        optFloat(h, "scale", 0.55f),
+                        optInt(h, "offset_x", 0),
+                        optInt(h, "offset_y", 38),
+                        optIntArr(h, "bg_rect", 4, new int[]{0, 0, 0, 0}),
+                        optIntArr(h, "fill_rect", 4, new int[]{0, 0, 0, 0}),
+                        optIntArr(h, "fill_offset", 2, new int[]{0, 0}),
+                        optIntArr(h, "ready_frame_rect", 4, new int[]{0, 0, 0, 0}),
+                        optIntArr(h, "flash_frame_rect", 4, new int[]{0, 0, 0, 0}),
+                        optIntArr(h, "frame_offset", 2, new int[]{0, 0}),
+                        optIntArr(h, "prompt_rect", 4, new int[]{0, 0, 0, 0}),
+                        optIntArr(h, "prompt_offset", 2, new int[]{0, 0})
+                );
+            }
+        }
+
+        VfxSpec vfx;
+        if (obj.has("vfx") && obj.get("vfx").isJsonObject()) {
+            JsonObject v = obj.getAsJsonObject("vfx");
+            vfx = new VfxSpec(
+                    optFloatArr(v, "ring_color", 3, new float[]{0.22f, 0.90f, 1.0f}),
+                    optFloatArr(v, "core_color", 3, new float[]{1.0f, 0.88f, 0.42f}),
+                    optFloat(v, "ring_radius", aoeRadius),
+                    optInt(v, "duration_ticks", 16),
+                    optFloat(v, "impact_forward_offset", 2.2f),
+                    optFloat(v, "ground_crack_radius", 2.8f),
+                    optInt(v, "ground_crack_count", 9),
+                    optInt(v, "fissure_duration_ticks", 48),
+                    optBool(v, "forward_wave", true),
+                    normalizeTexture(optResource(v, "burst_texture")),
+                    normalizeTexture(optResource(v, "lightning_texture"))
+            );
+        } else {
+            vfx = new VfxSpec(
+                    new float[]{0.22f, 0.90f, 1.0f},
+                    new float[]{1.0f, 0.88f, 0.42f},
+                    aoeRadius, 16, 2.2f, 2.8f, 9, 48, true, null, null
+            );
+        }
+
+        SPECS.put(id, new SkillSpec(
+                maxEnergy, segments, passivePerSec, decayPerSec, decayDelayTicks, readyDecayDelayTicks,
+                gainOnLeftSwing, gainOnHit, gainOnKill,
+                triggerDelayTicks, cooldownTicks, aoeRadius, aoeDamageMultiplier, aoeKnockback,
+                aoeHealPerHit, aoeMaxHeal, sound, readyHintKey, triggerHintKey, hud, vfx
+        ));
+    }
+
+    @Nullable
+    public static SkillSpec get(@Nullable ResourceLocation id) {
+        return id == null ? null : SPECS.get(id);
+    }
+
+    @Nullable
+    private static ResourceLocation normalizeTexture(@Nullable ResourceLocation rl) {
+        if (rl == null) return null;
+        String p = rl.getPath();
+        if (!p.startsWith("textures/")) p = "textures/" + p;
+        if (!p.endsWith(".png")) p += ".png";
+        return new ResourceLocation(rl.getNamespace(), p);
+    }
+
+    private static float optFloat(JsonObject obj, String key, float def) {
+        if (!obj.has(key)) return def;
+        JsonElement e = obj.get(key);
+        return (e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) ? e.getAsFloat() : def;
+    }
+
+    private static int optInt(JsonObject obj, String key, int def) {
+        if (!obj.has(key)) return def;
+        JsonElement e = obj.get(key);
+        return (e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) ? e.getAsInt() : def;
+    }
+
+    private static boolean optBool(JsonObject obj, String key, boolean def) {
+        if (!obj.has(key)) return def;
+        JsonElement e = obj.get(key);
+        return (e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean()) ? e.getAsBoolean() : def;
+    }
+
+    private static String optString(JsonObject obj, String key, String def) {
+        if (!obj.has(key)) return def;
+        JsonElement e = obj.get(key);
+        return (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString()) ? e.getAsString().trim() : def;
+    }
+
+    @Nullable
+    private static ResourceLocation optResource(JsonObject obj, String key) {
+        String raw = optString(obj, key, "");
+        return raw.isEmpty() ? null : ResourceLocation.tryParse(raw);
+    }
+
+    private static int[] optIntArr(JsonObject obj, String key, int len, int[] def) {
+        if (!obj.has(key) || !obj.get(key).isJsonArray()) return def;
+        JsonArray arr = obj.getAsJsonArray(key);
+        if (arr.size() < len) return def;
+        int[] out = new int[len];
+        for (int i = 0; i < len; i++) {
+            out[i] = arr.get(i).isJsonPrimitive() ? arr.get(i).getAsInt() : def[i];
+        }
+        return out;
+    }
+
+    private static float[] optFloatArr(JsonObject obj, String key, int len, float[] def) {
+        if (!obj.has(key) || !obj.get(key).isJsonArray()) return def;
+        JsonArray arr = obj.getAsJsonArray(key);
+        if (arr.size() < len) return def;
+        float[] out = new float[len];
+        for (int i = 0; i < len; i++) {
+            out[i] = arr.get(i).isJsonPrimitive() ? arr.get(i).getAsFloat() : def[i];
+        }
+        return out;
+    }
+}

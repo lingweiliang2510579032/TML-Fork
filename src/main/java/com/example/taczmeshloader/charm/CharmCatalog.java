@@ -44,11 +44,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Dual-side registry for generic weapon charms ({@code tml/charms/*.json}).
+ * Dual-side registry for generic weapon charms &amp; dolls ({@code tml/charms/*.json}).
  *
- * <p>Delegates {@code <gameDir>/tacz/*} gunpack scanning and asset reading to {@link TmlGunpackScanner}
- * so multi-hundred-MB gunpacks are scanned once and shared across Client &amp; Server registries,
- * and prepares client overlays asynchronously via {@link SimplePreparableReloadListener}.</p>
+ * <p>Supports universal charm mounting on any TaCZ gun or LRTactical melee weapon by
+ * default (unless {@code extras.charm_socket.disabled == true} is explicitly declared),
+ * while preserving {@link #hasExplicitSocket} queries for diagnostics.</p>
  */
 @Mod.EventBusSubscriber(modid = TacZMeshLoaderMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class CharmCatalog {
@@ -64,8 +64,12 @@ public final class CharmCatalog {
     private static volatile Set<ResourceLocation> charmSupportedWeapons = Collections.emptySet();
     private static volatile Set<ResourceLocation> charmSupportedDisplays = Collections.emptySet();
     private static volatile Set<ResourceLocation> clientCharmSupportedDisplays = Collections.emptySet();
+    private static volatile Set<ResourceLocation> disabledWeapons = Collections.emptySet();
+    private static volatile Set<ResourceLocation> disabledDisplays = Collections.emptySet();
+    private static volatile Set<ResourceLocation> clientDisabledDisplays = Collections.emptySet();
     private static volatile Map<ResourceLocation, ResourceLocation> weaponToDisplayMap = Collections.emptyMap();
     private static final Set<ResourceLocation> testCharmSlotSupport = ConcurrentHashMap.newKeySet();
+    private static final Set<ResourceLocation> testCharmSlotDisabled = ConcurrentHashMap.newKeySet();
     private static volatile boolean commonLoaded = false;
     private static volatile boolean clientLoaded = false;
     private static final Object INIT_LOCK = new Object();
@@ -89,11 +93,12 @@ public final class CharmCatalog {
                     PreparedGunpackScan gpScan = prepareGunpackScan(defaultTaczDir());
                     Map<ResourceLocation, CharmDefinition> defs = new LinkedHashMap<>(gpScan.definitions);
                     layerFromResourceManager(rm, defs);
-                    Set<ResourceLocation> clientDisplaySlots = scanClientCharmDisplays(rm);
+                    ClientDisplayScan clientDisplayScan = scanClientCharmDisplays(rm);
                     return new PreparedClientReload(
                             gpScan,
                             Collections.unmodifiableMap(sortByKey(defs)),
-                            Collections.unmodifiableSet(clientDisplaySlots)
+                            Collections.unmodifiableSet(clientDisplayScan.supported()),
+                            Collections.unmodifiableSet(clientDisplayScan.disabled())
                     );
                 }
 
@@ -102,6 +107,7 @@ public final class CharmCatalog {
                     commitGunpackScan(prepared.gunpackScan);
                     clientRegistry = prepared.definitions;
                     clientCharmSupportedDisplays = prepared.clientDisplaySlots;
+                    clientDisabledDisplays = prepared.clientDisabledDisplays;
                     clientLoaded = true;
                     CharmSocketConfig.clearCache();
                     CharmRenderer.clearCaches();
@@ -120,14 +126,49 @@ public final class CharmCatalog {
     }
 
     public static void registerTestSlotSupport(@Nullable ResourceLocation weaponId) {
-        if (weaponId != null) testCharmSlotSupport.add(weaponId);
+        if (weaponId != null) {
+            testCharmSlotDisabled.remove(weaponId);
+            testCharmSlotSupport.add(weaponId);
+        }
+    }
+
+    public static void registerTestSlotDisabled(@Nullable ResourceLocation weaponId) {
+        if (weaponId != null) {
+            testCharmSlotSupport.remove(weaponId);
+            testCharmSlotDisabled.add(weaponId);
+        }
     }
 
     public static void clearTestSlotSupport() {
         testCharmSlotSupport.clear();
+        testCharmSlotDisabled.clear();
     }
 
+    /**
+     * Universal charm slot check: returns {@code true} for any valid weapon unless
+     * {@code extras.charm_socket.disabled == true} is explicitly declared.
+     */
     public static boolean supportsCharmSlot(@Nullable ResourceLocation weaponId, @Nullable ResourceLocation displayId) {
+        ensureInitialized();
+        if (weaponId == null) {
+            return false;
+        }
+        if (testCharmSlotDisabled.contains(weaponId) || disabledWeapons.contains(weaponId)) {
+            return false;
+        }
+        ResourceLocation effectiveDisp = displayId;
+        if (effectiveDisp == null || "tacz:default".equals(effectiveDisp.toString())) {
+            effectiveDisp = weaponToDisplayMap.get(weaponId);
+        }
+        if (effectiveDisp != null
+                && (clientDisabledDisplays.contains(effectiveDisp) || disabledDisplays.contains(effectiveDisp))) {
+            return false;
+        }
+        return true;
+    }
+
+    /** Returns {@code true} only if this weapon/display explicitly declared a {@code charm_socket}. */
+    public static boolean hasExplicitSocket(@Nullable ResourceLocation weaponId, @Nullable ResourceLocation displayId) {
         ensureInitialized();
         if (weaponId != null && (testCharmSlotSupport.contains(weaponId) || charmSupportedWeapons.contains(weaponId))) {
             return true;
@@ -190,12 +231,16 @@ public final class CharmCatalog {
     public static void reloadClient(@Nullable ResourceManager rm) {
         Map<ResourceLocation, CharmDefinition> map = scanGunpacks(defaultTaczDir());
         Set<ResourceLocation> clientDisplaySlots = Collections.emptySet();
+        Set<ResourceLocation> clientDisabled = Collections.emptySet();
         if (rm != null) {
             layerFromResourceManager(rm, map);
-            clientDisplaySlots = scanClientCharmDisplays(rm);
+            ClientDisplayScan scan = scanClientCharmDisplays(rm);
+            clientDisplaySlots = scan.supported();
+            clientDisabled = scan.disabled();
         }
         clientRegistry = Collections.unmodifiableMap(sortByKey(map));
         clientCharmSupportedDisplays = Collections.unmodifiableSet(clientDisplaySlots);
+        clientDisabledDisplays = Collections.unmodifiableSet(clientDisabled);
         clientLoaded = true;
         CharmSocketConfig.clearCache();
         CharmRenderer.clearCaches();
@@ -231,11 +276,6 @@ public final class CharmCatalog {
         }
     }
 
-    /**
-     * Scans {@code <taczDir>/*} for non-symlink packs (directories and {@code .zip}s)
-     * reading {@code tml/charms/*.json}, {@code index/{guns,melee}/*.json},
-     * {@code display/{guns,melee}/*.json}, and {@code geo_models/**.json} charm sockets.
-     */
     public static Map<ResourceLocation, CharmDefinition> scanGunpacks(@Nullable Path taczDir) {
         PreparedGunpackScan prepared = prepareGunpackScan(taczDir);
         commitGunpackScan(prepared);
@@ -263,7 +303,8 @@ public final class CharmCatalog {
             for (Map.Entry<ResourceLocation, String> e : pack.displayJsons.entrySet()) {
                 DisplaySocketInfo info = parseDisplaySocketInfo(e.getValue());
                 if (info != null) {
-                    if (info.directCharmSocket) acc.directDisplayCharmSlots.add(e.getKey());
+                    if (info.disabled) acc.directDisabledDisplays.add(e.getKey());
+                    else if (info.directCharmSocket) acc.directDisplayCharmSlots.add(e.getKey());
                     if (info.geoPath != null) acc.displayToGeo.put(e.getKey(), info.geoPath);
                 }
             }
@@ -277,7 +318,9 @@ public final class CharmCatalog {
             }
             for (Map.Entry<ResourceLocation, JsonObject> geoEntry : pack.geoExtras.entrySet()) {
                 if (!geoEntry.getKey().getPath().startsWith("geo_models/")) continue;
-                if (hasCharmSocketInExtras(geoEntry.getValue())) {
+                if (isCharmDisabledInExtras(geoEntry.getValue())) {
+                    acc.disabledGeos.add(geoEntry.getKey());
+                } else if (hasCharmSocketInExtras(geoEntry.getValue())) {
                     acc.socketedGeos.add(geoEntry.getKey());
                 }
             }
@@ -286,15 +329,26 @@ public final class CharmCatalog {
     }
 
     private static PreparedGunpackScan buildPreparedScan(@Nullable Path root, ScanAcc acc) {
+        Set<ResourceLocation> dispDisabled = new LinkedHashSet<>(acc.directDisabledDisplays);
+        for (Map.Entry<ResourceLocation, ResourceLocation> e : acc.displayToGeo.entrySet()) {
+            if (acc.disabledGeos.contains(e.getValue())) {
+                dispDisabled.add(e.getKey());
+            }
+        }
         Set<ResourceLocation> dispSupport = new LinkedHashSet<>(acc.directDisplayCharmSlots);
         for (Map.Entry<ResourceLocation, ResourceLocation> e : acc.displayToGeo.entrySet()) {
-            if (acc.socketedGeos.contains(e.getValue())) {
+            if (!dispDisabled.contains(e.getKey()) && acc.socketedGeos.contains(e.getValue())) {
                 dispSupport.add(e.getKey());
             }
         }
+        dispSupport.removeAll(dispDisabled);
+
+        Set<ResourceLocation> weaponDisabled = new LinkedHashSet<>();
         Set<ResourceLocation> weaponSupport = new LinkedHashSet<>();
         for (Map.Entry<ResourceLocation, ResourceLocation> e : acc.weaponToDisplay.entrySet()) {
-            if (dispSupport.contains(e.getValue())) {
+            if (dispDisabled.contains(e.getValue())) {
+                weaponDisabled.add(e.getKey());
+            } else if (dispSupport.contains(e.getValue())) {
                 weaponSupport.add(e.getKey());
             }
         }
@@ -303,6 +357,8 @@ public final class CharmCatalog {
                 acc.definitions,
                 Collections.unmodifiableSet(dispSupport),
                 Collections.unmodifiableSet(weaponSupport),
+                Collections.unmodifiableSet(dispDisabled),
+                Collections.unmodifiableSet(weaponDisabled),
                 Collections.unmodifiableMap(new LinkedHashMap<>(acc.weaponToDisplay))
         );
     }
@@ -310,14 +366,12 @@ public final class CharmCatalog {
     private static void commitGunpackScan(PreparedGunpackScan prepared) {
         charmSupportedDisplays = prepared.dispSupport;
         charmSupportedWeapons = prepared.weaponSupport;
+        disabledDisplays = prepared.dispDisabled;
+        disabledWeapons = prepared.weaponDisabled;
         weaponToDisplayMap = prepared.weaponToDisplay;
         cachedPacksRoot = prepared.root;
     }
 
-    /**
-     * Reads bytes for a gunpack asset path ({@code assets/<ns>/<path>}) directly from {@code <gameDir>/tacz/*}
-     * when not present in MC {@link ResourceManager}, using {@link TmlGunpackScanner}'s cached pack index.
-     */
     @Nullable
     public static byte[] readTaczAssetBytes(ResourceLocation assetLoc) {
         return readTaczAssetBytes(defaultTaczDir(), assetLoc);
@@ -374,9 +428,10 @@ public final class CharmCatalog {
         return ResourceLocation.tryBuild(fileLoc.getNamespace(), rel);
     }
 
-    private static Set<ResourceLocation> scanClientCharmDisplays(ResourceManager rm) {
-        Set<ResourceLocation> out = new LinkedHashSet<>();
-        Map<ResourceLocation, Boolean> geoSocketCache = new HashMap<>();
+    private static ClientDisplayScan scanClientCharmDisplays(ResourceManager rm) {
+        Set<ResourceLocation> supportedSet = new LinkedHashSet<>();
+        Set<ResourceLocation> disabledSet = new LinkedHashSet<>();
+        Map<ResourceLocation, Integer> geoStatusCache = new HashMap<>();
         for (String sub : new String[]{"display/guns", "display/melee"}) {
             Map<ResourceLocation, Resource> displays;
             try {
@@ -393,25 +448,31 @@ public final class CharmCatalog {
                     if (bytes == null) continue;
                     DisplaySocketInfo info = parseDisplaySocketInfo(new String(bytes, StandardCharsets.UTF_8));
                     if (info == null) continue;
-                    if (info.directCharmSocket) {
-                        out.add(dispId);
+                    if (info.disabled) {
+                        disabledSet.add(dispId);
+                    } else if (info.directCharmSocket) {
+                        supportedSet.add(dispId);
                     } else if (info.geoPath != null) {
-                        boolean supported = geoSocketCache.computeIfAbsent(info.geoPath, geo -> {
+                        int status = geoStatusCache.computeIfAbsent(info.geoPath, geo -> {
                             Optional<Resource> geoRes = rm.getResource(geo);
-                            if (geoRes.isEmpty()) return false;
+                            if (geoRes.isEmpty()) return 0;
                             try (InputStream gis = geoRes.get().open()) {
-                                return hasCharmSocketStreaming(gis);
+                                JsonObject extras = TmlGunpackScanner.extractGeoExtras(gis);
+                                if (isCharmDisabledInExtras(extras)) return -1;
+                                return hasCharmSocketInExtras(extras) ? 1 : 0;
                             } catch (Throwable ignored) {
-                                return false;
+                                return 0;
                             }
                         });
-                        if (supported) out.add(dispId);
+                        if (status < 0) disabledSet.add(dispId);
+                        else if (status > 0) supportedSet.add(dispId);
                     }
                 } catch (Throwable ignored) {
                 }
             }
         }
-        return out;
+        supportedSet.removeAll(disabledSet);
+        return new ClientDisplayScan(supportedSet, disabledSet);
     }
 
     @Nullable
@@ -445,21 +506,39 @@ public final class CharmCatalog {
             String modelRaw = CharmDefinition.optString(obj, "model");
             ResourceLocation modelId = modelRaw != null ? ResourceLocation.tryParse(modelRaw) : null;
             ResourceLocation geoPath = KillFxDefinition.normalizeWeaponGeoPath(modelId);
-            boolean direct = obj.has("charm_socket")
-                    && obj.get("charm_socket").isJsonObject()
-                    && CharmDefinition.optString(obj.getAsJsonObject("charm_socket"), "bone") != null;
-            if (geoPath == null && !direct) return null;
-            return new DisplaySocketInfo(geoPath, direct);
+            boolean disabled = false;
+            boolean direct = false;
+            if (obj.has("charm_socket") && obj.get("charm_socket").isJsonObject()) {
+                JsonObject cs = obj.getAsJsonObject("charm_socket");
+                disabled = CharmDefinition.optBoolean(cs, "disabled", false);
+                direct = !disabled && CharmDefinition.optString(cs, "bone") != null;
+            }
+            if (geoPath == null && !direct && !disabled) return null;
+            return new DisplaySocketInfo(geoPath, direct, disabled);
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    static boolean hasCharmSocketInExtras(@Nullable JsonObject extras) {
+    static boolean isCharmDisabledInExtras(@Nullable JsonObject extras) {
         if (extras == null || !extras.has("charm_socket") || !extras.get("charm_socket").isJsonObject()) {
             return false;
         }
-        return CharmDefinition.optString(extras.getAsJsonObject("charm_socket"), "bone") != null;
+        return CharmDefinition.optBoolean(extras.getAsJsonObject("charm_socket"), "disabled", false);
+    }
+
+    static boolean hasCharmSocketInExtras(@Nullable JsonObject extras) {
+        if (extras == null) return false;
+        if (isCharmDisabledInExtras(extras)) return false;
+        if (extras.has("charm_socket") && extras.get("charm_socket").isJsonObject()) {
+            if (CharmDefinition.optString(extras.getAsJsonObject("charm_socket"), "bone") != null) {
+                return true;
+            }
+        }
+        if (extras.has("doll_socket") && extras.get("doll_socket").isJsonObject()) {
+            return CharmDefinition.optString(extras.getAsJsonObject("doll_socket"), "bone") != null;
+        }
+        return false;
     }
 
     static boolean hasCharmSocketStreaming(InputStream is) {
@@ -481,20 +560,25 @@ public final class CharmCatalog {
         return sorted;
     }
 
-    private record DisplaySocketInfo(@Nullable ResourceLocation geoPath, boolean directCharmSocket) {}
+    private record DisplaySocketInfo(@Nullable ResourceLocation geoPath, boolean directCharmSocket, boolean disabled) {}
+
+    private record ClientDisplayScan(Set<ResourceLocation> supported, Set<ResourceLocation> disabled) {}
 
     private record PreparedGunpackScan(
             @Nullable Path root,
             Map<ResourceLocation, CharmDefinition> definitions,
             Set<ResourceLocation> dispSupport,
             Set<ResourceLocation> weaponSupport,
+            Set<ResourceLocation> dispDisabled,
+            Set<ResourceLocation> weaponDisabled,
             Map<ResourceLocation, ResourceLocation> weaponToDisplay
     ) {}
 
     private record PreparedClientReload(
             PreparedGunpackScan gunpackScan,
             Map<ResourceLocation, CharmDefinition> definitions,
-            Set<ResourceLocation> clientDisplaySlots
+            Set<ResourceLocation> clientDisplaySlots,
+            Set<ResourceLocation> clientDisabledDisplays
     ) {}
 
     private static final class ScanAcc {
@@ -502,6 +586,8 @@ public final class CharmCatalog {
         final Map<ResourceLocation, ResourceLocation> weaponToDisplay = new LinkedHashMap<>();
         final Map<ResourceLocation, ResourceLocation> displayToGeo = new LinkedHashMap<>();
         final Set<ResourceLocation> directDisplayCharmSlots = new LinkedHashSet<>();
+        final Set<ResourceLocation> directDisabledDisplays = new LinkedHashSet<>();
         final Set<ResourceLocation> socketedGeos = new LinkedHashSet<>();
+        final Set<ResourceLocation> disabledGeos = new LinkedHashSet<>();
     }
 }

@@ -269,19 +269,20 @@ public class RigGunModel extends TaczPolyMeshGunModel {
                         if (skinModel != null) {
                             skinModel.render(poseStack, bufferSource,
                                     SmoothMeshRenderTypes.cutout(texture), light, overlay);
+                            flushRigBatch(bufferSource, texture, true);
+                            com.example.taczmeshloader.charm.CharmRenderer.renderForSkinnedRig(
+                                    this, skinModel, stack, poseStack, bufferSource, transformType, light, overlay);
                         } else {
                             poseModel.render(poseStack, bufferSource, texture, light, overlay, false);
+                            flushRigBatch(bufferSource, texture, false);
+                            if (poseModel.getPolyModel() != null) {
+                                com.example.taczmeshloader.charm.CharmRenderer.render(
+                                        this, poseModel.getPolyModel(), stack, poseStack, bufferSource, transformType, light, overlay);
+                            }
                         }
                         poseStack.popPose();
                     } finally {
                         mc.gameRenderer.lightTexture().turnOffLightLayer();
-                    }
-                    if (!MeshyBuffers.endOculusBatch(bufferSource)) {
-                        if (skinModel != null) {
-                            bufferSource.endBatch(SmoothMeshRenderTypes.cutout(texture));
-                        } else {
-                            bufferSource.endBatch(RenderType.entityCutoutNoCull(texture));
-                        }
                     }
                 }
             } finally {
@@ -292,6 +293,16 @@ public class RigGunModel extends TaczPolyMeshGunModel {
         } finally {
             if (shouldRestoreAcceleration) {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
+            }
+        }
+    }
+
+    private static void flushRigBatch(MultiBufferSource.BufferSource bufferSource, ResourceLocation texture, boolean smooth) {
+        if (!MeshyBuffers.endOculusBatch(bufferSource)) {
+            if (smooth) {
+                bufferSource.endBatch(SmoothMeshRenderTypes.cutout(texture));
+            } else {
+                bufferSource.endBatch(RenderType.entityCutoutNoCull(texture));
             }
         }
     }

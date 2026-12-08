@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Data-driven weapon charm definition parsed from gunpack / resourcepack
+ * Data-driven weapon charm / doll definition parsed from gunpack / resourcepack
  * {@code assets/<ns>/tml/charms/<id>.json} or {@code data/<ns>/tml/charms/<id>.json}.
  */
 public record CharmDefinition(
@@ -28,8 +28,58 @@ public record CharmDefinition(
         @Nullable String fireAnimation,
         float scale,
         @Nullable SpringChainSpec springChain,
-        List<String> compatibleTags
+        List<String> compatibleTags,
+        String mountType,
+        String category,
+        @Nullable String reloadAnimation,
+        @Nullable String inspectAnimation,
+        @Nullable String drawAnimation,
+        boolean hideInAds
 ) {
+    public static final String MOUNT_PENDANT = "pendant";
+    public static final String MOUNT_DOLL = "doll";
+
+    /** Backward-compatible 12-arg constructor defaulting mount/animation extensions. */
+    public CharmDefinition(
+            ResourceLocation id,
+            String displayNameKey,
+            @Nullable ResourceLocation icon,
+            @Nullable ResourceLocation model,
+            @Nullable ResourceLocation texture,
+            @Nullable ResourceLocation emissiveTexture,
+            @Nullable ResourceLocation animation,
+            @Nullable String idleAnimation,
+            @Nullable String fireAnimation,
+            float scale,
+            @Nullable SpringChainSpec springChain,
+            List<String> compatibleTags
+    ) {
+        this(
+                id,
+                displayNameKey,
+                icon,
+                model,
+                texture,
+                emissiveTexture,
+                animation,
+                idleAnimation,
+                fireAnimation,
+                scale,
+                springChain,
+                compatibleTags,
+                MOUNT_PENDANT,
+                id != null ? id.getNamespace() : "taczmeshloader",
+                null,
+                null,
+                null,
+                false
+        );
+    }
+
+    public boolean isDoll() {
+        return MOUNT_DOLL.equalsIgnoreCase(mountType);
+    }
+
     public record SpringChainSpec(
             @Nullable String rootBone,
             List<String> bones,
@@ -38,8 +88,28 @@ public record CharmDefinition(
             float damping,
             float coneLimitDeg,
             float parentVelocityScale,
-            float resetDistance
+            float resetDistance,
+            boolean planarLimit,
+            float planarNormalX,
+            float planarNormalY,
+            float planarNormalZ,
+            float planarOffset
     ) {
+        /** Backward-compatible 8-arg constructor enabling default +X anti-clipping plane. */
+        public SpringChainSpec(
+                @Nullable String rootBone,
+                List<String> bones,
+                float gravity,
+                float stiffness,
+                float damping,
+                float coneLimitDeg,
+                float parentVelocityScale,
+                float resetDistance
+        ) {
+            this(rootBone, bones, gravity, stiffness, damping, coneLimitDeg,
+                    parentVelocityScale, resetDistance, true, 1.0f, 0.0f, 0.0f, -0.02f);
+        }
+
         public static SpringChainSpec parse(JsonObject obj) {
             String rootBone = optString(obj, "root_bone");
             List<String> bones = parseStringList(obj.get("bones"));
@@ -49,6 +119,15 @@ public record CharmDefinition(
             float coneLimit = Math.max(0.0f, Math.min(180.0f, optFloat(obj, "cone_limit_deg", 12.0f)));
             float parentVel = Math.max(0.0f, Math.min(2.0f, optFloat(obj, "parent_velocity_scale", 1.0f)));
             float resetDist = Math.max(0.05f, optFloat(obj, "reset_distance", 2.0f));
+            boolean planarLimit = optBoolean(obj, "planar_limit", true);
+            float[] pNorm = optVec3(obj.get("planar_normal"), 1.0f, 0.0f, 0.0f);
+            float lenSq = pNorm[0] * pNorm[0] + pNorm[1] * pNorm[1] + pNorm[2] * pNorm[2];
+            if (lenSq < 1e-6f) {
+                pNorm[0] = 1.0f;
+                pNorm[1] = 0.0f;
+                pNorm[2] = 0.0f;
+            }
+            float planarOffset = optFloat(obj, "planar_offset", -0.02f);
             return new SpringChainSpec(
                     rootBone,
                     Collections.unmodifiableList(bones),
@@ -57,7 +136,12 @@ public record CharmDefinition(
                     damping,
                     coneLimit,
                     parentVel,
-                    resetDist
+                    resetDist,
+                    planarLimit,
+                    pNorm[0],
+                    pNorm[1],
+                    pNorm[2],
+                    planarOffset
             );
         }
     }
@@ -87,6 +171,15 @@ public record CharmDefinition(
 
         String idleAnim = optString(obj, "idle_animation");
         String fireAnim = optString(obj, "fire_animation");
+        String reloadAnim = optString(obj, "reload_animation");
+        String inspectAnim = optString(obj, "inspect_animation");
+        String drawAnim = optString(obj, "draw_animation");
+        boolean hideInAds = optBoolean(obj, "hide_in_ads", false);
+
+        String rawMount = optString(obj, "mount_type");
+        String mountType = (rawMount != null && MOUNT_DOLL.equalsIgnoreCase(rawMount)) ? MOUNT_DOLL : MOUNT_PENDANT;
+        String rawCat = optString(obj, "category");
+        String category = rawCat != null ? rawCat.toLowerCase(Locale.ROOT) : defaultNs.toLowerCase(Locale.ROOT);
 
         float rawScale = optFloat(obj, "scale", 1.0f);
         float scale = (Float.isFinite(rawScale) && rawScale > 0.001f && rawScale <= 32.0f) ? rawScale : 1.0f;
@@ -120,7 +213,13 @@ public record CharmDefinition(
                 fireAnim,
                 scale,
                 springChain,
-                Collections.unmodifiableList(tags)
+                Collections.unmodifiableList(tags),
+                mountType,
+                category,
+                reloadAnim,
+                inspectAnim,
+                drawAnim,
+                hideInAds
         );
     }
 
@@ -229,6 +328,35 @@ public record CharmDefinition(
         } catch (Exception ignored) {
             return fallback;
         }
+    }
+
+    static boolean optBoolean(JsonObject obj, String key, boolean fallback) {
+        if (obj == null || !obj.has(key)) return fallback;
+        JsonElement el = obj.get(key);
+        if (el == null || !el.isJsonPrimitive()) return fallback;
+        try {
+            return el.getAsBoolean();
+        } catch (Exception ignored) {
+            return fallback;
+        }
+    }
+
+    private static float[] optVec3(@Nullable JsonElement el, float fx, float fy, float fz) {
+        if (el != null && el.isJsonArray()) {
+            JsonArray arr = el.getAsJsonArray();
+            if (arr.size() >= 3) {
+                try {
+                    float x = arr.get(0).getAsFloat();
+                    float y = arr.get(1).getAsFloat();
+                    float z = arr.get(2).getAsFloat();
+                    if (Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)) {
+                        return new float[]{x, y, z};
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return new float[]{fx, fy, fz};
     }
 
     static List<String> parseStringList(@Nullable JsonElement el) {

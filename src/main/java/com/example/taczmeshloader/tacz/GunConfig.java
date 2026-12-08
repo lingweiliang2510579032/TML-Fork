@@ -106,6 +106,10 @@ public class GunConfig {
         public float emissiveAlpha = 1f;
         public float emissivePulseHz = 0f;
         public float emissivePulseAmt = 0f;
+        /** 该皮肤可选的第一人称机瞄相机骨名覆盖（缺省=沿用模型默认 iron_view）。 */
+        public String ironViewBone = "";
+        /** 该皮肤可选的第一人称骨骼位置微调（Bedrock 单位 [dx, dy, dz]），仅在渲染时叠加并在 finally 还原。 */
+        public final Map<String, float[]> bonePositionOffsets = new LinkedHashMap<>();
     }
     public final java.util.List<Skin> skins = new java.util.ArrayList<>();
     /** 存皮肤选择的 NBT 键名（默认 MeshSkin）。 */
@@ -556,6 +560,33 @@ public class GunConfig {
                             sk.emissiveTintR = t.get(0).getAsFloat();
                             sk.emissiveTintG = t.get(1).getAsFloat();
                             sk.emissiveTintB = t.get(2).getAsFloat();
+                        }
+                    }
+                }
+                sk.ironViewBone = optString(o, "iron_view_bone", "");
+                if (o.has("bone_offsets") && o.get("bone_offsets").isJsonObject()) {
+                    JsonObject bo = o.getAsJsonObject("bone_offsets");
+                    for (Map.Entry<String, JsonElement> be : bo.entrySet()) {
+                        String bname = be.getKey();
+                        if (bname == null || bname.isEmpty()) continue;
+                        JsonElement val = be.getValue();
+                        JsonArray arr = null;
+                        if (val != null && val.isJsonArray()) {
+                            arr = val.getAsJsonArray();
+                        } else if (val != null && val.isJsonObject()) {
+                            JsonElement posEl = val.getAsJsonObject().get("position");
+                            if (posEl != null && posEl.isJsonArray()) arr = posEl.getAsJsonArray();
+                        }
+                        if (arr != null && arr.size() >= 3) {
+                            try {
+                                float dx = arr.get(0).getAsFloat();
+                                float dy = arr.get(1).getAsFloat();
+                                float dz = arr.get(2).getAsFloat();
+                                if (Float.isFinite(dx) && Float.isFinite(dy) && Float.isFinite(dz)) {
+                                    sk.bonePositionOffsets.put(bname, new float[]{dx, dy, dz});
+                                }
+                            } catch (RuntimeException ignored) {
+                            }
                         }
                     }
                 }

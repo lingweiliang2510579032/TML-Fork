@@ -1,0 +1,187 @@
+package com.example.taczmeshloader.lrtactical;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.fml.ModList;
+import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.function.Supplier;
+
+/**
+ * Network channel messages for data-driven melee special skill energy sync and 360° burst VFX.
+ * Guards LRTactical and client classloading cleanly.
+ */
+public final class MeleeSkillNetwork {
+
+    private static SimpleChannel channel;
+
+    private MeleeSkillNetwork() {}
+
+    public static void register(SimpleChannel ch, int firstId) {
+        channel = ch;
+        int id = firstId;
+        ch.registerMessage(id++, EnergySyncS2CPacket.class,
+                EnergySyncS2CPacket::encode, EnergySyncS2CPacket::decode, EnergySyncS2CPacket::handle);
+        ch.registerMessage(id++, SkillBurstS2CPacket.class,
+                SkillBurstS2CPacket::encode, SkillBurstS2CPacket::decode, SkillBurstS2CPacket::handle);
+    }
+
+    public static void sendEnergySync(ServerPlayer player, ResourceLocation weaponId, float energy, boolean justReady) {
+        if (channel != null && player != null && weaponId != null) {
+            channel.send(PacketDistributor.PLAYER.with(() -> player),
+                    new EnergySyncS2CPacket(weaponId, energy, justReady));
+        }
+    }
+
+    public static void sendBurstNearby(ServerLevel level, ServerPlayer attacker, ResourceLocation weaponId,
+                                       Vec3 pos, float yawRad, boolean hasGround, MeleeSkillRegistry.SkillSpec spec) {
+        if (channel == null || level == null || attacker == null || weaponId == null || spec == null) return;
+        SkillBurstS2CPacket pkt = new SkillBurstS2CPacket(
+                attacker.getId(), weaponId, pos.x, pos.y, pos.z,
+                yawRad, hasGround,
+                spec.vfx.ringRadius,
+                spec.vfx.ringColor[0], spec.vfx.ringColor[1], spec.vfx.ringColor[2],
+                spec.vfx.coreColor[0], spec.vfx.coreColor[1], spec.vfx.coreColor[2],
+                spec.vfx.durationTicks,
+                spec.vfx.groundCrackRadius, spec.vfx.groundCrackCount,
+                spec.vfx.fissureDurationTicks, spec.vfx.forwardWave
+        );
+        for (ServerPlayer viewer : level.players()) {
+            if (viewer == attacker || viewer.distanceToSqr(pos.x, pos.y, pos.z) <= 64.0 * 64.0) {
+                channel.send(PacketDistributor.PLAYER.with(() -> viewer), pkt);
+            }
+        }
+    }
+
+    public static final class EnergySyncS2CPacket {
+        public final ResourceLocation weaponId;
+        public final float energy;
+        public final boolean justReady;
+
+        public EnergySyncS2CPacket(ResourceLocation weaponId, float energy, boolean justReady) {
+            this.weaponId = weaponId;
+            this.energy = energy;
+            this.justReady = justReady;
+        }
+
+        public static void encode(EnergySyncS2CPacket msg, FriendlyByteBuf buf) {
+            buf.writeResourceLocation(msg.weaponId);
+            buf.writeFloat(msg.energy);
+            buf.writeBoolean(msg.justReady);
+        }
+
+        public static EnergySyncS2CPacket decode(FriendlyByteBuf buf) {
+            return new EnergySyncS2CPacket(buf.readResourceLocation(), buf.readFloat(), buf.readBoolean());
+        }
+
+        public static void handle(EnergySyncS2CPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            if (!ctx.getDirection().getReceptionSide().isClient()) return;
+            ctx.enqueueWork(() -> {
+                if (ModList.get().isLoaded("lrtactical")) {
+                    DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> LrMeleeSkillClient.onEnergySync(msg));
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    public static final class SkillBurstS2CPacket {
+        public final int entityId;
+        public final ResourceLocation weaponId;
+        public final double x, y, z;
+        public final float yawRad;
+        public final boolean hasGround;
+        public final float radius;
+        public final float r1, g1, b1;
+        public final float r2, g2, b2;
+        public final int durationTicks;
+        public final float crackRadius;
+        public final int crackCount;
+        public final int fissureTicks;
+        public final boolean forwardWave;
+
+        public SkillBurstS2CPacket(int entityId, ResourceLocation weaponId,
+                                   double x, double y, double z, float yawRad, boolean hasGround,
+                                   float radius,
+                                   float r1, float g1, float b1,
+                                   float r2, float g2, float b2, int durationTicks,
+                                   float crackRadius, int crackCount, int fissureTicks, boolean forwardWave) {
+            this.entityId = entityId;
+            this.weaponId = weaponId;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yawRad = yawRad;
+            this.hasGround = hasGround;
+            this.radius = radius;
+            this.r1 = r1;
+            this.g1 = g1;
+            this.b1 = b1;
+            this.r2 = r2;
+            this.g2 = g2;
+            this.b2 = b2;
+            this.durationTicks = durationTicks;
+            this.crackRadius = crackRadius;
+            this.crackCount = crackCount;
+            this.fissureTicks = fissureTicks;
+            this.forwardWave = forwardWave;
+        }
+
+        public static void encode(SkillBurstS2CPacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.entityId);
+            buf.writeResourceLocation(msg.weaponId);
+            buf.writeDouble(msg.x);
+            buf.writeDouble(msg.y);
+            buf.writeDouble(msg.z);
+            buf.writeFloat(msg.yawRad);
+            buf.writeBoolean(msg.hasGround);
+            buf.writeFloat(msg.radius);
+            buf.writeFloat(msg.r1);
+            buf.writeFloat(msg.g1);
+            buf.writeFloat(msg.b1);
+            buf.writeFloat(msg.r2);
+            buf.writeFloat(msg.g2);
+            buf.writeFloat(msg.b2);
+            buf.writeVarInt(msg.durationTicks);
+            buf.writeFloat(msg.crackRadius);
+            buf.writeVarInt(msg.crackCount);
+            buf.writeVarInt(msg.fissureTicks);
+            buf.writeBoolean(msg.forwardWave);
+        }
+
+        public static SkillBurstS2CPacket decode(FriendlyByteBuf buf) {
+            return new SkillBurstS2CPacket(
+                    buf.readVarInt(),
+                    buf.readResourceLocation(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readFloat(), buf.readBoolean(),
+                    buf.readFloat(),
+                    buf.readFloat(), buf.readFloat(), buf.readFloat(),
+                    buf.readFloat(), buf.readFloat(), buf.readFloat(),
+                    buf.readVarInt(),
+                    buf.readFloat(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()
+            );
+        }
+
+        public static void handle(SkillBurstS2CPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            if (!ctx.getDirection().getReceptionSide().isClient()) return;
+            ctx.enqueueWork(() -> {
+                if (ModList.get().isLoaded("lrtactical")) {
+                    DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> LrMeleeSkillClient.onSkillBurst(msg));
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+}

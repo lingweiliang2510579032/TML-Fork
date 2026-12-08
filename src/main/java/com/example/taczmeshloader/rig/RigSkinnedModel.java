@@ -28,6 +28,22 @@ import java.util.List;
 public class RigSkinnedModel {
 
     private final RigPoseModel.RigPoseEvaluator evaluator = new RigPoseModel.RigPoseEvaluator();
+    @Nullable private List<String> cachedBoneNames;
+
+    public List<String> getBoneNames() {
+        List<String> cached = cachedBoneNames;
+        if (cached == null) {
+            java.util.ArrayList<String> list = new java.util.ArrayList<>(evaluator.boneList.size());
+            for (RigPoseModel.BoneState st : evaluator.boneList) {
+                if (st != null && st.name != null && !st.name.isEmpty()) {
+                    list.add(st.name);
+                }
+            }
+            cached = java.util.Collections.unmodifiableList(list);
+            cachedBoneNames = cached;
+        }
+        return cached;
+    }
 
     private float[] restX = new float[0], restY = new float[0], restZ = new float[0];
     @Nullable private float[] restNX, restNY, restNZ;

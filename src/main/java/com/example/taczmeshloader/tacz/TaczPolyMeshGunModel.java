@@ -397,6 +397,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     /** 骨路径缓存：目标骨名 → 自模型根起的 BedrockPart 链 */
     private final Map<String, List<BedrockPart>> fxBonePathCache = new HashMap<>();
+    /** 逐皮肤机瞄视角骨路径缓存：骨名 → 自模型根起的 BedrockPart 链 */
+    private final Map<String, List<BedrockPart>> skinSightPathCache = new HashMap<>();
 
     /** 调试：每骨前 N 次打印粒子相机偏移与换算出的世界坐标，用于修正喷口定位。 */
     private final Map<String, Integer> fxDbgBoneLogCount = new HashMap<>();
@@ -431,6 +433,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         fxMatchedProjectionFrame = -1L;
         fxMatchedProjection = false;
         skinsById.clear();
+        skinSightPathCache.clear();
         skinNbtKey = "MeshSkin";
         EMISSIVE_ENABLED = false;
         EMISSIVE_TEXTURE = null;
@@ -499,6 +502,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         STARFLOW_ALPHA = cfg.starflowAlpha;
         applyShotFxConfig(cfg);
         skinsById.clear();
+        skinSightPathCache.clear();
         for (GunConfig.Skin sk : cfg.skins) skinsById.put(sk.id, sk);
         fxEmitters = cfg.fxEmitters.isEmpty() ? java.util.List.of() : java.util.List.copyOf(cfg.fxEmitters);
         fxCaptureBonesCache = null;   // 配置变了⇒缓存作废
@@ -516,6 +520,35 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             com.tacz.guns.client.resource.pojo.model.BedrockModelPOJO pojo,
             com.tacz.guns.client.resource.pojo.model.BedrockVersion version) {
         super(pojo, version);
+    }
+
+    @Override
+    public List<BedrockPart> getIronSightPath() {
+        if (!skinsById.isEmpty()) {
+            ItemStack stack = null;
+            try {
+                com.tacz.guns.api.client.other.KeepingItemRenderer kir =
+                        com.tacz.guns.api.client.other.KeepingItemRenderer.getRenderer();
+                if (kir != null) stack = kir.getCurrentItem();
+            } catch (Throwable ignored) {
+            }
+            if (stack == null || stack.isEmpty()) {
+                Minecraft mc = Minecraft.getInstance();
+                stack = (mc.player != null) ? mc.player.getMainHandItem() : lastSkinStack;
+            }
+            String sid = activeSkinId(stack);
+            GunConfig.Skin sk = sid.isEmpty() ? null : skinsById.get(sid);
+            if (sk != null && sk.ironViewBone != null && !sk.ironViewBone.isEmpty()) {
+                List<BedrockPart> custom = skinSightPathCache.computeIfAbsent(sk.ironViewBone, bn -> {
+                    ModelRendererWrapper w = this.modelMap.get(bn);
+                    return w != null ? this.getPath(w) : java.util.Collections.emptyList();
+                });
+                if (custom != null && !custom.isEmpty()) {
+                    return custom;
+                }
+            }
+        }
+        return super.getIronSightPath();
     }
 
     private boolean polyPassPending;
@@ -561,6 +594,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 captureFxHandProjection(fxPreRenderProjection, fxPreRenderModelView);
             }
             if (surface) com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, lastSkinTex, light, stack);
+            if (transformType.firstPerson() && com.example.taczmeshloader.charm.CharmEditorSession.isActive()) {
+                com.example.taczmeshloader.charm.CharmEditorSession.reportAvailableBones(
+                        polyMeshModel, polyMeshModel.getAllBoneNames());
+            }
             com.example.taczmeshloader.charm.CharmRenderer.render(
                     this, polyMeshModel, stack, poseStack, buffers, transformType, light, overlay);
             com.example.taczmeshloader.render.MeshPerf.frameDone(
@@ -739,12 +776,49 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             poseStack.pushPose();
             currentRenderContext = transformType != null ? transformType : ItemDisplayContext.NONE;
             polyPassPending = true;
+            BedrockPart[] offsetParts = null;
+            float[] savedOffsets = null;
+            int offsetCount = 0;
+            if (firstPerson && !skinsById.isEmpty()) {
+                String offsetSid = activeSkinId(stack);
+                GunConfig.Skin offsetSkin = offsetSid.isEmpty() ? null : skinsById.get(offsetSid);
+                if (offsetSkin != null && !offsetSkin.bonePositionOffsets.isEmpty()) {
+                    int cap = offsetSkin.bonePositionOffsets.size();
+                    offsetParts = new BedrockPart[cap];
+                    savedOffsets = new float[cap * 3];
+                    for (Map.Entry<String, float[]> entry : offsetSkin.bonePositionOffsets.entrySet()) {
+                        ModelRendererWrapper w = this.modelMap.get(entry.getKey());
+                        if (w == null) continue;
+                        BedrockPart part = w.getModelRenderer();
+                        if (part == null) continue;
+                        float[] d = entry.getValue();
+                        offsetParts[offsetCount] = part;
+                        int base = offsetCount * 3;
+                        savedOffsets[base] = part.offsetX;
+                        savedOffsets[base + 1] = part.offsetY;
+                        savedOffsets[base + 2] = part.offsetZ;
+                        part.offsetX += d[0] / 16.0f;
+                        part.offsetY -= d[1] / 16.0f;
+                        part.offsetZ += d[2] / 16.0f;
+                        offsetCount++;
+                    }
+                }
+            }
             try {
                 super.render(poseStack, stack, transformType, renderType, light, overlay);
                 if (polyPassPending) {
                     renderMeshBeforeStencilClear(poseStack, stack, transformType, light, overlay);
                 }
             } finally {
+                if (offsetParts != null) {
+                    for (int i = 0; i < offsetCount; i++) {
+                        BedrockPart part = offsetParts[i];
+                        int base = i * 3;
+                        part.offsetX = savedOffsets[base];
+                        part.offsetY = savedOffsets[base + 1];
+                        part.offsetZ = savedOffsets[base + 2];
+                    }
+                }
                 polyPassPending = false;
                 currentRenderContext = ItemDisplayContext.NONE;
             }

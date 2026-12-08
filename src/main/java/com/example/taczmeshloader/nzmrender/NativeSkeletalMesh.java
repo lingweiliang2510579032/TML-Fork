@@ -77,6 +77,7 @@ public final class NativeSkeletalMesh {
 
     private final Map<String, Integer> boneIndices = new HashMap<>();
     private final Map<String, int[]> surfaceSockets = new HashMap<>();
+    private List<String> cachedBoneNames;
 
     // Preallocated scratch buffers/vectors for Zero-GC pose evaluation & GPU palette snapshots
     private final Quaternionf poseNormScratchA = new Quaternionf();
@@ -500,6 +501,16 @@ public final class NativeSkeletalMesh {
     }/*126:FPP_SURFACE:boneWorld:END*/
 
     public boolean hasBone(String name) { return boneIndices.containsKey(name); }
+
+    /** Returns an immutable cached view of all bone names in this skeleton (zero-GC after first call). */
+    public List<String> getBoneNames() {
+        List<String> cached = cachedBoneNames;
+        if (cached == null) {
+            cached = java.util.Collections.unmodifiableList(java.util.Arrays.asList(names));
+            cachedBoneNames = cached;
+        }
+        return cached;
+    }
     /** Only bone names cross the carrier/character boundary; their index arrays are unrelated. */
     public void requireWeightedBones(NativeSkeletalMesh carrier) {
         for (int vertex = 0; vertex < weightBones.length; vertex++) {

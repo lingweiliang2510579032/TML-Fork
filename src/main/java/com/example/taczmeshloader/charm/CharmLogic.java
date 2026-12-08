@@ -124,8 +124,30 @@ public final class CharmLogic {
         CompoundTag tag = gunStack.getTag();
         if (tag == null) return;
         tag.remove(TAG_GUN_CHARM_ID);
+        tag.remove(CharmTransform.TAG_GUN_CHARM_TRANSFORM);
         if (tag.isEmpty()) {
             gunStack.setTag(null);
+        }
+    }
+
+    /**
+     * Synchronizes {@code TmlCharmTransform} after equipping or swapping a charm:
+     * applies {@code initialTransform} if supplied, otherwise clears stale transforms
+     * when switching between different mount types (e.g., pendant <-> doll).
+     */
+    public static void applyTransformOnEquip(
+            @Nullable ItemStack gunStack,
+            @Nullable String oldMountType,
+            @Nullable String newMountType,
+            @Nullable CharmTransform initialTransform
+    ) {
+        if (gunStack == null || gunStack.isEmpty()) return;
+        if (initialTransform != null) {
+            CharmTransform.writeToGun(gunStack, initialTransform);
+            return;
+        }
+        if (oldMountType != null && newMountType != null && !oldMountType.equalsIgnoreCase(newMountType)) {
+            CharmTransform.writeToGun(gunStack, null);
         }
     }
 
