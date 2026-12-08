@@ -65,6 +65,9 @@ public final class MeleeSkillRegistry {
         public final float impactForwardOffset;
         public final float groundCrackRadius;
         public final int groundCrackCount;
+        public final float groundSlashLength;
+        public final float groundSlashWidth;
+        public final String groundImpactStyle;
         public final int fissureDurationTicks;
         public final boolean forwardWave;
         @Nullable public final ResourceLocation burstTexture;
@@ -72,6 +75,7 @@ public final class MeleeSkillRegistry {
 
         public VfxSpec(float[] ringColor, float[] coreColor, float ringRadius, int durationTicks,
                        float impactForwardOffset, float groundCrackRadius, int groundCrackCount,
+                       float groundSlashLength, float groundSlashWidth, String groundImpactStyle,
                        int fissureDurationTicks, boolean forwardWave,
                        @Nullable ResourceLocation burstTexture, @Nullable ResourceLocation lightningTexture) {
             this.ringColor = ringColor;
@@ -81,6 +85,10 @@ public final class MeleeSkillRegistry {
             this.impactForwardOffset = Math.max(0.0f, Math.min(6.0f, impactForwardOffset));
             this.groundCrackRadius = Math.max(0.0f, Math.min(8.0f, groundCrackRadius));
             this.groundCrackCount = Math.max(0, Math.min(16, groundCrackCount));
+            this.groundSlashLength = Math.max(0.0f, Math.min(8.0f, groundSlashLength));
+            this.groundSlashWidth = Math.max(0.05f, Math.min(1.5f, groundSlashWidth));
+            this.groundImpactStyle = (groundImpactStyle == null || groundImpactStyle.isEmpty())
+                    ? "cleave_crater" : groundImpactStyle.toLowerCase(java.util.Locale.ROOT);
             this.fissureDurationTicks = Math.max(0, Math.min(200, fissureDurationTicks));
             this.forwardWave = forwardWave;
             this.burstTexture = burstTexture;
@@ -215,8 +223,11 @@ public final class MeleeSkillRegistry {
                     optFloat(v, "ring_radius", aoeRadius),
                     optInt(v, "duration_ticks", 16),
                     optFloat(v, "impact_forward_offset", 2.2f),
-                    optFloat(v, "ground_crack_radius", 2.8f),
-                    optInt(v, "ground_crack_count", 9),
+                    optFloat(v, "ground_crack_radius", 2.4f),
+                    optInt(v, "ground_crack_count", 8),
+                    optFloat(v, "ground_slash_length", 3.8f),
+                    optFloat(v, "ground_slash_width", 0.48f),
+                    optString(v, "ground_impact_style", "cleave_crater"),
                     optInt(v, "fissure_duration_ticks", 48),
                     optBool(v, "forward_wave", true),
                     normalizeTexture(optResource(v, "burst_texture")),
@@ -226,7 +237,8 @@ public final class MeleeSkillRegistry {
             vfx = new VfxSpec(
                     new float[]{0.22f, 0.90f, 1.0f},
                     new float[]{1.0f, 0.88f, 0.42f},
-                    aoeRadius, 16, 2.2f, 2.8f, 9, 48, true, null, null
+                    aoeRadius, 16, 2.2f, 2.4f, 8, 3.8f, 0.48f, "cleave_crater",
+                    48, true, null, null
             );
         }
 

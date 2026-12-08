@@ -51,7 +51,7 @@ import java.util.List;
 /** Bounded, local visual marks. No damage, packets, block edits, or saved-world changes. */
 @Mod.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class KnifeMarks {
-    public static final int MAX_MARKS = 128;
+    public static final int MAX_MARKS = 256;
     public static final int LIFE_TICKS = 1800;
     private static final int FADE_TICKS = 120;
     private static final double DRAW_DISTANCE_SQUARED = 32 * 32;
@@ -86,6 +86,10 @@ public final class KnifeMarks {
             if (player != mc.player || mc.level == null || player.isSpectator() || player.isDeadOrDying()) return;
             observed++;
             if (!enabled || targets == null || !targets.isEmpty()) return;
+            if (action == me.xjqsh.lrtactical.api.melee.MeleeAction.RIGHT
+                    && com.example.taczmeshloader.lrtactical.LrMeleeSkillClient.shouldSuppressNormalHeavyMark(weapon.getId(stack))) {
+                return;
+            }
             var index = weapon.getMeleeIndex(stack);
             if (index.isEmpty()) return;
             var combat = index.get().getData().getAttackInfo();
@@ -154,15 +158,24 @@ public final class KnifeMarks {
     }
 
     /**
-     * Stamps a multi-crack ground shatter crater on upward-facing terrain around a heavy slam impact.
+     * Stamps ground impact marks on upward-facing terrain around a heavy slam:
+     * default mode renders one unified shatter crater plus one blade-aligned forward cleave gouge;
+     * legacyRing mode retains the historical radial ring of small slashes when requested.
      */
     public static void emitGroundShatter(double cx, double cy, double cz, float yawRad,
                                          float radius, int radialCount) {
-        if (!enabled || radius <= 0.2f || radialCount <= 0) return;
+        emitGroundShatter(cx, cy, cz, yawRad, radius, radialCount,
+                Math.max(2.0f, Math.min(4.2f, radius * 1.18f)), 0.48f, false);
+    }
+
+    public static void emitGroundShatter(double cx, double cy, double cz, float yawRad,
+                                         float radius, int radialCount,
+                                         float slashLength, float slashWidth, boolean legacyRing) {
+        if (!enabled || (radius <= 0.2f && slashLength <= 0.2f)) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         BlockHitResult hit = mc.level.clip(new ClipContext(
-                new Vec3(cx, cy + 0.6, cz), new Vec3(cx, cy - 0.8, cz),
+                new Vec3(cx, cy + 0.8, cz), new Vec3(cx, cy - 1.2, cz),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
         if (hit.getType() != HitResult.Type.BLOCK || hit.isInside() || hit.getDirection() != Direction.UP) return;
 
@@ -172,15 +185,27 @@ public final class KnifeMarks {
         double sideZ = fwdX;
         double cleaveAngle = Math.atan2(fwdZ, fwdX);
 
-        // 1. Primary forward cleave gouge + V-flanking fracture lines
-        createGroundMark(mc, hit, cleaveAngle, Math.min(3.0, radius * 0.98), 0.28,
-                fwdX * 0.30, fwdZ * 0.30, 0);
-        createGroundMark(mc, hit, cleaveAngle + Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
-                (fwdX * 0.18 + sideX * 0.24), (fwdZ * 0.18 + sideZ * 0.24), 0);
-        createGroundMark(mc, hit, cleaveAngle - Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
-                (fwdX * 0.18 - sideX * 0.24), (fwdZ * 0.18 - sideZ * 0.24), 0);
+        if (!legacyRing) {
+            if (radius > 0.2f) {
+                double craterSpan = radius * 2.0;
+                createSurfaceMark(mc, hit, cleaveAngle, craterSpan, craterSpan, 0.0, 0.0, 180, -1);
+            }
+            if (slashLength > 0.2f && slashWidth > 0.04f) {
+                double fwdCenter = slashLength * 0.16;
+                createSurfaceMark(mc, hit, cleaveAngle, slashLength, slashWidth,
+                        fwdX * fwdCenter, fwdZ * fwdCenter, 100, -1);
+            }
+            return;
+        }
 
-        // 2. Radial jagged crater cracks fanned 360° around slam center
+        // Legacy ring mode (when explicitly configured via data-driven JSON)
+        createSurfaceMark(mc, hit, cleaveAngle, Math.min(3.0, radius * 0.98), 0.28,
+                fwdX * 0.30, fwdZ * 0.30, 0, -1);
+        createSurfaceMark(mc, hit, cleaveAngle + Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
+                (fwdX * 0.18 + sideX * 0.24), (fwdZ * 0.18 + sideZ * 0.24), 0, -1);
+        createSurfaceMark(mc, hit, cleaveAngle - Math.toRadians(22.0), Math.min(2.2, radius * 0.72), 0.16,
+                (fwdX * 0.18 - sideX * 0.24), (fwdZ * 0.18 - sideZ * 0.24), 0, -1);
+
         int n = Math.min(16, radialCount);
         for (int i = 0; i < n; i++) {
             double ang = (2.0 * Math.PI * i) / n + Math.sin(i * 2.39996) * 0.20;
@@ -189,45 +214,99 @@ public final class KnifeMarks {
             double len = radius * (0.44 + 0.36 * ((i * 37) % 10) / 9.0);
             double wid = 0.11 + 0.06 * ((i * 53) % 5) / 4.0;
             double off = radius * 0.30;
-            createGroundMark(mc, hit, ang, len, wid, dx * off, dz * off, 255);
+            createSurfaceMark(mc, hit, ang, len, wid, dx * off, dz * off, 255, -1);
         }
     }
 
-    private static boolean createGroundMark(Minecraft mc, BlockHitResult hit, double worldAngle,
-                                            double length, double width,
-                                            double offsetWorldX, double offsetWorldZ, int style) {
+    /**
+     * Stamps surface impact marks on any colliding terrain face (ground, wall, or ceiling).
+     * When impactStyle is {@code "void_rift"}, renders an elongated blue shattered spatial rift
+     * aligned with the sword cleave on either horizontal floors or vertical walls.
+     */
+    public static void emitSurfaceImpact(double sx, double sy, double sz, int surfaceFaceId, float yawRad,
+                                         float radius, int radialCount,
+                                         float slashLength, float slashWidth, String impactStyle) {
+        if (!enabled || surfaceFaceId < 0 || surfaceFaceId >= 6) return;
+        if (!"void_rift".equalsIgnoreCase(impactStyle)) {
+            if (surfaceFaceId == Direction.UP.get3DDataValue()) {
+                emitGroundShatter(sx, sy, sz, yawRad, radius, radialCount,
+                        slashLength, slashWidth, "radial_ring".equalsIgnoreCase(impactStyle));
+            }
+            return;
+        }
+        if (slashLength <= 0.2f || slashWidth <= 0.04f) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return;
+        Direction faceDir = Direction.from3DDataValue(surfaceFaceId);
+        BlockHitResult hit = mc.level.clip(new ClipContext(
+                new Vec3(sx + faceDir.getStepX() * 0.45, sy + faceDir.getStepY() * 0.45, sz + faceDir.getStepZ() * 0.45),
+                new Vec3(sx - faceDir.getStepX() * 0.45, sy - faceDir.getStepY() * 0.45, sz - faceDir.getStepZ() * 0.45),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        if (hit.getType() != HitResult.Type.BLOCK || hit.isInside()) return;
+
+        double localAngle;
+        double offU;
+        double offV;
+        if (hit.getDirection().getAxis() == Direction.Axis.Y) {
+            double fwdX = -Math.sin(yawRad);
+            double fwdZ = Math.cos(yawRad);
+            localAngle = Math.atan2(fwdZ, fwdX);
+            offU = fwdX * (slashLength * 0.14);
+            offV = fwdZ * (slashLength * 0.14);
+        } else {
+            localAngle = Math.PI * 0.5;
+            offU = 0.0;
+            offV = -0.15;
+        }
+        createSurfaceMark(mc, hit, localAngle, slashLength, slashWidth, offU, offV, 160, 255);
+    }
+
+    private static boolean createSurfaceMark(Minecraft mc, BlockHitResult hit, double localAngle,
+                                             double length, double width,
+                                             double offsetU, double offsetV,
+                                             int style, int shadeOverride) {
         resetWorld(mc.level);
         BlockPos pos = hit.getBlockPos();
         if (!mc.level.hasChunkAt(pos)) return false;
         BlockState state = mc.level.getBlockState(pos);
         if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) return false;
         Face face = face(mc, hit, state);
-        if (face == null || face.axis != 1 || face.sign <= 0) return false;
+        if (face == null) return false;
 
-        double centerU = face.u + offsetWorldX;
-        double centerV = face.v + offsetWorldZ;
-        double extentU = (Math.abs(Math.cos(worldAngle)) * length + Math.abs(Math.sin(worldAngle)) * width) * .5;
-        double extentV = (Math.abs(Math.sin(worldAngle)) * length + Math.abs(Math.cos(worldAngle)) * width) * .5;
-        int sky = mc.level.getBrightness(LightLayer.SKY, pos.above());
-        int block = mc.level.getBrightness(LightLayer.BLOCK, pos.above());
-        int light = Math.max(block, (int) (sky * (1 - mc.level.getSkyDarken() / 15.0)));
-        int shade = Math.max(45, (int) (255 * Math.min(1, .18 + light / 18.0)));
+        double centerU = face.u + offsetU;
+        double centerV = face.v + offsetV;
+        double extentU = (Math.abs(Math.cos(localAngle)) * length + Math.abs(Math.sin(localAngle)) * width) * .5;
+        double extentV = (Math.abs(Math.sin(localAngle)) * length + Math.abs(Math.cos(localAngle)) * width) * .5;
+        int shade;
+        if (shadeOverride >= 0) {
+            shade = Math.max(0, Math.min(255, shadeOverride));
+        } else {
+            int sky = mc.level.getBrightness(LightLayer.SKY, pos.relative(hit.getDirection()));
+            int block = mc.level.getBrightness(LightLayer.BLOCK, pos.relative(hit.getDirection()));
+            int light = Math.max(block, (int) (sky * (1 - mc.level.getSkyDarken() / 15.0)));
+            shade = Math.max(45, (int) (255 * Math.min(1, .18 + light / 18.0)));
+        }
         int seed = (sequence * 73) & 255;
         long born = mc.level.getGameTime();
         int fragments = 0;
 
         for (int du = (int) Math.floor(centerU - extentU); du <= (int) Math.floor(centerU + extentU); du++) {
             for (int dv = (int) Math.floor(centerV - extentV); dv <= (int) Math.floor(centerV + extentV); dv++) {
-                BlockPos target = pos.offset(du, 0, dv);
+                BlockPos target = pos.offset(face.axis == 0 ? 0 : du, face.axis == 1 ? 0 : dv,
+                        face.axis == 0 ? du : face.axis == 1 ? dv : 0);
                 if (!mc.level.hasChunkAt(target)) continue;
                 BlockState targetState = mc.level.getBlockState(target);
                 if (targetState.isAir() || targetState.getRenderShape() != RenderShape.MODEL) continue;
                 for (AABB box : targetState.getCollisionShape(mc.level, target, CollisionContext.of(mc.player)).toAabbs()) {
-                    if (Math.abs(box.maxY - face.plane) > 1e-5) continue;
-                    float[] vertices = KnifeMarkGeometry.clippedSlash(1, 1, box.maxY,
+                    double plane = face.axis == 0 ? (face.sign > 0 ? box.maxX : box.minX)
+                            : face.axis == 1 ? (face.sign > 0 ? box.maxY : box.minY)
+                            : (face.sign > 0 ? box.maxZ : box.minZ);
+                    if (Math.abs(plane - face.plane) > 1e-5) continue;
+                    float[] vertices = KnifeMarkGeometry.clippedSlash(face.axis, face.sign, plane,
                             centerU - du, centerV - dv,
-                            box.minX, box.minZ, box.maxX, box.maxZ,
-                            worldAngle, length, width);
+                            face.axis == 0 ? box.minZ : box.minX, face.axis == 1 ? box.minZ : box.minY,
+                            face.axis == 0 ? box.maxZ : box.maxX, face.axis == 1 ? box.maxZ : box.maxY,
+                            localAngle, length, width);
                     if (vertices.length == 0) continue;
                     if (MARKS.size() == MAX_MARKS) MARKS.remove(0);
                     MARKS.add(new Mark(target.immutable(), targetState, born, vertices, seed, shade, style));
@@ -391,6 +470,7 @@ public final class KnifeMarks {
             RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(PROJECTION, sorting);
             MarkRenderType.TYPE.setupRenderState();
+            if (shader.GAME_TIME != null) shader.GAME_TIME.set(RenderSystem.getShaderGameTime());
             BufferUploader.drawWithShader(built);
         } finally {
             MarkRenderType.TYPE.clearRenderState();

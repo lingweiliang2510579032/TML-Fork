@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -31,10 +32,16 @@ public final class MeleeSkillVfxRenderer {
 
     private static final class ActiveBurst {
         final double x, y, z;
+        final double surfX, surfY, surfZ;
+        final int surfaceFace;
         final float yawRad;
         final boolean hasGround;
         final float maxRadius;
         final float crackRadius;
+        final float slashLength;
+        final float slashWidth;
+        final boolean legacyRing;
+        final boolean voidRift;
         final float r1, g1, b1;
         final float r2, g2, b2;
         final long startMs;
@@ -44,8 +51,11 @@ public final class MeleeSkillVfxRenderer {
         final ResourceLocation burstTex;
         final ResourceLocation lightTex;
 
-        ActiveBurst(double x, double y, double z, float yawRad, boolean hasGround,
+        ActiveBurst(double x, double y, double z,
+                    double surfX, double surfY, double surfZ, int surfaceFace,
+                    float yawRad,
                     float maxRadius, float crackRadius,
+                    float slashLength, float slashWidth, String impactStyle,
                     float r1, float g1, float b1,
                     float r2, float g2, float b2,
                     int durationTicks, int fissureTicks, boolean forwardWave,
@@ -54,10 +64,18 @@ public final class MeleeSkillVfxRenderer {
             this.x = x;
             this.y = y;
             this.z = z;
+            this.surfX = surfX;
+            this.surfY = surfY;
+            this.surfZ = surfZ;
+            this.surfaceFace = surfaceFace;
             this.yawRad = yawRad;
-            this.hasGround = hasGround;
+            this.hasGround = surfaceFace == Direction.UP.get3DDataValue();
             this.maxRadius = Math.max(1.5f, maxRadius);
             this.crackRadius = Math.max(0.5f, crackRadius);
+            this.slashLength = Math.max(0.5f, slashLength);
+            this.slashWidth = Math.max(0.1f, slashWidth);
+            this.voidRift = "void_rift".equalsIgnoreCase(impactStyle);
+            this.legacyRing = "radial_ring".equalsIgnoreCase(impactStyle);
             this.r1 = r1; this.g1 = g1; this.b1 = b1;
             this.r2 = r2; this.g2 = g2; this.b2 = b2;
             this.startMs = System.currentTimeMillis();
@@ -77,15 +95,19 @@ public final class MeleeSkillVfxRenderer {
 
     private MeleeSkillVfxRenderer() {}
 
-    public static synchronized void spawnBurst(double x, double y, double z, float yawRad, boolean hasGround,
+    public static synchronized void spawnBurst(double x, double y, double z,
+                                               double surfX, double surfY, double surfZ, int surfaceFace,
+                                               float yawRad,
                                                float maxRadius, float crackRadius,
+                                               float slashLength, float slashWidth, String impactStyle,
                                                float r1, float g1, float b1,
                                                float r2, float g2, float b2,
                                                int durationTicks, int fissureTicks, boolean forwardWave,
                                                @Nullable ResourceLocation burstTex,
                                                @Nullable ResourceLocation lightTex) {
         if (BURSTS.size() >= 16) BURSTS.remove(0);
-        BURSTS.add(new ActiveBurst(x, y, z, yawRad, hasGround, maxRadius, crackRadius,
+        BURSTS.add(new ActiveBurst(x, y, z, surfX, surfY, surfZ, surfaceFace, yawRad,
+                maxRadius, crackRadius, slashLength, slashWidth, impactStyle,
                 r1, g1, b1, r2, g2, b2, durationTicks, fissureTicks, forwardWave, burstTex, lightTex));
     }
 
@@ -166,15 +188,26 @@ public final class MeleeSkillVfxRenderer {
                     }
                 }
 
-                // 2. Glowing ground shatter fissures cooling from hot white-gold to electric cyan
-                if (b.hasGround && b.fissureDurationMs > 0L && elapsed < b.fissureDurationMs) {
+                // 2. Ground/wall impact VFX: Void Rift spatial tear & levitating glass shards OR glowing stone fissures
+                if (b.surfaceFace >= 0 && b.fissureDurationMs > 0L && elapsed < b.fissureDurationMs) {
                     float fp = (float) elapsed / (float) b.fissureDurationMs;
                     float fFade = fp < 0.25f ? 1.0f : (float) Math.pow(1.0f - (fp - 0.25f) / 0.75f, 1.35);
                     if (fFade > 0.01f) {
-                        RenderSystem.setShaderTexture(0, b.burstTex);
-                        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
-                        drawGroundFissures(bb, m, b, fp, fFade);
-                        tess.end();
+                        if (b.voidRift) {
+                            poseStack.pushPose();
+                            poseStack.translate(b.surfX - b.x, b.surfY - b.y, b.surfZ - b.z);
+                            Matrix4f sm = poseStack.last().pose();
+                            RenderSystem.setShaderTexture(0, WHITE_FALLBACK);
+                            bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+                            drawVoidRiftVfx(bb, sm, b, fp, fFade);
+                            tess.end();
+                            poseStack.popPose();
+                        } else if (b.hasGround) {
+                            RenderSystem.setShaderTexture(0, b.burstTex);
+                            bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+                            drawGroundFissures(bb, m, b, fp, fFade);
+                            tess.end();
+                        }
                     }
                 }
 
@@ -201,6 +234,103 @@ public final class MeleeSkillVfxRenderer {
         }
     }
 
+    private static void drawVoidRiftVfx(BufferBuilder bb, Matrix4f m, ActiveBurst b, float fp, float fade) {
+        if (b.surfaceFace < 0 || b.surfaceFace >= 6) return;
+        Direction d = Direction.from3DDataValue(b.surfaceFace);
+        float nx = d.getStepX(), ny = d.getStepY(), nz = d.getStepZ();
+        float ax, ay, az;
+        float centerAlong;
+        if (d.getAxis() == Direction.Axis.Y) {
+            ax = (float) -Math.sin(b.yawRad);
+            ay = 0f;
+            az = (float) Math.cos(b.yawRad);
+            centerAlong = b.slashLength * 0.14f;
+        } else {
+            ax = 0f;
+            ay = 1f;
+            az = 0f;
+            centerAlong = -0.15f;
+        }
+        float cx = ay * nz - az * ny;
+        float cy = az * nx - ax * nz;
+        float cz = ax * ny - ay * nx;
+        float cLen = (float) Math.hypot(cx, Math.hypot(cy, cz));
+        if (cLen < 1e-4f) return;
+        cx /= cLen; cy /= cLen; cz /= cLen;
+
+        // 1. Blazing spatial tear core seam along the sword cut (hovering slightly off the surface)
+        float halfLen = b.slashLength * 0.46f;
+        float hover = 0.035f;
+        float cR = Math.min(1f, 0.78f + b.r2 * 0.22f);
+        float cG = Math.min(1f, 0.94f + b.g2 * 0.06f);
+        float cB = 1.0f;
+        int iaCore = Math.max(0, Math.min(255, Math.round(fade * 240f)));
+        int irCore = Math.round(cR * 255f), igCore = Math.round(cG * 255f), ibCore = Math.round(cB * 255f);
+        int irEdge = Math.round(b.r1 * 255f), igEdge = Math.round(b.g1 * 255f), ibEdge = Math.round(b.b1 * 255f);
+
+        int segs = 10;
+        for (int i = 0; i < segs; i++) {
+            float u0 = (float) i / segs;
+            float u1 = (float) (i + 1) / segs;
+            float l0 = centerAlong + (u0 - 0.5f) * 2.0f * halfLen;
+            float l1 = centerAlong + (u1 - 0.5f) * 2.0f * halfLen;
+            float tap0 = (float) Math.sin(u0 * Math.PI);
+            float tap1 = (float) Math.sin(u1 * Math.PI);
+            float hw0 = 0.12f * tap0;
+            float hw1 = 0.12f * tap1;
+            float px0 = nx * hover + ax * l0, py0 = ny * hover + ay * l0, pz0 = nz * hover + az * l0;
+            float px1 = nx * hover + ax * l1, py1 = ny * hover + ay * l1, pz1 = nz * hover + az * l1;
+
+            bb.vertex(m, px0 - cx * hw0, py0 - cy * hw0, pz0 - cz * hw0).color(irEdge, igEdge, ibEdge, 0).uv(u0, 0f).endVertex();
+            bb.vertex(m, px0, py0, pz0).color(irCore, igCore, ibCore, iaCore).uv(u0, 0.5f).endVertex();
+            bb.vertex(m, px1, py1, pz1).color(irCore, igCore, ibCore, iaCore).uv(u1, 0.5f).endVertex();
+            bb.vertex(m, px1 - cx * hw1, py1 - cy * hw1, pz1 - cz * hw1).color(irEdge, igEdge, ibEdge, 0).uv(u1, 0f).endVertex();
+
+            bb.vertex(m, px0, py0, pz0).color(irCore, igCore, ibCore, iaCore).uv(u0, 0.5f).endVertex();
+            bb.vertex(m, px0 + cx * hw0, py0 + cy * hw0, pz0 + cz * hw0).color(irEdge, igEdge, ibEdge, 0).uv(u0, 1f).endVertex();
+            bb.vertex(m, px1 + cx * hw1, py1 + cy * hw1, pz1 + cz * hw1).color(irEdge, igEdge, ibEdge, 0).uv(u1, 1f).endVertex();
+            bb.vertex(m, px1, py1, pz1).color(irCore, igCore, ibCore, iaCore).uv(u1, 0.5f).endVertex();
+        }
+
+        // 2. 14 floating crystalline blue spatial-glass shards peeling off both flanks of the cut
+        int shards = 14;
+        float drift = (1.0f - (1.0f - fp) * (1.0f - fp));
+        for (int i = 0; i < shards; i++) {
+            float frac = ((float) i + 0.5f) / shards - 0.5f;
+            float sideSgn = (i & 1) == 0 ? 1.0f : -1.0f;
+            float seedA = (float) Math.sin(i * 19.73 + 4.1);
+            float seedB = (float) Math.cos(i * 31.17 + 1.3);
+            float posAl = centerAlong + frac * (b.slashLength * 0.80f);
+            float baseAc = sideSgn * (0.14f + 0.22f * Math.abs(seedA) + 0.18f * drift);
+            float riseN = 0.045f + (0.14f + 0.14f * Math.abs(seedB)) * drift;
+
+            float sx = nx * riseN + ax * posAl + cx * baseAc;
+            float sy = ny * riseN + ay * posAl + cy * baseAc;
+            float sz = nz * riseN + az * posAl + cz * baseAc;
+
+            float spin = fp * 2.4f * sideSgn + seedA * 2.0f;
+            float cs = (float) Math.cos(spin), sn = (float) Math.sin(spin);
+            float szLong = 0.13f + 0.07f * Math.abs(seedA);
+            float szShort = 0.055f + 0.025f * Math.abs(seedB);
+            float uAx = ax * cs + cx * sn, uAy = ay * cs + cy * sn, uAz = az * cs + cz * sn;
+            float vAx = cx * cs - ax * sn, vAy = cy * cs - ay * sn, vAz = cz * cs - az * sn;
+            float tiltN = 0.03f * seedB;
+
+            int iaS = Math.max(0, Math.min(255, Math.round(fade * 220f)));
+            int rS = Math.round((0.35f + 0.45f * Math.abs(seedA)) * 255f);
+            int gS = Math.round((0.82f + 0.16f * Math.abs(seedB)) * 255f);
+
+            bb.vertex(m, sx + uAx * szLong + nx * tiltN, sy + uAy * szLong + ny * tiltN, sz + uAz * szLong + nz * tiltN)
+                    .color(230, 250, 255, iaS).uv(0.5f, 0f).endVertex();
+            bb.vertex(m, sx + vAx * szShort, sy + vAy * szShort, sz + vAz * szShort)
+                    .color(rS, gS, 255, iaS).uv(1f, 0.5f).endVertex();
+            bb.vertex(m, sx - uAx * szLong - nx * tiltN, sy - uAy * szLong - ny * tiltN, sz - uAz * szLong - nz * tiltN)
+                    .color(rS / 2, gS, 255, iaS / 2).uv(0.5f, 1f).endVertex();
+            bb.vertex(m, sx - vAx * szShort, sy - vAy * szShort, sz - vAz * szShort)
+                    .color(rS, gS, 255, iaS).uv(0f, 0.5f).endVertex();
+        }
+    }
+
     private static void drawGroundFissures(BufferBuilder bb, Matrix4f m, ActiveBurst b, float fp, float fade) {
         float fwdX = (float) -Math.sin(b.yawRad);
         float fwdZ = (float) Math.cos(b.yawRad);
@@ -216,7 +346,44 @@ public final class MeleeSkillVfxRenderer {
         int ib = Math.max(0, Math.min(255, Math.round(bbC * 255f)));
 
         float y = 0.045f;
-        // Central blazing forward cleave fissure + V-flank glowing seams
+        if (!b.legacyRing) {
+            // Single bold cooling cleave seam matching the blade-aligned ground slash
+            float centerShift = b.slashLength * 0.16f;
+            float halfLen = b.slashLength * 0.48f;
+            float sx0 = fwdX * (centerShift - halfLen);
+            float sz0 = fwdZ * (centerShift - halfLen);
+            float sx1 = fwdX * (centerShift + halfLen);
+            float sz1 = fwdZ * (centerShift + halfLen);
+            drawGroundCrackLine(bb, m, y + 0.004f, sx0, sz0, sx1, sz1,
+                    Math.max(0.08f, b.slashWidth * 0.30f), Math.max(0.04f, b.slashWidth * 0.12f),
+                    ir, ig, ib, ia);
+
+            // Brief impact pit glow + cohesive radial cooling fracture lines matching crater geometry
+            double[] rayOffsets = {0.36, 0.78, 1.24, 1.82, 2.52, -0.39, -0.92, -1.48, -2.26};
+            double cleaveWorldAng = Math.atan2(fwdZ, fwdX);
+            for (int i = 0; i < rayOffsets.length; i++) {
+                double baseAng = cleaveWorldAng + rayOffsets[i];
+                float len = b.crackRadius * (0.64f + 0.26f * (0.5f + 0.5f * (float) Math.sin(i * 19.31 + 51.83)));
+                float px0 = 0f, pz0 = 0f;
+                int segs = 3;
+                for (int seg = 1; seg <= segs; seg++) {
+                    float t = (float) seg / segs;
+                    double jit = baseAng + ((seg & 1) == 1 ? 0.10 : -0.10) * ((i & 1) == 0 ? 1.0 : -1.0);
+                    float rDist = len * t;
+                    float px1 = (float) Math.cos(jit) * rDist;
+                    float pz1 = (float) Math.sin(jit) * rDist;
+                    float w0 = 0.095f * (1.0f - (t - 0.33f) * 0.72f);
+                    float w1 = 0.095f * (1.0f - t * 0.85f);
+                    drawGroundCrackLine(bb, m, y + 0.0015f * seg, px0, pz0, px1, pz1,
+                            Math.max(0.02f, w0), Math.max(0.012f, w1), ir, ig, ib, (ia * (4 - seg)) / 4);
+                    px0 = px1;
+                    pz0 = pz1;
+                }
+            }
+            return;
+        }
+
+        // Legacy V-flank + radial ring fissures
         float mainLen = b.crackRadius * 1.25f;
         drawGroundCrackLine(bb, m, y, -fwdX * 0.35f, -fwdZ * 0.35f,
                 fwdX * mainLen, fwdZ * mainLen, 0.24f, 0.08f, ir, ig, ib, ia);
@@ -229,7 +396,6 @@ public final class MeleeSkillVfxRenderer {
                     fx * (b.crackRadius * 0.88f), fz * (b.crackRadius * 0.88f), 0.14f, 0.04f, ir, ig, ib, (ia * 4) / 5);
         }
 
-        // 8 segmented zigzag radial glow fissures around crater center
         int rays = 8;
         for (int i = 0; i < rays; i++) {
             double baseAng = (2.0 * Math.PI * i) / rays + Math.sin(i * 2.39996) * 0.22;

@@ -41,16 +41,21 @@ public final class MeleeSkillNetwork {
     }
 
     public static void sendBurstNearby(ServerLevel level, ServerPlayer attacker, ResourceLocation weaponId,
-                                       Vec3 pos, float yawRad, boolean hasGround, MeleeSkillRegistry.SkillSpec spec) {
+                                       Vec3 pos, Vec3 surfPos, int surfaceFace, float yawRad,
+                                       MeleeSkillRegistry.SkillSpec spec) {
         if (channel == null || level == null || attacker == null || weaponId == null || spec == null) return;
+        String style = spec.vfx.groundImpactStyle != null ? spec.vfx.groundImpactStyle : "cleave_crater";
         SkillBurstS2CPacket pkt = new SkillBurstS2CPacket(
                 attacker.getId(), weaponId, pos.x, pos.y, pos.z,
-                yawRad, hasGround,
+                surfPos.x, surfPos.y, surfPos.z, surfaceFace,
+                yawRad,
                 spec.vfx.ringRadius,
                 spec.vfx.ringColor[0], spec.vfx.ringColor[1], spec.vfx.ringColor[2],
                 spec.vfx.coreColor[0], spec.vfx.coreColor[1], spec.vfx.coreColor[2],
                 spec.vfx.durationTicks,
                 spec.vfx.groundCrackRadius, spec.vfx.groundCrackCount,
+                spec.vfx.groundSlashLength, spec.vfx.groundSlashWidth,
+                style,
                 spec.vfx.fissureDurationTicks, spec.vfx.forwardWave
         );
         for (ServerPlayer viewer : level.players()) {
@@ -98,30 +103,41 @@ public final class MeleeSkillNetwork {
         public final int entityId;
         public final ResourceLocation weaponId;
         public final double x, y, z;
+        public final double surfX, surfY, surfZ;
+        public final int surfaceFace;
         public final float yawRad;
-        public final boolean hasGround;
         public final float radius;
         public final float r1, g1, b1;
         public final float r2, g2, b2;
         public final int durationTicks;
         public final float crackRadius;
         public final int crackCount;
+        public final float slashLength;
+        public final float slashWidth;
+        public final String impactStyle;
         public final int fissureTicks;
         public final boolean forwardWave;
 
         public SkillBurstS2CPacket(int entityId, ResourceLocation weaponId,
-                                   double x, double y, double z, float yawRad, boolean hasGround,
+                                   double x, double y, double z,
+                                   double surfX, double surfY, double surfZ, int surfaceFace,
+                                   float yawRad,
                                    float radius,
                                    float r1, float g1, float b1,
                                    float r2, float g2, float b2, int durationTicks,
-                                   float crackRadius, int crackCount, int fissureTicks, boolean forwardWave) {
+                                   float crackRadius, int crackCount,
+                                   float slashLength, float slashWidth, String impactStyle,
+                                   int fissureTicks, boolean forwardWave) {
             this.entityId = entityId;
             this.weaponId = weaponId;
             this.x = x;
             this.y = y;
             this.z = z;
+            this.surfX = surfX;
+            this.surfY = surfY;
+            this.surfZ = surfZ;
+            this.surfaceFace = surfaceFace;
             this.yawRad = yawRad;
-            this.hasGround = hasGround;
             this.radius = radius;
             this.r1 = r1;
             this.g1 = g1;
@@ -132,6 +148,9 @@ public final class MeleeSkillNetwork {
             this.durationTicks = durationTicks;
             this.crackRadius = crackRadius;
             this.crackCount = crackCount;
+            this.slashLength = slashLength;
+            this.slashWidth = slashWidth;
+            this.impactStyle = impactStyle != null ? impactStyle : "cleave_crater";
             this.fissureTicks = fissureTicks;
             this.forwardWave = forwardWave;
         }
@@ -142,8 +161,11 @@ public final class MeleeSkillNetwork {
             buf.writeDouble(msg.x);
             buf.writeDouble(msg.y);
             buf.writeDouble(msg.z);
+            buf.writeDouble(msg.surfX);
+            buf.writeDouble(msg.surfY);
+            buf.writeDouble(msg.surfZ);
+            buf.writeByte(msg.surfaceFace);
             buf.writeFloat(msg.yawRad);
-            buf.writeBoolean(msg.hasGround);
             buf.writeFloat(msg.radius);
             buf.writeFloat(msg.r1);
             buf.writeFloat(msg.g1);
@@ -154,6 +176,9 @@ public final class MeleeSkillNetwork {
             buf.writeVarInt(msg.durationTicks);
             buf.writeFloat(msg.crackRadius);
             buf.writeVarInt(msg.crackCount);
+            buf.writeFloat(msg.slashLength);
+            buf.writeFloat(msg.slashWidth);
+            buf.writeUtf(msg.impactStyle, 32);
             buf.writeVarInt(msg.fissureTicks);
             buf.writeBoolean(msg.forwardWave);
         }
@@ -163,12 +188,16 @@ public final class MeleeSkillNetwork {
                     buf.readVarInt(),
                     buf.readResourceLocation(),
                     buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                    buf.readFloat(), buf.readBoolean(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readByte(),
+                    buf.readFloat(),
                     buf.readFloat(),
                     buf.readFloat(), buf.readFloat(), buf.readFloat(),
                     buf.readFloat(), buf.readFloat(), buf.readFloat(),
                     buf.readVarInt(),
-                    buf.readFloat(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()
+                    buf.readFloat(), buf.readVarInt(),
+                    buf.readFloat(), buf.readFloat(), buf.readUtf(32),
+                    buf.readVarInt(), buf.readBoolean()
             );
         }
 

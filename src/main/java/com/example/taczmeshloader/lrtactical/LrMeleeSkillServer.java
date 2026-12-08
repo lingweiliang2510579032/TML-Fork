@@ -3,6 +3,7 @@ package com.example.taczmeshloader.lrtactical;
 import me.xjqsh.lrtactical.api.item.IMeleeWeapon;
 import me.xjqsh.lrtactical.api.melee.MeleeAction;
 import me.xjqsh.lrtactical.capability.CombatProperties;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -291,16 +292,49 @@ public final class LrMeleeSkillServer {
         double ix = player.getX() + fwdX * spec.vfx.impactForwardOffset;
         double iz = player.getZ() + fwdZ * spec.vfx.impactForwardOffset;
 
-        BlockHitResult groundHit = level.clip(new ClipContext(
-                new Vec3(ix, player.getY() + 1.2, iz),
-                new Vec3(ix, player.getY() - 4.5, iz),
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        double wallReach = Math.max(4.6, spec.vfx.impactForwardOffset + 2.6);
+        BlockHitResult lookHit = level.clip(new ClipContext(
+                eye, eye.add(look.scale(wallReach)),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        boolean hasGround = groundHit.getType() == HitResult.Type.BLOCK && !groundHit.isInside();
-        double iy = hasGround ? groundHit.getLocation().y : (player.getY() + 0.2);
-        BlockState groundState = hasGround ? level.getBlockState(groundHit.getBlockPos()) : null;
 
+        int surfaceFace;
+        Vec3 surfPos;
+        Vec3 impactCenter;
+        BlockState groundState;
+
+        if (lookHit.getType() == HitResult.Type.BLOCK && !lookHit.isInside()) {
+            Direction d = lookHit.getDirection();
+            surfaceFace = d.get3DDataValue();
+            surfPos = lookHit.getLocation();
+            groundState = level.getBlockState(lookHit.getBlockPos());
+            impactCenter = d.getAxis() == Direction.Axis.Y
+                    ? surfPos
+                    : surfPos.add(d.getStepX() * 0.35, d.getStepY() * 0.35, d.getStepZ() * 0.35);
+        } else {
+            BlockHitResult groundHit = level.clip(new ClipContext(
+                    new Vec3(ix, player.getY() + 1.2, iz),
+                    new Vec3(ix, player.getY() - 4.5, iz),
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            boolean hasGround = groundHit.getType() == HitResult.Type.BLOCK && !groundHit.isInside();
+            if (hasGround) {
+                surfaceFace = Direction.UP.get3DDataValue();
+                surfPos = groundHit.getLocation();
+                impactCenter = surfPos;
+                groundState = level.getBlockState(groundHit.getBlockPos());
+            } else {
+                surfaceFace = -1;
+                surfPos = new Vec3(ix, player.getY() + 0.2, iz);
+                impactCenter = surfPos;
+                groundState = null;
+            }
+        }
+
+        ix = impactCenter.x;
+        double iy = impactCenter.y;
+        iz = impactCenter.z;
         Vec3 playerPos = player.position();
-        Vec3 impactCenter = new Vec3(ix, iy, iz);
         AABB box = new AABB(ix - radius, iy - 3.5, iz - radius, ix + radius, iy + Math.max(3.5, radius * 0.65), iz + radius)
                 .minmax(player.getBoundingBox().inflate(radius * 0.75, 3.0, radius * 0.75));
         List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, box);
@@ -350,20 +384,33 @@ public final class LrMeleeSkillServer {
             player.heal(Math.min(spec.aoeMaxHeal, hitCount * spec.aoeHealPerHit));
         }
 
-        if (groundState != null && !groundState.isAir()) {
-            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, groundState),
-                    ix, iy + 0.12, iz, 42, 1.2, 0.5, 1.2, 0.28);
+        if ("void_rift".equalsIgnoreCase(spec.vfx.groundImpactStyle)) {
+            boolean wall = surfaceFace >= 0 && Direction.from3DDataValue(surfaceFace).getAxis() != Direction.Axis.Y;
+            double spreadY = wall ? 1.35 : 0.35;
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, surfPos.x, surfPos.y + (wall ? 0.0 : 0.22), surfPos.z,
+                    40, wall ? 0.55 : 1.25, spreadY, wall ? 0.55 : 1.25, 0.22);
+            level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, surfPos.x, surfPos.y + (wall ? 0.0 : 0.18), surfPos.z,
+                    26, wall ? 0.45 : 1.15, wall ? 1.10 : 0.22, wall ? 0.45 : 1.15, 0.09);
+            level.sendParticles(ParticleTypes.END_ROD, surfPos.x, surfPos.y + (wall ? 0.0 : 0.25), surfPos.z,
+                    16, wall ? 0.40 : 1.00, wall ? 1.05 : 0.30, wall ? 0.40 : 1.00, 0.06);
+            level.sendParticles(ParticleTypes.PORTAL, surfPos.x, surfPos.y + (wall ? 0.0 : 0.15), surfPos.z,
+                    24, wall ? 0.50 : 1.10, wall ? 1.10 : 0.25, wall ? 0.50 : 1.10, 0.35);
+        } else {
+            if (groundState != null && !groundState.isAir()) {
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, groundState),
+                        ix, iy + 0.12, iz, 42, 1.2, 0.5, 1.2, 0.28);
+            }
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, ix, iy + 0.25, iz, 36, 1.35, 0.45, 1.35, 0.24);
+            level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, ix, iy + 0.22, iz, 20, 1.15, 0.25, 1.15, 0.10);
+            level.sendParticles(ParticleTypes.EXPLOSION, ix, iy + 0.35, iz, 1, 0.0, 0.0, 0.0, 0.0);
         }
-        level.sendParticles(ParticleTypes.ELECTRIC_SPARK, ix, iy + 0.25, iz, 36, 1.35, 0.45, 1.35, 0.24);
-        level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, ix, iy + 0.22, iz, 20, 1.15, 0.25, 1.15, 0.10);
-        level.sendParticles(ParticleTypes.EXPLOSION, ix, iy + 0.35, iz, 1, 0.0, 0.0, 0.0, 0.0);
 
         if (spec.sound != null) {
             level.playSound(player, ix, iy, iz,
                     SoundEvent.createVariableRangeEvent(spec.sound), SoundSource.PLAYERS, 1.35f, 1.0f);
         }
 
-        MeleeSkillNetwork.sendBurstNearby(level, player, burst.weaponId, impactCenter, yawRad, hasGround, spec);
+        MeleeSkillNetwork.sendBurstNearby(level, player, burst.weaponId, impactCenter, surfPos, surfaceFace, yawRad, spec);
     }
 
     @SubscribeEvent

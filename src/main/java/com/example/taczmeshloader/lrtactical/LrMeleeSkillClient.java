@@ -28,6 +28,8 @@ public final class LrMeleeSkillClient {
     private static float prevSmoothedEnergy = 0f;
     private static ResourceLocation trackedWeaponId = null;
     private static long readyPulseStartMs = 0L;
+    private static ResourceLocation suppressNormalHeavyWeapon = null;
+    private static long suppressNormalHeavyUntilMs = 0L;
 
     private LrMeleeSkillClient() {}
 
@@ -46,16 +48,20 @@ public final class LrMeleeSkillClient {
         ResourceLocation lightTex = spec != null ? spec.vfx.lightningTexture : null;
 
         MeleeSkillVfxRenderer.spawnBurst(
-                pkt.x, pkt.y, pkt.z, pkt.yawRad, pkt.hasGround,
-                pkt.radius, pkt.crackRadius,
+                pkt.x, pkt.y, pkt.z,
+                pkt.surfX, pkt.surfY, pkt.surfZ, pkt.surfaceFace,
+                pkt.yawRad,
+                pkt.radius, pkt.crackRadius, pkt.slashLength, pkt.slashWidth, pkt.impactStyle,
                 pkt.r1, pkt.g1, pkt.b1,
                 pkt.r2, pkt.g2, pkt.b2,
                 pkt.durationTicks, pkt.fissureTicks, pkt.forwardWave,
                 burstTex, lightTex
         );
 
-        if (pkt.hasGround && pkt.crackRadius > 0.2f && pkt.crackCount > 0) {
-            KnifeMarks.emitGroundShatter(pkt.x, pkt.y, pkt.z, pkt.yawRad, pkt.crackRadius, pkt.crackCount);
+        if (pkt.surfaceFace >= 0 && (pkt.crackRadius > 0.2f || pkt.slashLength > 0.2f)) {
+            KnifeMarks.emitSurfaceImpact(pkt.surfX, pkt.surfY, pkt.surfZ, pkt.surfaceFace, pkt.yawRad,
+                    pkt.crackRadius, pkt.crackCount,
+                    pkt.slashLength, pkt.slashWidth, pkt.impactStyle);
         }
 
         Minecraft mc = Minecraft.getInstance();
@@ -83,9 +89,17 @@ public final class LrMeleeSkillClient {
             ENERGY_BY_ID.put(id, 0f);
             smoothedEnergy = 0f;
             prevSmoothedEnergy = 0f;
+            suppressNormalHeavyWeapon = id;
+            suppressNormalHeavyUntilMs = System.currentTimeMillis() + Math.max(400L, (spec.triggerDelayTicks + 8L) * 50L);
             return "attack_booming";
         }
         return originalAnim;
+    }
+
+    public static boolean shouldSuppressNormalHeavyMark(ResourceLocation weaponId) {
+        return weaponId != null
+                && weaponId.equals(suppressNormalHeavyWeapon)
+                && System.currentTimeMillis() <= suppressNormalHeavyUntilMs;
     }
 
     public static float readAuthoritativeEnergy(ItemStack stack, ResourceLocation id, MeleeSkillRegistry.SkillSpec spec) {
@@ -121,6 +135,8 @@ public final class LrMeleeSkillClient {
             trackedWeaponId = null;
             smoothedEnergy = 0f;
             prevSmoothedEnergy = 0f;
+            suppressNormalHeavyWeapon = null;
+            suppressNormalHeavyUntilMs = 0L;
             return;
         }
         ItemStack stack = player.getMainHandItem();
