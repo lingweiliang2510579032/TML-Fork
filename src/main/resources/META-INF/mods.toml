@@ -6,7 +6,7 @@ mixinConfigs="taczmeshloader.mixins.json"
 
 [[mods]]
 modId="taczmeshloader"
-version="0.1.33"
+version="0.1.34"
 displayName="TML-Fork"
 authors="VellEagle（原作者）、雨夜（TML-Fork）"
 displayURL="https://github.com/lingweiliang2510579032/TML-Fork"
@@ -32,7 +32,7 @@ https://github.com/lingweiliang2510579032/TML-Fork
 【扩展说明】
 在原版Meshy网格加载基础上，扩展了皮肤系统、
 数据驱动粒子/光束/网格特效、泛光与材质渲染、
-终结特效与击杀图标及双持原生动画支持、全武器挂饰/玩偶与游戏内 3D 挂件编辑器、数据驱动近战形态切换与技能支持。
+终结特效与击杀图标、双持原生动画、全武器挂饰/玩偶与游戏内 3D 挂件编辑器、数据驱动近战形态切换与技能支持。
 
 '''
 

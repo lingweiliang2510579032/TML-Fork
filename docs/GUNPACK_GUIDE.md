@@ -28,7 +28,7 @@
 | Minecraft | `1.20.1` | 仅支持 1.20.1 |
 | Forge | `47.x`（建议 `47.4.10` 或以上） | 常规 Forge 客户端与服务端 |
 | **TaCZ（永恒枪械工坊：零）** | `1.1.7` ~ `1.2.0-hotfix` | 推荐使用 `1.2.0-hotfix`；不兼容 `1.1.6` 及更早版本 |
-| **TML-Fork** | `0.1.30` | 需安装经过重混淆构建的正式 `.jar` 产物 |
+| **TML-Fork** | `0.1.34` | 需安装经过重混淆构建的正式 `.jar` 产物（通用挂件与 3D 编辑器完整特性需 `0.1.33+`，推荐 `0.1.34`） |
 | LRTactical（可选） | `0.4.3` ~ `0.4.4` | 仅当制作近战武器或投掷物网格扩展包时需要 |
 | Oculus 光影（可选） | `1.8.0` 及兼容版本 | 用于开启光影及 labPBR 质感 |
 
@@ -483,7 +483,7 @@ blender -b <你的工程.blend> -P tools/blender_export_polymesh.py -- \
 
 | 骨骼名特征 | 生效效果 |
 |---|---|
-| 名称包含 `translucent`（不区分大小写） | 走半透明渲染通道（适合玻璃、全息镜片、能量罩等带半透明 Alpha 的部件） |
+| 名称包含 `translucent`（不区分大小写） | 走半透明渲染通道（适合玻璃、全息镜片、能量罩等带半透明 Alpha 的部件；在武器挂饰与玩偶模型上会自动启用双面半透明无背面剔除渲染） |
 | 名称以 `_illuminated` 结尾 | 强制满亮度渲染（不受环境明暗影响，该标志会继承给子骨骼） |
 | `ocular` / `ocular_sight` / `ocular_scope` | 瞄具镜片模板区域（由 TaCZ 瞄具通道控制） |
 | `ocular_ring` | 瞄具外圈区域 |
@@ -928,9 +928,17 @@ TML-Fork 内置完整的武器皮肤系统，支持在 **TaCZ 改装界面（默
 
 这三套外观系统同样接入了 TaCZ 的 **`Z` 键改装界面** 与 **配件工作台页签**，并且全部与枪包解耦，可以跨武器自由搭配。
 
-### 7.1 武器挂饰（Charm）
+### 7.1 武器挂饰与可动玩偶（Charm / Doll）
 
-#### 第一步：在枪械 `_geo.json` 的 `extras` 中声明挂饰挂点
+从 **TML-Fork `0.1.33` / `0.1.34`** 起，挂件系统已升级为**全武器通用挂载**与**游戏内实时 3D 编辑**，无需为每把枪逐一补写挂点即可直接使用，同时支持挂坠（`pendant`）与可动玩偶（`doll`）两种挂载模式。
+
+#### 1) 全武器通用挂载与防悬空骨骼解析
+
+- **默认全武器支持**：绝大多数 TaCZ 与 LRTactical 武器（含第三人称/第一人称模型）在改装界面（按 `Z`）都会自动显示挂件槽位，提供「**选挂件**」与「**调位置**」按钮。
+- **防悬空骨骼层级追踪（`0.1.34`）**：若武器未显式配置挂点，TML 会按父子骨骼层级跳过静止的 `root`/辅助定位骨，优先解析会随换弹、拉栓等动作一起运动的枪身主骨，避免换弹或动作期间挂件悬空在原地。
+- **可选：在枪械 `_geo.json` 的 `extras` 中显式指定或关闭挂点**：
+  - 既可以单独声明 `charm_socket`（挂坠挂点）与 `doll_socket`（玩偶挂点），也可以对不同皮肤配置 `skin_overrides`；
+  - 若某把特殊武器不希望出现挂件槽位，可设置 `"charm_socket": { "disabled": true }` 显式关闭。
 
 ```json
 "extras": {
@@ -947,40 +955,176 @@ TML-Fork 内置完整的武器皮肤系统，支持在 **TaCZ 改装界面（默
         "scale": 1.1
       }
     }
+  },
+  "doll_socket": {
+    "bone": "gun",
+    "offset": [0.06, -0.12, 0.0],
+    "rotation_deg": [0.0, 0.0, 0.0],
+    "scale": 1.0
   }
 }
 ```
 
-只要枪械配置了 `charm_socket`，按 `Z` 改装时就会自动出现挂饰槽位。
+#### 2) 独立挂件 / 玩偶包标准目录结构
 
-#### 第二步：创建挂饰定义文件 `assets/mypack/tml/charms/lucky_star.json`
+挂件/玩偶可以作为独立扩展包发布（放在游戏 `tacz/` 目录下），也可以并入现有枪包中：
+
+```text
+my_charm_pack/
+├── gunpack.meta.json
+├── assets/
+│   └── mypack/
+│       ├── gunpack_info.json
+│       ├── lang/
+│       │   ├── zh_cn.json
+│       │   └── en_us.json
+│       ├── tml/
+│       │   └── charms/
+│       │       ├── lucky_star.json          # 挂坠定义
+│       │       └── mascot_doll.json         # 玩偶定义
+│       ├── geo/
+│       │   └── charm/
+│       │       ├── lucky_star.geo.json
+│       │       └── mascot_doll.geo.json
+│       ├── animations/
+│       │   └── charm/
+│       │       └── mascot_doll.animation.json
+│       └── textures/
+│           ├── pack.png
+│           └── charm/
+│               ├── lucky_star.png
+│               ├── lucky_star_e.png         # 可选：自发光贴图
+│               ├── lucky_star_icon.png      # 推荐 128×128 槽位图标
+│               ├── mascot_doll.png
+│               └── mascot_doll_icon.png
+└── data/
+    └── mypack/
+        └── recipes/
+            └── charm/
+                ├── lucky_star.json          # 生存模式合成配方
+                └── mascot_doll.json
+```
+
+#### 3) 模型朝向、UV、贴图与双面半透明子骨制作规范
+
+1. **挂件坐标朝向约定**：
+   - 将挂件/玩偶的**插销/连杆背侧朝 `-X`**（贴近并插入枪壁侧），**正面朝 `+X`**（朝向第一人称玩家外侧视角），**上方朝 `+Y`**。
+   - 若导出的原始模型正面原本朝 `+Z`，可统一绕 Y 轴旋转 `-90°`：`x' = -z, y' = y, z' = x`（对几何顶点、法线、骨骼 `pivot` 与旋转动画四元数共轭同步换算）。
+2. **UV 与透明贴图避坑**：
+   - 遵循 Bedrock `FLIP_UV_V` 约定（`v = 1.0 - v`）；遇到超越 `[0, 1]` 边界的平铺纹理时，应按标准重复平铺（`u - floor(u)`）规范化，切勿错误镜像折叠或让单张三角面跨接缝撕裂。
+   - 非透明实体材质务必保持 `Alpha = 255`；若对贴图缩放，需分离处理 RGB 与 Alpha 通道（避免透明边缘 `A = 0` 的像素把相邻有效 RGB 染黑导致模型出现黑块/空洞）。
+3. **玻璃、水球、亚克力外壳、全息屏幕（双面半透明子骨）**：
+   - 将所有半透明面片从实体主骨中拆出为独立子骨骼，命名为 **`<父骨名>_translucent`**（挂在对应 `<父骨名>` 下，继承父骨的 `pivot` 与骨骼动画）。
+   - TML-Fork `0.1.34` 在渲染挂件时会自动对名称包含 `translucent` 的骨骼走**双面半透明无背面剔除通道（`translucentNoCull`）**，避免从侧面或内侧观看时出现单面消失或发黑穿帮。
+
+#### 4) 创建挂件 / 玩偶定义文件（`assets/<ns>/tml/charms/<id>.json`）
+
+- **示例 A：带物理摆动与防穿模约束的挂坠（`lucky_star.json`）**
 
 ```json
 {
   "display_name_key": "charm.mypack.lucky_star.name",
+  "mount_type": "pendant",
+  "category": "mypack",
   "icon": "mypack:textures/charm/lucky_star_icon.png",
-  "model": "mypack:geo_models/charm/lucky_star_geo.json",
+  "model": "mypack:geo/charm/lucky_star.geo.json",
   "texture": "mypack:textures/charm/lucky_star.png",
-  "emissive_texture": "mypack:textures/charm/lucky_star_emissive.png",
+  "emissive_texture": "mypack:textures/charm/lucky_star_e.png",
   "scale": 1.0,
+  "hide_in_ads": false,
   "spring_chain": {
     "root_bone": "charm_root",
     "bones": ["charm_link", "charm_body"],
     "gravity": -14.0,
     "stiffness": 42.0,
     "damping": 7.5,
-    "cone_limit_deg": 25.0,
+    "cone_limit_deg": 12.0,
     "parent_velocity_scale": 1.0,
-    "reset_distance": 2.0
+    "reset_distance": 2.0,
+    "planar_limit": true,
+    "planar_normal": [1.0, 0.0, 0.0],
+    "planar_offset": -0.02
+  },
+  "compatible_tags": []
+}
+```
+
+- **示例 B：带多段动画与自发光的可动玩偶（`mascot_doll.json`）**
+
+```json
+{
+  "display_name_key": "charm.mypack.mascot_doll.name",
+  "mount_type": "doll",
+  "category": "mypack",
+  "icon": "mypack:textures/charm/mascot_doll_icon.png",
+  "model": "mypack:geo/charm/mascot_doll.geo.json",
+  "texture": "mypack:textures/charm/mascot_doll.png",
+  "emissive_texture": "mypack:textures/charm/mascot_doll_e.png",
+  "animation": "mypack:animations/charm/mascot_doll.animation.json",
+  "idle_animation": "idle",
+  "fire_animation": "fire",
+  "reload_animation": "reload",
+  "inspect_animation": "inspect",
+  "draw_animation": "draw",
+  "scale": 1.0,
+  "hide_in_ads": true,
+  "compatible_tags": []
+}
+```
+
+- **常用定义字段速查**：
+
+| 字段 | 说明 |
+|---|---|
+| `display_name_key` | 语言文件显示名键名（如 `"charm.mypack.lucky_star.name"`） |
+| `mount_type` | 挂载类型：`"pendant"`（挂坠，默认）或 `"doll"`（玩偶，优先读 `doll_socket`） |
+| `category` | 图鉴筛选分类标识（默认取命名空间小写，如 `"mypack"`） |
+| `icon` / `model` / `texture` | 槽位图标（推荐 `128×128`）、挂件 `_geo.json`、漫反射贴图路径（写简短文件名时会自动补齐 `textures/`、`geo/`、`animations/` 前缀） |
+| `emissive_texture` | 可选：自发光贴图路径 |
+| `animation` | 可选：Bedrock 骨骼动画 `.animation.json` 路径 |
+| `idle_animation` / `fire_animation` / `reload_animation` / `inspect_animation` / `draw_animation` | 可选：待机、开火、换弹、检视、切枪时在挂件上自动触发的动画剪辑名 |
+| `scale` / `hide_in_ads` / `compatible_tags` | 缩放倍率；开镜时是否自动隐藏；限定武器标签（空数组 `[]` 表示不限制） |
+| `spring_chain` | 弹簧物理链配置：`root_bone`、`bones`、`gravity`、`stiffness`、`damping`、`cone_limit_deg`、`parent_velocity_scale`、`reset_distance`；配合 `planar_limit`（默认开启，`planar_normal: [1, 0, 0]`、`planar_offset: -0.02`）可防止挂件向枪身内部穿模 |
+
+#### 5) 挂饰 / 玩偶生存模式合成配方（`data/<ns>/recipes/charm/<id>.json`）
+
+- 生存模式下打开「选挂件」图鉴界面时，TML 会**自动切换为仅展示玩家背包中持有的挂件/玩偶**；创造模式下可直接浏览与装备全图鉴。
+- 为每个挂件补全 TaCZ 枪械工作台配方即可在生存模式制作获取：
+
+```json
+{
+  "type": "tacz:gun_smith_table_crafting",
+  "materials": [
+    {
+      "item": { "tag": "forge:ingots/iron" },
+      "count": 8
+    },
+    {
+      "item": { "tag": "forge:ingots/gold" },
+      "count": 2
+    }
+  ],
+  "result": {
+    "type": "custom",
+    "group": "taczmeshloader:charm",
+    "item": {
+      "item": "taczmeshloader:weapon_charm",
+      "Count": 1,
+      "nbt": {
+        "CharmId": "mypack:lucky_star"
+      }
+    }
   }
 }
 ```
 
-配置 `spring_chain` 后，挂饰会随跑动、转身和开火后坐力自然物理晃动；不需要物理摆动时可省略 `spring_chain`。
+#### 6) 游戏内 3D 挂件编辑器与一键导出 `charm_socket` JSON
 
-#### 第三步：挂饰工作台配方（可选）
-
-使用物品 `taczmeshloader:weapon_charm`，NBT 为 `{"CharmId": "mypack:lucky_star"}`，`result.group` 填 `"taczmeshloader:charm"`。
+1. **实时交互微调**：在枪械改装界面点击挂件槽位旁的「**调位置**」或图鉴中的「**3D位置编辑器**」，即可直接在游戏内打开 3D 实时视口：
+   - 支持 **自由360°**（左键拖拽旋转、右键拖拽平移、滚轮缩放）与 **实战1P** 视角切换，并可开关 RGB 坐标轴 Gizmo；
+   - 支持循环切换武器真实挂载骨骼、**7 轴滑条与微调**（偏移 X/Y/Z、旋转 X/Y/Z、缩放）、**左右镜像**、**4 档物理模式**（自动/刚性/紧致/标准/宽松）、**开镜隐藏**、以及「试晃物理」「试播动画」实时预览。
+2. **预设记忆与联机同步**：点击「**保存并同步**」后，自定义挂点会自动写入武器 NBT 同步给联机全部玩家，同时自动保存到客户端预设文件 `config/taczmeshloader/charm_presets.json`（按武器、皮肤与挂载类型记忆）。
+3. **创作者一键导出配置**：调好某把枪的最佳默认挂点后，点击编辑器中的「**复制JSON**」，即可将标准的 `"charm_socket"`（或玩偶对应的 `"doll_socket"`）JSON 片段直接复制到剪贴板，粘贴进对应枪械 `_geo.json` 的 `extras` 中即可固化为该枪的出厂默认挂点。
 
 ---
 
@@ -1384,3 +1528,5 @@ python tools/validate_and_pack.py \
 | 枪械或近战武器加载时崩溃 | 混用的 `cubes` 缺少 `"uv"` 字段，或 LRTactical 近战 display 缺少 `"state_machine"` | 给所有保留的占位 cube 补上 `"uv": [0, 0]`；近战 display 补全 `"state_machine"` |
 | 开枪或换弹没有声音 | 音效未转为 `.ogg`，或包根 `tacz_sounds/` 缺少对应文件 | 转换为 Ogg Vorbis 编码并确保 `tacz_sounds/` 与 `assets/<ns>/tacz_sounds/` 两处均有文件 |
 | 切枪或高面数模型掉帧 | 单把枪面数过高（建议常规控制在数万三角面以内），或低配机同时开启多重星流/高密度粒子 | 适度精简不可见的内部面；合理控制发射器 `count` / `rate`；低配端可在设置中关闭星流层 |
+| 换弹或拉栓时武器挂件悬空在原地 | 挂点绑定在了静止的 `root` 等根骨骼上，或使用了旧版未迁移的挂件预设 | 升级至 `TML-Fork 0.1.34+`（会自动按骨骼层级追踪枪身主骨并迁移旧预设），或在 3D 编辑器中改选跟随枪身运动的骨骼 |
+| 挂件的玻璃球/透明外壳缺件、单面消失或发黑 | 半透明面片未单独拆分至 `translucent` 子骨骼，或缩放贴图时损坏了不透明区域 Alpha | 将半透明部件拆分为 `<父骨名>_translucent` 子骨骼以走双面半透明渲染；非镂空材质保持 `Alpha = 255` 且缩放贴图时分离处理 RGB 与 Alpha |

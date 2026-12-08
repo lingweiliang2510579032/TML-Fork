@@ -27,6 +27,7 @@ public record CharmTransform(
         boolean hideInAds
 ) {
     public static final String TAG_GUN_CHARM_TRANSFORM = "TmlCharmTransform";
+    public static final byte NBT_VERSION = 2;
 
     public static final byte PHYS_AUTO = 0;
     public static final byte PHYS_RIGID = 1;
@@ -103,6 +104,7 @@ public record CharmTransform(
     public CompoundTag toNbt() {
         CharmTransform s = sanitize();
         CompoundTag tag = new CompoundTag();
+        tag.putByte("Ver", NBT_VERSION);
         if (!s.bone.isEmpty()) {
             tag.putString("Bone", s.bone);
         }
@@ -123,7 +125,11 @@ public record CharmTransform(
     @Nullable
     public static CharmTransform fromNbt(@Nullable CompoundTag tag) {
         if (tag == null || tag.isEmpty()) return null;
+        int ver = tag.contains("Ver", Tag.TAG_ANY_NUMERIC) ? tag.getInt("Ver") : 1;
         String bone = tag.contains("Bone", Tag.TAG_STRING) ? tag.getString("Bone") : "";
+        if (ver < NBT_VERSION && CharmSocketConfig.isLegacyStationaryBone(bone)) {
+            bone = "";
+        }
         float ox = tag.contains("OX", Tag.TAG_ANY_NUMERIC) ? tag.getFloat("OX") : 0f;
         float oy = tag.contains("OY", Tag.TAG_ANY_NUMERIC) ? tag.getFloat("OY") : 0f;
         float oz = tag.contains("OZ", Tag.TAG_ANY_NUMERIC) ? tag.getFloat("OZ") : 0f;

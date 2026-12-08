@@ -16,8 +16,10 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -69,6 +71,7 @@ public final class CharmEditorSession {
     private static final Object BONE_LOCK = new Object();
     private static final LinkedHashSet<String> observedBonesSet = new LinkedHashSet<>();
     private static volatile List<String> observedBonesList = Collections.emptyList();
+    private static volatile Map<String, String> observedBoneParents = Collections.emptyMap();
     private static volatile WeakReference<Object> lastBonesOwnerRef = new WeakReference<>(null);
     private static volatile int lastBonesCount = -1;
 
@@ -98,7 +101,7 @@ public final class CharmEditorSession {
             baseline = initialTransform.sanitize();
         } else if (defaultSocket != null) {
             baseline = new CharmTransform(
-                    defaultSocket.bone(),
+                    "",
                     defaultSocket.offsetX(),
                     defaultSocket.offsetY(),
                     defaultSocket.offsetZ(),
@@ -135,7 +138,9 @@ public final class CharmEditorSession {
         resolvedDefaultSocket = defaultSocket;
         savedBaseline = baseline;
         liveDraft = baseline;
-        activeResolvedBone = baseline.bone();
+        activeResolvedBone = (baseline.bone().isEmpty() && defaultSocket != null)
+                ? defaultSocket.bone()
+                : baseline.bone();
         viewOrbitMode = true;
         showGizmo = true;
         resetCamera();
@@ -330,6 +335,7 @@ public final class CharmEditorSession {
         synchronized (BONE_LOCK) {
             observedBonesSet.clear();
             observedBonesList = Collections.emptyList();
+            observedBoneParents = Collections.emptyMap();
             lastBonesOwnerRef = new WeakReference<>(null);
             lastBonesCount = -1;
         }
@@ -340,11 +346,25 @@ public final class CharmEditorSession {
      * so repeated render frames incur zero allocations when the model owner has not changed.
      */
     public static void reportAvailableBones(@Nullable Object owner, @Nullable Collection<String> bones) {
+        reportAvailableBones(owner, bones, null);
+    }
+
+    /**
+     * Records live bone names and optional parent relationships from the active weapon renderer
+     * with an identity fast-path so repeated render frames incur zero allocations.
+     */
+    public static void reportAvailableBones(
+            @Nullable Object owner,
+            @Nullable Collection<String> bones,
+            @Nullable Map<String, String> parentMap
+    ) {
         if (!active || bones == null || bones.isEmpty()) {
             return;
         }
         int sz = bones.size();
-        if (owner != null && lastBonesOwnerRef.get() == owner && lastBonesCount == sz && !observedBonesSet.isEmpty()) {
+        boolean hasParents = parentMap != null && !parentMap.isEmpty();
+        if (owner != null && lastBonesOwnerRef.get() == owner && lastBonesCount == sz
+                && !observedBonesSet.isEmpty() && (!hasParents || !observedBoneParents.isEmpty())) {
             return;
         }
         synchronized (BONE_LOCK) {
@@ -368,11 +388,18 @@ public final class CharmEditorSession {
                 }
                 observedBonesList = Collections.unmodifiableList(sorted);
             }
+            if (hasParents) {
+                observedBoneParents = Collections.unmodifiableMap(new LinkedHashMap<>(parentMap));
+            }
             if (owner != null) {
                 lastBonesOwnerRef = new WeakReference<>(owner);
                 lastBonesCount = sz;
             }
         }
+    }
+
+    public static Map<String, String> getAvailableBoneParents() {
+        return observedBoneParents;
     }
 
     /** Records a single bone name (or small batch) without allocating wrappers when already present. */

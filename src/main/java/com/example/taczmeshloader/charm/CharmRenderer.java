@@ -69,6 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -126,6 +127,9 @@ public final class CharmRenderer {
         }
     };
 
+    private static final Map<BedrockGunModel, Map<String, String>> BEDROCK_PARENT_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     private static final ThreadLocal<RenderScratch> SCRATCH = ThreadLocal.withInitial(RenderScratch::new);
 
     private static volatile boolean anchorSet = false;
@@ -178,6 +182,7 @@ public final class CharmRenderer {
         synchronized (STATE_CACHE) {
             STATE_CACHE.clear();
         }
+        BEDROCK_PARENT_CACHE.clear();
         anchorSet = false;
     }
 
@@ -218,14 +223,15 @@ public final class CharmRenderer {
         }
 
         List<String> availableBones = gunPolyModel.getAllBoneNames();
+        Map<String, String> parentMap = gunPolyModel.getBoneParentMap();
         if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
-            CharmEditorSession.reportAvailableBones(gunPolyModel, availableBones);
+            CharmEditorSession.reportAvailableBones(gunPolyModel, availableBones, parentMap);
         }
 
         String activeSkinId = readActiveSkinId(gunStack);
         CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, def.mountType());
         CharmSocketConfig.ResolvedSocket sock = CharmSocketConfig.resolveEffectiveSocket(
-                socketCfg, availableBones, activeSkinId, def.mountType(), effectiveTransform);
+                socketCfg, availableBones, parentMap, activeSkinId, def.mountType(), effectiveTransform);
         if (sock == null) {
             return;
         }
@@ -286,14 +292,15 @@ public final class CharmRenderer {
         }
 
         Set<String> availableBones = gunModel.getIndexBones().keySet();
+        Map<String, String> parentMap = getBedrockParentMap(gunModel);
         if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
-            CharmEditorSession.reportAvailableBones(gunModel, availableBones);
+            CharmEditorSession.reportAvailableBones(gunModel, availableBones, parentMap);
         }
 
         String activeSkinId = readActiveSkinId(gunStack);
         CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, def.mountType());
         CharmSocketConfig.ResolvedSocket sock = CharmSocketConfig.resolveEffectiveSocket(
-                socketCfg, availableBones, activeSkinId, def.mountType(), effectiveTransform);
+                socketCfg, availableBones, parentMap, activeSkinId, def.mountType(), effectiveTransform);
         if (sock == null) {
             return;
         }
@@ -497,9 +504,14 @@ public final class CharmRenderer {
                             && (!asset.polyMeshModel.hasSmoothMeshes()
                             || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
                     if (!transDirectVbo) {
-                        endBatch(buffers, RenderType.entityTranslucentCull(baseTex));
+                        boolean noCull = asset.polyMeshModel.isTranslucentNoCull();
+                        endBatch(buffers, noCull
+                                ? RenderType.entityTranslucent(baseTex)
+                                : RenderType.entityTranslucentCull(baseTex));
                         if (asset.polyMeshModel.hasSmoothMeshes()) {
-                            endBatch(buffers, SmoothMeshRenderTypes.translucent(baseTex));
+                            endBatch(buffers, noCull
+                                    ? SmoothMeshRenderTypes.translucentNoCull(baseTex)
+                                    : SmoothMeshRenderTypes.translucent(baseTex));
                         }
                     }
                 }
@@ -1106,6 +1118,7 @@ public final class CharmRenderer {
 
             IPolyMeshBone adaptedRoot = createAdaptedRoot(bedModel);
             PolyMeshModel polyModel = new PolyMeshModel(adaptedRoot, rawGeo);
+            polyModel.setTranslucentNoCull(true);
             com.example.taczmeshloader.render.ShaderStateTracker.register(polyModel);
             Map<String, float[]> staticScales = new HashMap<>(polyModel.getStaticScales());
 
@@ -1442,6 +1455,30 @@ public final class CharmRenderer {
         public void applyTransform(PoseStack poseStack) {
             part.translateAndRotateAndScale(poseStack);
         }
+    }
+
+    private static Map<String, String> getBedrockParentMap(BedrockGunModel gunModel) {
+        Map<String, String> cached = BEDROCK_PARENT_CACHE.get(gunModel);
+        if (cached != null) {
+            return cached;
+        }
+        Map<String, BonesItem> index = gunModel.getIndexBones();
+        if (index == null || index.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> parentMap = new LinkedHashMap<>(index.size() * 2);
+        for (Map.Entry<String, BonesItem> e : index.entrySet()) {
+            String boneName = e.getKey();
+            BonesItem item = e.getValue();
+            if (boneName == null || boneName.isEmpty() || item == null) continue;
+            String parent = item.getParent();
+            if (parent != null && !parent.isEmpty()) {
+                parentMap.put(boneName, parent);
+            }
+        }
+        Map<String, String> unmod = Collections.unmodifiableMap(parentMap);
+        BEDROCK_PARENT_CACHE.put(gunModel, unmod);
+        return unmod;
     }
 
     private static boolean hasBedrockCubes(@Nullable List<BedrockPart> parts) {

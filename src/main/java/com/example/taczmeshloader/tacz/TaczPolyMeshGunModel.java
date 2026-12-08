@@ -596,7 +596,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             if (surface) com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, lastSkinTex, light, stack);
             if (transformType.firstPerson() && com.example.taczmeshloader.charm.CharmEditorSession.isActive()) {
                 com.example.taczmeshloader.charm.CharmEditorSession.reportAvailableBones(
-                        polyMeshModel, polyMeshModel.getAllBoneNames());
+                        polyMeshModel, polyMeshModel.getAllBoneNames(), polyMeshModel.getBoneParentMap());
             }
             com.example.taczmeshloader.charm.CharmRenderer.render(
                     this, polyMeshModel, stack, poseStack, buffers, transformType, light, overlay);

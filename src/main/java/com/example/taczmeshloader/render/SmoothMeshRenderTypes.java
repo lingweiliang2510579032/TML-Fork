@@ -25,6 +25,7 @@ public final class SmoothMeshRenderTypes extends RenderType {
 
     private static final Map<ResourceLocation, RenderType> CUTOUT_CACHE = new HashMap<>();
     private static final Map<ResourceLocation, RenderType> TRANSLUCENT_CACHE = new HashMap<>();
+    private static final Map<ResourceLocation, RenderType> TRANSLUCENT_NO_CULL_CACHE = new HashMap<>();
     private static final Map<ResourceLocation, RenderType> EMISSIVE_CACHE = new HashMap<>();
 
     private static final RenderStateShard.TransparencyStateShard SMOOTH_EMISSIVE_TRANSPARENCY =
@@ -78,6 +79,26 @@ public final class SmoothMeshRenderTypes extends RenderType {
         return rt;
     }
 
+    /** Unculled translucent pass for smooth triangle meshes (used by double-sided charm glass/holograms). */
+    public static synchronized RenderType translucentNoCull(ResourceLocation texture) {
+        RenderType cached = TRANSLUCENT_NO_CULL_CACHE.get(texture);
+        if (cached != null) return cached;
+        if (TRANSLUCENT_NO_CULL_CACHE.size() > 1024) TRANSLUCENT_NO_CULL_CACHE.clear();
+        RenderType rt = create(
+                "meshy_smooth_translucent_nocull", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.TRIANGLES,
+                256, true, false,
+                CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENTITY_TRANSLUCENT_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(NO_CULL)
+                        .setLightmapState(LIGHTMAP)
+                        .setOverlayState(OVERLAY)
+                        .createCompositeState(true));
+        TRANSLUCENT_NO_CULL_CACHE.put(texture, rt);
+        return rt;
+    }
+
     /** Additive unlit emissive pass for smooth triangle meshes (alpha-weighted so dark regions never overwrite). */
     public static synchronized RenderType emissive(ResourceLocation texture) {
         RenderType cached = EMISSIVE_CACHE.get(texture);
@@ -108,6 +129,10 @@ public final class SmoothMeshRenderTypes extends RenderType {
         return TRANSLUCENT_CACHE.containsKey(texture);
     }
 
+    public static synchronized boolean hasTranslucentNoCull(ResourceLocation texture) {
+        return TRANSLUCENT_NO_CULL_CACHE.containsKey(texture);
+    }
+
     public static synchronized boolean hasEmissive(ResourceLocation texture) {
         return EMISSIVE_CACHE.containsKey(texture);
     }
@@ -120,6 +145,9 @@ public final class SmoothMeshRenderTypes extends RenderType {
         if (hasTranslucent(texture)) {
             buffers.endBatch(translucent(texture));
         }
+        if (hasTranslucentNoCull(texture)) {
+            buffers.endBatch(translucentNoCull(texture));
+        }
         if (hasEmissive(texture)) {
             buffers.endBatch(emissive(texture));
         }
@@ -129,6 +157,7 @@ public final class SmoothMeshRenderTypes extends RenderType {
     public static synchronized void clearCaches() {
         CUTOUT_CACHE.clear();
         TRANSLUCENT_CACHE.clear();
+        TRANSLUCENT_NO_CULL_CACHE.clear();
         EMISSIVE_CACHE.clear();
     }
 }

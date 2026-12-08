@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @OnlyIn(Dist.CLIENT)
 public final class CharmPresetStore {
 
+    private static final int CURRENT_FORMAT_VERSION = 2;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Map<String, CharmTransform> PRESETS = new ConcurrentHashMap<>();
@@ -120,15 +121,26 @@ public final class CharmPresetStore {
                 JsonElement el = JsonParser.parseString(text);
                 if (!el.isJsonObject()) return;
                 JsonObject root = el.getAsJsonObject();
+                int fmtVer = root.has("format_version") && root.get("format_version").isJsonPrimitive()
+                        ? root.get("format_version").getAsInt()
+                        : 1;
                 JsonObject entries = root.has("presets") && root.get("presets").isJsonObject()
                         ? root.getAsJsonObject("presets")
                         : root;
+                boolean migrated = false;
                 for (Map.Entry<String, JsonElement> e : entries.entrySet()) {
                     if (!e.getValue().isJsonObject()) continue;
                     CharmTransform t = parseJson(e.getValue().getAsJsonObject());
                     if (t != null) {
+                        if (fmtVer < CURRENT_FORMAT_VERSION && CharmSocketConfig.isLegacyStationaryBone(t.bone())) {
+                            t = t.withBone("");
+                            migrated = true;
+                        }
                         PRESETS.put(e.getKey(), t);
                     }
+                }
+                if (migrated) {
+                    flushToDisk();
                 }
             } catch (Exception e) {
                 LOGGER.warn("[TML CharmPresetStore] Failed reading presets: {}", e.getMessage());
@@ -143,7 +155,7 @@ public final class CharmPresetStore {
             try {
                 Files.createDirectories(path.getParent());
                 JsonObject root = new JsonObject();
-                root.addProperty("format_version", 1);
+                root.addProperty("format_version", CURRENT_FORMAT_VERSION);
                 JsonObject entries = new JsonObject();
                 for (Map.Entry<String, CharmTransform> e : PRESETS.entrySet()) {
                     entries.add(e.getKey(), toJson(e.getValue()));

@@ -183,6 +183,17 @@ public class PolyMeshModel {
         for (IPolyMeshBone child : bone.getChildren()) collectBoneNames(child, out);
     }
 
+    private void collectBoneParents(IPolyMeshBone bone, @Nullable String parentName, Map<String, String> out) {
+        String n = bone.getName();
+        if (n != null && !n.isEmpty() && parentName != null && !parentName.isEmpty()) {
+            out.putIfAbsent(n, parentName);
+        }
+        String nextParent = (n != null && !n.isEmpty()) ? n : parentName;
+        for (IPolyMeshBone child : bone.getChildren()) {
+            collectBoneParents(child, nextParent, out);
+        }
+    }
+
     /** Returns an unmodifiable, cached list of all bone names in this model (zero-GC after first call). */
     public List<String> getAllBoneNames() {
         List<String> cached = cachedBoneNames;
@@ -191,6 +202,18 @@ public class PolyMeshModel {
             collectBoneNames(root, set);
             cached = Collections.unmodifiableList(new ArrayList<>(set));
             cachedBoneNames = cached;
+        }
+        return cached;
+    }
+
+    /** Returns an unmodifiable, cached child-to-parent bone name map for this model (zero-GC after first call). */
+    public Map<String, String> getBoneParentMap() {
+        Map<String, String> cached = cachedBoneParents;
+        if (cached == null) {
+            Map<String, String> map = new LinkedHashMap<>();
+            collectBoneParents(root, null, map);
+            cached = Collections.unmodifiableMap(map);
+            cachedBoneParents = cached;
         }
         return cached;
     }
@@ -216,9 +239,22 @@ public class PolyMeshModel {
 
     private static final Function<ResourceLocation, RenderType> TRANSLUCENT_CULL =
             Util.memoize(RenderType::entityTranslucentCull);
+    private static final Function<ResourceLocation, RenderType> TRANSLUCENT_NO_CULL =
+            Util.memoize((ResourceLocation tex) -> RenderType.entityTranslucent(tex));
+
+    private boolean translucentNoCull = false;
+
+    public void setTranslucentNoCull(boolean noCull) {
+        this.translucentNoCull = noCull;
+    }
+
+    public boolean isTranslucentNoCull() {
+        return translucentNoCull;
+    }
 
     private final PolyMeshPoseCache poseCache;
     @Nullable private List<String> cachedBoneNames;
+    @Nullable private Map<String, String> cachedBoneParents;
     private final PoseStack leafScratchStack = new PoseStack();
     private boolean flatLeafDispatch = false;
     private int flatLeafBoneId = -1;
@@ -820,7 +856,7 @@ public class PolyMeshModel {
     private void renderVBO(PoseStack ps, ResourceLocation tex, int light, boolean translucentPass) {
         ensurePoseEvaluated(ps);
         RenderType renderType = translucentPass
-                ? TRANSLUCENT_CULL.apply(tex)
+                ? (translucentNoCull ? TRANSLUCENT_NO_CULL.apply(tex) : TRANSLUCENT_CULL.apply(tex))
                 : RenderType.entityCutoutNoCull(tex);
 
         renderType.setupRenderState();
@@ -1014,7 +1050,8 @@ public class PolyMeshModel {
 
         if (!hasSmoothMeshes) {
             VertexConsumer consumer = buffers.getBuffer(translucentPass
-                    ? TRANSLUCENT_CULL.apply(texture) : RenderType.entityCutoutNoCull(texture));
+                    ? (translucentNoCull ? TRANSLUCENT_NO_CULL.apply(texture) : TRANSLUCENT_CULL.apply(texture))
+                    : RenderType.entityCutoutNoCull(texture));
             if (!activeDissolve) {
                 for (int i = 0; i < ids.length; i++) {
                     int id = ids[i];
@@ -1054,10 +1091,10 @@ public class PolyMeshModel {
 
         if (!activeDissolve) {
             RenderType triType = translucentPass
-                    ? SmoothMeshRenderTypes.translucent(texture)
+                    ? (translucentNoCull ? SmoothMeshRenderTypes.translucentNoCull(texture) : SmoothMeshRenderTypes.translucent(texture))
                     : SmoothMeshRenderTypes.cutout(texture);
             RenderType quadType = translucentPass
-                    ? TRANSLUCENT_CULL.apply(texture)
+                    ? (translucentNoCull ? TRANSLUCENT_NO_CULL.apply(texture) : TRANSLUCENT_CULL.apply(texture))
                     : RenderType.entityCutoutNoCull(texture);
             for (int i = 0; i < ids.length; i++) {
                 int id = ids[i];
@@ -1122,12 +1159,13 @@ public class PolyMeshModel {
                     if (routedBuffers != null) {
                         if (mesh.hasSmoothNormals()) {
                             VertexConsumer triangles = routedBuffers.getBuffer(translucentPass
-                                    ? SmoothMeshRenderTypes.translucent(routedTexture)
+                                    ? (translucentNoCull ? SmoothMeshRenderTypes.translucentNoCull(routedTexture) : SmoothMeshRenderTypes.translucent(routedTexture))
                                     : SmoothMeshRenderTypes.cutout(routedTexture));
                             mesh.compileTrianglesConsumer(p, triangles, actualLight, overlay, r, g, b, a);
                         } else {
                             VertexConsumer quads = routedBuffers.getBuffer(translucentPass
-                                    ? TRANSLUCENT_CULL.apply(routedTexture) : RenderType.entityCutoutNoCull(routedTexture));
+                                    ? (translucentNoCull ? TRANSLUCENT_NO_CULL.apply(routedTexture) : TRANSLUCENT_CULL.apply(routedTexture))
+                                    : RenderType.entityCutoutNoCull(routedTexture));
                             mesh.compileConsumer(p, quads, actualLight, overlay, r, g, b, a);
                         }
                     } else {
@@ -1166,12 +1204,13 @@ public class PolyMeshModel {
                             // Fetch at the point of use: switching a nonfixed batch invalidates its old consumer.
                             if (mesh.hasSmoothNormals()) {
                                 VertexConsumer triangles = routedBuffers.getBuffer(translucentPass
-                                        ? SmoothMeshRenderTypes.translucent(routedTexture)
+                                        ? (translucentNoCull ? SmoothMeshRenderTypes.translucentNoCull(routedTexture) : SmoothMeshRenderTypes.translucent(routedTexture))
                                         : SmoothMeshRenderTypes.cutout(routedTexture));
                                 mesh.compileTrianglesConsumer(ps.last(), triangles, actualLight, overlay, r, g, b, a);
                             } else {
                                 VertexConsumer quads = routedBuffers.getBuffer(translucentPass
-                                        ? TRANSLUCENT_CULL.apply(routedTexture) : RenderType.entityCutoutNoCull(routedTexture));
+                                        ? (translucentNoCull ? TRANSLUCENT_NO_CULL.apply(routedTexture) : TRANSLUCENT_CULL.apply(routedTexture))
+                                        : RenderType.entityCutoutNoCull(routedTexture));
                                 mesh.compileConsumer(ps.last(), quads, actualLight, overlay, r, g, b, a);
                             }
                         } else {

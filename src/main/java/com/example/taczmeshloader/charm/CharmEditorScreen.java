@@ -82,7 +82,13 @@ public final class CharmEditorScreen extends Screen {
             CharmSocketConfig cfg = CharmSocketConfig.forStack(gun);
             String activeSkin = readSkinId(gun);
             CharmSocketConfig.ResolvedSocket defaultSock = CharmSocketConfig.resolveEffectiveSocket(
-                    cfg, CharmEditorSession.getAvailableBones(), activeSkin, def.mountType(), null);
+                    cfg,
+                    CharmEditorSession.getAvailableBones(),
+                    CharmEditorSession.getAvailableBoneParents(),
+                    activeSkin,
+                    def.mountType(),
+                    null
+            );
             CharmTransform initial = CharmTransform.readFromGun(gun);
             if (initial == null) {
                 initial = CharmPresetStore.getPreset(SkinWeapon.id(gun), activeSkin, def.mountType());
@@ -417,9 +423,7 @@ public final class CharmEditorScreen extends Screen {
     }
 
     private void resetBoneToDefault() {
-        CharmSocketConfig.ResolvedSocket defSock = CharmEditorSession.getResolvedDefaultSocket();
-        String defBone = defSock != null ? defSock.bone() : "";
-        CharmEditorSession.setLiveDraft(CharmEditorSession.getLiveDraft().withBone(defBone));
+        CharmEditorSession.setLiveDraft(CharmEditorSession.getLiveDraft().withBone(""));
         syncWidgetsFromDraft();
     }
 
@@ -449,10 +453,32 @@ public final class CharmEditorScreen extends Screen {
         CharmEditorSession.triggerPhysicsImpulse(0.22f, 0.1f, -0.15f);
     }
 
+    @Nullable
+    private CharmSocketConfig.ResolvedSocket resolveCurrentDefaultSocket() {
+        Minecraft mc = Minecraft.getInstance();
+        CharmSocketConfig cfg = null;
+        if (mc.player != null) {
+            ItemStack gun = mc.player.getInventory().getItem(gunSlot);
+            if (!gun.isEmpty()) {
+                cfg = CharmSocketConfig.forStack(gun);
+            }
+        }
+        CharmSocketConfig.ResolvedSocket liveDefault = CharmSocketConfig.resolveEffectiveSocket(
+                cfg,
+                CharmEditorSession.getAvailableBones(),
+                CharmEditorSession.getAvailableBoneParents(),
+                CharmEditorSession.getSkinId(),
+                CharmEditorSession.getMountType(),
+                null
+        );
+        return liveDefault != null ? liveDefault : CharmEditorSession.getResolvedDefaultSocket();
+    }
+
     private void saveAndSync() {
         CharmTransform draft = CharmEditorSession.getLiveDraft().sanitize();
-        if (draft.bone().isEmpty() && !CharmEditorSession.getActiveResolvedBone().isEmpty()) {
-            draft = draft.withBone(CharmEditorSession.getActiveResolvedBone());
+        CharmSocketConfig.ResolvedSocket defSock = resolveCurrentDefaultSocket();
+        if (!draft.bone().isEmpty() && defSock != null && draft.bone().equals(defSock.bone())) {
+            draft = draft.withBone("");
         }
         CharmEditorSession.setLiveDraft(draft);
         CharmEditorSession.commitBaseline(draft);
@@ -470,10 +496,10 @@ public final class CharmEditorScreen extends Screen {
 
     private void restoreDefault() {
         CharmDefinition def = CharmCatalog.get(CharmEditorSession.getCharmId());
-        CharmSocketConfig.ResolvedSocket defSock = CharmEditorSession.getResolvedDefaultSocket();
+        CharmSocketConfig.ResolvedSocket defSock = resolveCurrentDefaultSocket();
         CharmTransform restored = defSock != null
                 ? new CharmTransform(
-                        defSock.bone(),
+                        "",
                         defSock.offsetX(), defSock.offsetY(), defSock.offsetZ(),
                         defSock.rotXDeg(), defSock.rotYDeg(), defSock.rotZDeg(),
                         defSock.scale(),

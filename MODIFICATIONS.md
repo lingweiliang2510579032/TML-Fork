@@ -1,12 +1,12 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`0.1.33`**），原作者为 VellEagle。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`0.1.34`**），原作者为 VellEagle。
 
 ## 主要修改内容（截至 2026-12-08）
 
 - **核心渲染与性能优化**：单 VBO 几何缓冲与动态光照属性、单遍骨骼姿态缓存、非第一人称视锥剔除与距离 LOD 控制、流式 Geo 探测与主菜单异步预热、兼容 TaCZ `1.1.7` ~ `1.2.0-hotfix` 与 Forge `47.x`。
 - **光影与材质扩展**：完善 Oculus / Iris 光影兼容与阴影渲染保护、原生 `.jpg`/`.jpeg` 贴图解码、光照上限压制（`light_limit`）、自发光与星流流动层（`emissive` / `starflow`）、通用 PBR 表面材质着色器（`surface_material`）、网格溶解着色器（`dissolve`）以及屏幕空间折射材质支持。
 - **数据驱动视觉特效**：内置粒子、光束、拖尾与网格发射器（`fx.emitters`），支持生命周期曲线、SubUV 序列帧、阻力/吸引子、按需 HDR 泛光后处理以及皮肤/NBT 条件过滤。
-- **武器个性化与 3D 挂件编辑器**：多皮肤与配件联动换皮（含逐皮肤机瞄视角骨覆盖与 1P 手部偏移）、全武器通用挂饰与玩偶挂载、游戏内实时 3D 挂件编辑器（360° 视口/坐标轴 Gizmo/7 轴滑条/物理与预设持久化）、战术风图鉴筛选（含生存模式仅显示背包持有）、3D 终结击杀特效（`killfx`）与 HUD 击杀图标（`killicon`），自动接入 TaCZ 改装界面与配件工作台页签。
+- **武器个性化与 3D 挂件编辑器**：多皮肤与配件联动换皮（含逐皮肤机瞄视角骨覆盖与第一人称手部偏移）、全武器通用挂饰与玩偶挂载（含层级感知枪身动画骨骼追踪防悬空与双面半透明挂件渲染）、游戏内实时 3D 挂件编辑器（360° 视口/坐标轴 Gizmo/7 轴滑条/物理与预设持久化）、战术风格图鉴筛选（含生存模式仅显示背包持有）、3D 终结击杀特效（`killfx`）与 HUD 击杀图标（`killicon`），自动接入 TaCZ 改装界面与配件工作台页签。
 - **玩法与外设扩展**：数据驱动蓄力多弹种武器引擎（含快速连点输入缓冲、多发齐射、元素区域效果、3D 可回收弹药及自定义蓄力 HUD）、腰射连发开关、手动拉栓切枪自动上膛、LRTactical 近战/投掷物网格注入与发光骨骼合批、数据驱动近战双形态按键切换（`tml_mode_switch`）及充能/范围技能特效（`tml_melee_skill` / `glow.opaque`）、双持原生骨架动画控制及游戏内 Forge 模组配置界面。
 - **合规与文档**：保留完整 GPL-3.0-only 许可与原作者版权声明，附带面向枪包创作者的完整使用教程（[docs/GUNPACK_GUIDE.md](docs/GUNPACK_GUIDE.md)）。
