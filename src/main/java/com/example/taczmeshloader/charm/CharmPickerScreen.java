@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.charm;
 
 import com.example.taczmeshloader.util.TmlItemData;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.util.WeaponIdHelper;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.tacz.guns.client.gui.GunRefitScreen;
@@ -90,7 +91,8 @@ public final class CharmPickerScreen extends Screen {
     }
 
     private static boolean isCreative(Minecraft mc) {
-        return mc.player != null && mc.player.getAbilities().instabuild;
+        return (mc.player != null && mc.player.getAbilities().instabuild)
+                || TaczAddonCompat.isLiberateAttachmentClient();
     }
 
     @Override

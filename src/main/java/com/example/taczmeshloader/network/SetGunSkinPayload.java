@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.network;
 
 import com.example.taczmeshloader.TacZMeshLoaderMod;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
 import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.util.TmlItemData;
@@ -62,8 +63,10 @@ public record SetGunSkinPayload(
             ResourceLocation targetId = SkinWeapon.id(stack);
             if (targetId == null) return;
 
+            boolean liberated = TaczAddonCompat.isLiberateAttachmentServer(player);
             if (SkinWeapon.isMelee(stack)
-                    && (!"MeshSkin".equals(msg.nbtKey) || (msg.cardSlot < 0 && !"base".equals(msg.skinId)))) {
+                    && (!"MeshSkin".equals(msg.nbtKey)
+                    || (msg.cardSlot < 0 && !"base".equals(msg.skinId) && !player.getAbilities().instabuild && !liberated))) {
                 return;
             }
 
@@ -77,7 +80,7 @@ public record SetGunSkinPayload(
                         || !msg.skinId.equals(SkinCardItem.skinId(card))) {
                     return;
                 }
-                if (!player.getAbilities().instabuild) {
+                if (!player.getAbilities().instabuild && !liberated) {
                     card.shrink(1);
                 }
             }

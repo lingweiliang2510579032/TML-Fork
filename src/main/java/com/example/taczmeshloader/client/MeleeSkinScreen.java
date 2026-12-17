@@ -13,6 +13,7 @@ import com.example.taczmeshloader.charm.CharmUiStyle;
 import com.example.taczmeshloader.charm.GunCharmSlot;
 import com.example.taczmeshloader.charm.ManageGunCharmPayload;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
 import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.killicon.GunKillIconSlot;
@@ -31,6 +32,7 @@ import com.tacz.guns.client.gui.components.refit.RefitUnloadButton;
 import com.tacz.guns.client.input.RefitKey;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -55,7 +57,8 @@ public final class MeleeSkinScreen extends Screen {
         NONE, SKIN, CHARM, KILLICON
     }
 
-    private record SlotCandidate(int slotIndex, ResourceLocation entryId, boolean compatible) {}
+    private record SlotCandidate(int slotIndex, ResourceLocation entryId, boolean compatible, ItemStack virtualStack) {}
+    private record SkinCandidate(int cardSlot, String skinId, ItemStack displayStack) {}
 
     private static final int PAGE_SIZE = 8;
     private static final int SLOT = 18;
@@ -173,18 +176,19 @@ public final class MeleeSkinScreen extends Screen {
                     rebuildWidgets();
                 }));
             }
-            List<Integer> cards = matchingSkinCards(inv, skinInfo);
+            List<SkinCandidate> cards = matchingSkinCards(inv, skinInfo);
             int totalPage = cards.isEmpty() ? 0 : (cards.size() - 1) / PAGE_SIZE;
             page = Math.max(0, Math.min(page, totalPage));
             int start = page * PAGE_SIZE;
             for (int i = 0; i < PAGE_SIZE && start + i < cards.size(); i++) {
-                final int slot = cards.get(start + i);
-                addRenderableWidget(new GunSkinCardSlot(colX, LIST_Y + i * SLOT, slot, inv, b -> {
-                    String sid = SkinCardItem.skinId(inv.getItem(slot));
-                    if (!sid.isEmpty()) {
-                        PacketDistributor.sendToServer(new SetGunSkinPayload(weaponSlot, skinInfo.nbtKey, sid, slot));
-                    }
-                }));
+                final SkinCandidate cand = cards.get(start + i);
+                Button.OnPress onPress = b -> PacketDistributor.sendToServer(
+                        new SetGunSkinPayload(weaponSlot, skinInfo.nbtKey, cand.skinId, cand.cardSlot));
+                if (cand.cardSlot >= 0) {
+                    addRenderableWidget(new GunSkinCardSlot(colX, LIST_Y + i * SLOT, cand.cardSlot, inv, onPress));
+                } else {
+                    addRenderableWidget(new GunSkinCardSlot(colX, LIST_Y + i * SLOT, cand.displayStack, onPress));
+                }
             }
             addPageButtons(colX, totalPage);
         } else if (activeTab == Tab.CHARM && (charmSupported || hasEquippedCharm)) {
@@ -201,9 +205,9 @@ public final class MeleeSkinScreen extends Screen {
                 int start = page * PAGE_SIZE;
                 for (int i = 0; i < PAGE_SIZE && start + i < entries.size(); i++) {
                     final SlotCandidate c = entries.get(start + i);
-                    addRenderableWidget(new GunCharmSlot.CharmItemSlot(colX, LIST_Y + i * SLOT, c.slotIndex, inv, c.compatible, b -> {
+                    Button.OnPress onPress = b -> {
                         if (!c.compatible) return;
-                        if (BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(c.entryId)) {
+                        if (c.slotIndex >= 0 && BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(c.entryId)) {
                             CharmTransform preset = CharmPresetStore.getPreset(weaponId, "", CharmDefinition.MOUNT_PENDANT);
                             PacketDistributor.sendToServer(new ManageGunCharmPayload(weaponSlot, "", preset, c.slotIndex));
                         } else {
@@ -212,7 +216,12 @@ public final class MeleeSkinScreen extends Screen {
                                     ? CharmPresetStore.getPreset(weaponId, "", def.mountType()) : null;
                             PacketDistributor.sendToServer(new ManageGunCharmPayload(weaponSlot, c.entryId.toString(), preset, -1));
                         }
-                    }));
+                    };
+                    if (c.virtualStack != null) {
+                        addRenderableWidget(new GunCharmSlot.CharmItemSlot(colX, LIST_Y + i * SLOT, c.virtualStack, c.compatible, onPress));
+                    } else {
+                        addRenderableWidget(new GunCharmSlot.CharmItemSlot(colX, LIST_Y + i * SLOT, c.slotIndex, inv, c.compatible, onPress));
+                    }
                 }
                 addPageButtons(colX, totalPage);
                 addRenderableWidget(new CharmUiStyle.TacticalButton(
@@ -246,10 +255,15 @@ public final class MeleeSkinScreen extends Screen {
                 int start = page * PAGE_SIZE;
                 for (int i = 0; i < PAGE_SIZE && start + i < entries.size(); i++) {
                     final SlotCandidate c = entries.get(start + i);
-                    addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(colX, LIST_Y + i * SLOT, c.slotIndex, inv, c.compatible, b -> {
+                    Button.OnPress onPress = b -> {
                         if (!c.compatible) return;
                         PacketDistributor.sendToServer(new ManageWeaponKillIconPayload(weaponSlot, c.entryId.toString(), c.slotIndex));
-                    }));
+                    };
+                    if (c.virtualStack != null) {
+                        addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(colX, LIST_Y + i * SLOT, c.virtualStack, c.compatible, onPress));
+                    } else {
+                        addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(colX, LIST_Y + i * SLOT, c.slotIndex, inv, c.compatible, onPress));
+                    }
                 }
                 addPageButtons(colX, totalPage);
             }
@@ -313,6 +327,7 @@ public final class MeleeSkinScreen extends Screen {
     private String computeSignature(Inventory inv) {
         StringBuilder sb = new StringBuilder();
         sb.append(weaponSlot).append('|').append(activeTab).append('|').append(page)
+                .append('|').append(TaczAddonCompat.isLiberateAttachmentClient() ? '1' : '0')
                 .append('|').append(TmlItemData.getTag(inv.getItem(weaponSlot)));
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
@@ -326,15 +341,22 @@ public final class MeleeSkinScreen extends Screen {
         return sb.toString();
     }
 
-    private List<Integer> matchingSkinCards(Inventory inv, GunSkinCatalog.Info info) {
-        List<Integer> out = new ArrayList<>();
+    private List<SkinCandidate> matchingSkinCards(Inventory inv, GunSkinCatalog.Info info) {
+        List<SkinCandidate> out = new ArrayList<>();
+        if (TaczAddonCompat.isLiberateAttachmentClient()) {
+            for (String sid : info.ids) {
+                if (sid == null || sid.isEmpty()) continue;
+                out.add(new SkinCandidate(-1, sid, SkinCardItem.create(weaponId, sid, 1)));
+            }
+            return out;
+        }
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof SkinCardItem)) continue;
             if (!weaponId.equals(SkinCardItem.gunId(st))) continue;
             String sid = SkinCardItem.skinId(st);
             if (!sid.isEmpty() && info.ids.contains(sid)) {
-                out.add(i);
+                out.add(new SkinCandidate(i, sid, st));
             }
         }
         return out;
@@ -346,17 +368,30 @@ public final class MeleeSkinScreen extends Screen {
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (BrainlayersCharmCompat.isBeadArtwork(st)) {
-                compatible.add(new SlotCandidate(i, BrainlayersCharmCompat.SENTINEL_CHARM_ID, true));
-                continue;
+                compatible.add(new SlotCandidate(i, BrainlayersCharmCompat.SENTINEL_CHARM_ID, true, null));
             }
+        }
+        if (TaczAddonCompat.isLiberateAttachmentClient()) {
+            for (CharmDefinition def : CharmCatalog.all()) {
+                if (def == null || def.id() == null) continue;
+                boolean ok = CharmLogic.isCompatible(def, weaponId, null, Collections.emptySet());
+                ItemStack virt = WeaponCharmItem.create(def.id());
+                if (ok) compatible.add(new SlotCandidate(-1, def.id(), true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id(), false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof WeaponCharmItem)) continue;
             ResourceLocation cid = WeaponCharmItem.charmId(st);
             if (cid == null) continue;
             CharmDefinition def = CharmCatalog.get(cid);
             if (def == null) continue;
             boolean ok = CharmLogic.isCompatible(def, weaponId, null, Collections.emptySet());
-            if (ok) compatible.add(new SlotCandidate(i, cid, true));
-            else incompatible.add(new SlotCandidate(i, cid, false));
+            if (ok) compatible.add(new SlotCandidate(i, cid, true, null));
+            else incompatible.add(new SlotCandidate(i, cid, false, null));
         }
         compatible.addAll(incompatible);
         return compatible;
@@ -365,6 +400,17 @@ public final class MeleeSkinScreen extends Screen {
     private List<SlotCandidate> matchingKillIcons(Inventory inv) {
         List<SlotCandidate> compatible = new ArrayList<>();
         List<SlotCandidate> incompatible = new ArrayList<>();
+        if (TaczAddonCompat.isLiberateAttachmentClient()) {
+            for (KillIconDefinition def : KillIconRegistry.allDefinitions()) {
+                if (def == null || def.id == null) continue;
+                boolean ok = KillIconLogic.isCompatible(def, weaponId, null, Collections.emptySet());
+                ItemStack virt = KillIconCardItem.create(def.id);
+                if (ok) compatible.add(new SlotCandidate(-1, def.id, true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id, false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof KillIconCardItem)) continue;
@@ -373,8 +419,8 @@ public final class MeleeSkinScreen extends Screen {
             KillIconDefinition def = KillIconRegistry.getDefinition(iid);
             if (def == null) continue;
             boolean ok = KillIconLogic.isCompatible(def, weaponId, null, Collections.emptySet());
-            if (ok) compatible.add(new SlotCandidate(i, iid, true));
-            else incompatible.add(new SlotCandidate(i, iid, false));
+            if (ok) compatible.add(new SlotCandidate(i, iid, true, null));
+            else incompatible.add(new SlotCandidate(i, iid, false, null));
         }
         compatible.addAll(incompatible);
         return compatible;

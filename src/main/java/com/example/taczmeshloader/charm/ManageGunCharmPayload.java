@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.charm;
 
 import com.example.taczmeshloader.TacZMeshLoaderMod;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.ModItems;
 import com.example.taczmeshloader.util.WeaponIdHelper;
 import com.tacz.guns.api.item.IGun;
@@ -78,6 +79,7 @@ public record ManageGunCharmPayload(
 
             CharmLogic.SlotInventory inv = CharmLogic.fromPlayerInventory(player.getInventory());
             boolean creative = player.getAbilities().instabuild;
+            boolean liberated = TaczAddonCompat.isLiberateAttachmentServer(player);
             CharmLogic.Result result;
 
             if (msg.externalInvSlot >= 0) {
@@ -89,12 +91,12 @@ public record ManageGunCharmPayload(
                 ResourceLocation prevId = CharmLogic.readGunCharmId(weaponStack);
                 CharmDefinition prevDef = prevId != null ? CharmCatalog.get(prevId) : null;
                 String oldMount = prevDef != null ? prevDef.mountType() : CharmDefinition.MOUNT_PENDANT;
-                result = CharmLogic.installExternalItemOrSwap(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), msg.externalInvSlot, creative);
+                result = CharmLogic.installExternalItemOrSwap(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), msg.externalInvSlot, creative, liberated);
                 if (result == CharmLogic.Result.SUCCESS) {
                     CharmLogic.applyTransformOnEquip(player.getInventory().getItem(msg.gunSlot), oldMount, CharmDefinition.MOUNT_PENDANT, msg.initialTransform);
                 }
             } else if (msg.charmId.isEmpty()) {
-                result = CharmLogic.uninstall(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), creative);
+                result = CharmLogic.uninstall(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), creative, liberated);
             } else {
                 ResourceLocation targetId = ResourceLocation.tryParse(msg.charmId);
                 CharmDefinition def = CharmCatalog.get(targetId);
@@ -113,7 +115,7 @@ public record ManageGunCharmPayload(
                 ResourceLocation prevId = CharmLogic.readGunCharmId(weaponStack);
                 CharmDefinition prevDef = prevId != null ? CharmCatalog.get(prevId) : null;
                 String oldMount = prevDef != null ? prevDef.mountType() : null;
-                result = CharmLogic.installOrSwap(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), targetId, creative);
+                result = CharmLogic.installOrSwap(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), targetId, creative, liberated);
                 if (result == CharmLogic.Result.SUCCESS) {
                     CharmLogic.applyTransformOnEquip(player.getInventory().getItem(msg.gunSlot), oldMount, def.mountType(), msg.initialTransform);
                 }

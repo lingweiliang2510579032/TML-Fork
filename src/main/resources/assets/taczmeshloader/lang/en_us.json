@@ -101,5 +101,20 @@
   "message.taczmeshloader.charm.unknown": "Unknown weapon charm",
   "message.taczmeshloader.charm.no_slot": "This weapon has no charm socket",
   "message.taczmeshloader.charm.transform_updated": "Charm mount transform saved & synced",
-  "message.taczmeshloader.charm.transform_reset": "Charm mount restored to weapon default"
+  "message.taczmeshloader.charm.transform_reset": "Charm mount restored to weapon default",
+  "taczmeshloader.bow.no_ammo": "No compatible arrows in inventory",
+  "taczmeshloader.bow.only_one_ammo": "Only one arrow type available: %s",
+  "taczmeshloader.bow.switched_ammo": "Loaded arrow: %s",
+  "taczmeshloader.bow.auto_switched_ammo": "Out of arrows, switched to: %s",
+  "taczmeshloader.bow.hud.switch_hint": "[%s] Switch",
+  "taczmeshloader.bow.hud.multishot": "x%s Volley",
+  "taczmeshloader.bow.effect.normal": "Precision Kinetic Shot",
+  "taczmeshloader.bow.effect.penetrate": "Armor Pierce · Target Glow",
+  "taczmeshloader.bow.effect.explosion": "Sticky Blast · Radial Knockback",
+  "taczmeshloader.bow.effect.burn": "Ignite Target · Blazing Pool",
+  "taczmeshloader.bow.effect.ice": "Cryo Freeze · Frost Zone",
+  "taczmeshloader.bow.effect.venom": "Venom Corrosion · Acid Cloud",
+  "taczmeshloader.bow.effect.recoverable": "Recoverable",
+  "taczmeshloader.bow.tooltip.recover_left": "Recoveries left: %s / %s",
+  "taczmeshloader.bow.tooltip.recover_exhausted": "Recoveries left: 0 / %s (consumed on next shot)"
 }

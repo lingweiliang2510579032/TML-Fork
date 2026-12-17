@@ -115,7 +115,7 @@ public final class KillIconLogic {
             ResourceLocation targetId,
             boolean creativeMode
     ) {
-        return installOrSwap(inv, weaponSlot, cardItem, targetId, creativeMode, -1);
+        return installOrSwap(inv, weaponSlot, cardItem, targetId, creativeMode, false, -1);
     }
 
     public static Result installOrSwap(
@@ -124,6 +124,18 @@ public final class KillIconLogic {
             Item cardItem,
             ResourceLocation targetId,
             boolean creativeMode,
+            int preferredSrcSlot
+    ) {
+        return installOrSwap(inv, weaponSlot, cardItem, targetId, creativeMode, false, preferredSrcSlot);
+    }
+
+    public static Result installOrSwap(
+            CharmLogic.SlotInventory inv,
+            int weaponSlot,
+            Item cardItem,
+            ResourceLocation targetId,
+            boolean creativeMode,
+            boolean liberatedMode,
             int preferredSrcSlot
     ) {
         if (inv == null || cardItem == null || weaponSlot < 0 || weaponSlot >= inv.size()) {
@@ -139,6 +151,12 @@ public final class KillIconLogic {
 
         ResourceLocation oldId = readWeaponKillIconId(weaponStack);
         if (targetId.equals(oldId)) {
+            return Result.SUCCESS;
+        }
+
+        if (liberatedMode) {
+            writeWeaponKillIconId(weaponStack, targetId);
+            inv.setStack(weaponSlot, weaponStack);
             return Result.SUCCESS;
         }
 
@@ -188,6 +206,16 @@ public final class KillIconLogic {
             Item cardItem,
             boolean creativeMode
     ) {
+        return uninstall(inv, weaponSlot, cardItem, creativeMode, false);
+    }
+
+    public static Result uninstall(
+            CharmLogic.SlotInventory inv,
+            int weaponSlot,
+            Item cardItem,
+            boolean creativeMode,
+            boolean liberatedMode
+    ) {
         if (inv == null || cardItem == null || weaponSlot < 0 || weaponSlot >= inv.size()) {
             return Result.INVALID_WEAPON;
         }
@@ -199,6 +227,12 @@ public final class KillIconLogic {
         ResourceLocation oldId = readWeaponKillIconId(weaponStack);
         if (oldId == null) {
             return Result.NO_EQUIPPED_KILLICON;
+        }
+
+        if (liberatedMode) {
+            clearWeaponKillIconId(weaponStack);
+            inv.setStack(weaponSlot, weaponStack);
+            return Result.SUCCESS;
         }
 
         ItemStack oldStack = createCardStack(cardItem, oldId, 1);

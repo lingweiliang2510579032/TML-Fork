@@ -6,7 +6,13 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "UniversalPackConverterMixin",
-    "LegacyItemStackUpgraderMixin"
+    "LegacyItemStackUpgraderMixin",
+    "bow.ChargeAmmoBoxMixin",
+    "bow.ChargeAmmoItemMixin",
+    "bow.ChargeBulletAccessor",
+    "bow.ChargeBulletMixin",
+    "bow.ChargeServerFireSelectMixin",
+    "bow.ChargeServerReloadMixin"
   ],
   "client": [
     "ClientAmmoIndexMixin",
@@ -21,6 +27,12 @@
     "ExternalGunItemVboRendererMixin",
     "DisplayGunMeshGroupMixin",
     "ScopeLensRendererMixin",
+    "bow.ChargeAnimContextMixin",
+    "bow.ChargeCrosshairMixin",
+    "bow.ChargeFireSelectMixin",
+    "bow.ChargeGunHudMixin",
+    "bow.ChargeReloadMixin",
+    "bow.ChargeShootKeyMixin",
     "geckolib.GeckoLibCacheMixin",
     "lrtactical.LrDisplayInstanceMixin$MeleeMixin",
     "lrtactical.LrDisplayInstanceMixin$ConsumableMixin",

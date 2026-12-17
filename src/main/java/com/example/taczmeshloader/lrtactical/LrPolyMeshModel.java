@@ -56,8 +56,15 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     private String skinNbtKey = "MeshSkin";
     private String defaultSkinId = "base";
     private final Map<String, ResourceLocation> skinTextures = new LinkedHashMap<>();
+    private final Map<String, List<BoneTexGroup>> cachedBoneTexGroups = new java.util.HashMap<>();
+    private final Map<String, java.util.Set<String>> cachedBoneTexOverrides = new java.util.HashMap<>();
+    private final com.example.taczmeshloader.render.TintingVertexConsumer glowTintVc =
+            new com.example.taczmeshloader.render.TintingVertexConsumer();
     private ItemStack skinStack = ItemStack.EMPTY;
     private List<IPolyMeshBone> cachedRootChildren = null;
+
+    private record BoneTexGroup(ResourceLocation texture, boolean glow, String blendMode, float alpha,
+                                float speedU, float speedV, float r, float g, float b, java.util.Set<String> bones) {}
 
     @Nullable
     public ResourceLocation geoLocation() {
@@ -104,6 +111,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         String activeSkin = resolveActiveSkinId(skinStack);
         ResourceLocation effectiveTex = resolveEffectiveTexture(activeSkin, baseTexture != null ? baseTexture : texture);
         polyMeshModel.setActiveSkin(activeSkin);
+        polyMeshModel.updateBoneNbtVisibility(skinStack);
+        polyMeshModel.setViewFilter(true, ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND);
+        polyMeshModel.setCustomPassBones(getBoneTexOverrideSet(activeSkin));
 
         Minecraft mc = Minecraft.getInstance();
 
@@ -133,10 +144,102 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, effectiveTex, light, overlay, useVBO);
             com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, effectiveTex);
         }
+        renderPerBoneTexturesAndGlow(poseStack, bufferSource, activeSkin, light, overlay);
 
         if (!isGuiLike) {
             mc.gameRenderer.lightTexture().turnOffLightLayer();
         }
+    }
+
+    private void renderPerBoneTexturesAndGlow(PoseStack poseStack, MultiBufferSource bufferSource,
+                                              String skinId, int light, int overlay) {
+        List<BoneTexGroup> groups = getBoneTexGroups(skinId);
+        if (groups.isEmpty() || polyMeshModel == null) return;
+        boolean inShadow = com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass();
+        float timeSec = (System.nanoTime() % 1_000_000_000_000L) * 1.0e-9f;
+        for (BoneTexGroup g : groups) {
+            if (inShadow && g.glow && !"opaque".equals(g.blendMode)) continue;
+            float u = g.speedU * timeSec;
+            float v = g.speedV * timeSec;
+            RenderType rt;
+            int drawLight;
+            if (g.glow) {
+                drawLight = 15728880;
+                if ("opaque".equals(g.blendMode)) {
+                    rt = (u != 0f || v != 0f)
+                            ? com.example.taczmeshloader.render.MeshyRenderTypes.flowOpaque(g.texture, u, v)
+                            : RenderType.entityCutoutNoCull(g.texture);
+                } else if ("translucent".equals(g.blendMode)) {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowTranslucent(g.texture, u, v);
+                    if (u == 0f && v == 0f) drawLight = light;
+                } else {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowAdditive(g.texture, u, v);
+                }
+            } else {
+                drawLight = light;
+                rt = RenderType.entityCutoutNoCull(g.texture);
+            }
+            com.mojang.blaze3d.vertex.VertexConsumer vc = bufferSource.getBuffer(rt);
+            if (g.glow && (g.r < 0.999f || g.g < 0.999f || g.b < 0.999f || g.alpha < 0.999f)) {
+                vc = glowTintVc.reset(vc, g.r, g.g, g.b, g.alpha);
+            }
+            polyMeshModel.renderSubsetConsumer(poseStack, vc, g.bones, drawLight, overlay, 1f, 1f, 1f, 1f);
+            if (g.glow) {
+                com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, rt);
+            } else {
+                com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, g.texture);
+            }
+        }
+    }
+
+    private List<BoneTexGroup> getBoneTexGroups(String skinId) {
+        if (polyMeshModel == null) return java.util.Collections.emptyList();
+        return cachedBoneTexGroups.computeIfAbsent(skinId, id -> {
+            Map<String, String> btex = polyMeshModel.getBoneTexturesForSkin(id);
+            if (btex.isEmpty()) return java.util.Collections.emptyList();
+            Map<String, List<String>> byKey = new LinkedHashMap<>();
+            Map<String, BoneTexGroup> meta = new LinkedHashMap<>();
+            for (Map.Entry<String, String> e : btex.entrySet()) {
+                String boneName = e.getKey();
+                ResourceLocation texLoc = GunSkinCatalog.normalizeTextureLocation(e.getValue());
+                if (texLoc == null) continue;
+                boolean glow = polyMeshModel.isGlowBone(boneName);
+                String mode = "none";
+                float alpha = 1f, su = 0f, sv = 0f, tr = 1f, tg = 1f, tb = 1f;
+                if (glow) {
+                    String explicit = polyMeshModel.getGlowBlendMode(boneName);
+                    if (explicit != null) mode = explicit;
+                    else if (polyMeshModel.isGlowOpaque(boneName)) mode = "opaque";
+                    else mode = "additive";
+                    alpha = polyMeshModel.getGlowAlpha(boneName);
+                    float[] sc = polyMeshModel.getGlowScroll(boneName);
+                    if (sc != null) { su = sc[0]; sv = sc[1]; }
+                    float[] ti = polyMeshModel.getGlowTint(boneName, id);
+                    if (ti != null) { tr = ti[0]; tg = ti[1]; tb = ti[2]; }
+                }
+                String key = texLoc + "|" + glow + "|" + mode + "|" + alpha + "|" + su + "|" + sv + "|" + tr + "|" + tg + "|" + tb;
+                byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(boneName);
+                final String fMode = mode;
+                final float fAlpha = alpha, fSu = su, fSv = sv, fTr = tr, fTg = tg, fTb = tb;
+                meta.computeIfAbsent(key, k -> new BoneTexGroup(texLoc, glow, fMode, fAlpha, fSu, fSv, fTr, fTg, fTb, new java.util.LinkedHashSet<>()));
+            }
+            List<BoneTexGroup> out = new ArrayList<>(byKey.size());
+            for (Map.Entry<String, List<String>> e : byKey.entrySet()) {
+                BoneTexGroup m = meta.get(e.getKey());
+                out.add(new BoneTexGroup(m.texture, m.glow, m.blendMode, m.alpha, m.speedU, m.speedV, m.r, m.g, m.b,
+                        java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(e.getValue()))));
+            }
+            return java.util.Collections.unmodifiableList(out);
+        });
+    }
+
+    private java.util.Set<String> getBoneTexOverrideSet(String skinId) {
+        if (polyMeshModel == null) return java.util.Collections.emptySet();
+        return cachedBoneTexOverrides.computeIfAbsent(skinId, id -> {
+            Map<String, String> btex = polyMeshModel.getBoneTexturesForSkin(id);
+            if (btex.isEmpty()) return java.util.Collections.emptySet();
+            return java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(btex.keySet()));
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -213,6 +316,8 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     private void loadSkinExtras(ResourceLocation modelLocation, JsonObject rawJson) {
         this.skinTextures.clear();
+        this.cachedBoneTexGroups.clear();
+        this.cachedBoneTexOverrides.clear();
         this.skinNbtKey = "MeshSkin";
         this.defaultSkinId = "base";
         if (rawJson == null || !rawJson.has("extras") || !rawJson.get("extras").isJsonObject()) return;

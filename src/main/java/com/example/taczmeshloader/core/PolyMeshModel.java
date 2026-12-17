@@ -66,8 +66,56 @@ public class PolyMeshModel {
     private final Map<String, Set<String>> skinHiddenCache = new HashMap<>();
     private Set<String> skinHiddenBones = Collections.emptySet();
     private String activeSkinId = "";
+    private final Map<String, NbtRule> boneNbtRules = new LinkedHashMap<>();
+    private final Set<String> nbtHiddenBones = new HashSet<>();
+    private final Set<String> inspectHideBones = new HashSet<>();
+    private volatile boolean inspectHideActive = false;
+    private final Set<String> firstPersonOnlyBones = new HashSet<>();
+    private final Set<String> thirdPersonOnlyBones = new HashSet<>();
+    private boolean viewIsFirstPerson = true;
+    private boolean viewFilterEnabled = false;
+    private final Map<String, float[]> staticScales = new LinkedHashMap<>();
+    private final Map<String, String> boneTextures = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> boneTextureSkins = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> boneTexturesCache = new HashMap<>();
+    private final Set<String> glowBones = new HashSet<>();
+    private final Set<String> glowOpaqueBones = new HashSet<>();
+    private final Map<String, String> glowBlendModes = new LinkedHashMap<>();
+    private final Map<String, float[]> glowScroll = new LinkedHashMap<>();
+    private final Map<String, Float> glowAlpha = new LinkedHashMap<>();
+    private final Map<String, Map<String, float[]>> glowTint = new LinkedHashMap<>();
+    private final Set<String> emissiveBodyBones = new HashSet<>();
+    private Set<String> customPassBones = Collections.emptySet();
+    private int lightSkyCap = -1;
+    private int lightBlockCap = -1;
+    private float lightSkyKeep = 0f;
+    private float lightBlockKeep = 0f;
     private List<String> cachedAllBoneNames = null;
     private Map<String, String> cachedBoneParentMap = null;
+
+    public static final class NbtRule {
+        public final String key;
+        public final Set<String> values;
+        public final boolean defaultWhenMissing;
+
+        public NbtRule(String key, Set<String> values, boolean defaultWhenMissing) {
+            this.key = key;
+            this.values = Collections.unmodifiableSet(values);
+            this.defaultWhenMissing = defaultWhenMissing;
+        }
+
+        public boolean matches(@Nullable net.minecraft.nbt.CompoundTag tag) {
+            String v = (tag != null && tag.contains(key)) ? tag.getString(key) : "";
+            if (v == null || v.isEmpty()) {
+                return defaultWhenMissing || values.contains("");
+            }
+            return values.contains(v);
+        }
+
+        public boolean matches(@Nullable net.minecraft.world.item.ItemStack stack) {
+            return matches(com.example.taczmeshloader.util.TmlItemData.getTag(stack));
+        }
+    }
 
     private static final Function<ResourceLocation, RenderType> TRANSLUCENT_CULL =
             Util.memoize(RenderType::entityTranslucentCull);
@@ -119,7 +167,167 @@ public class PolyMeshModel {
     }
 
     private boolean isSkinHidden(String boneName) {
-        return !skinHiddenBones.isEmpty() && skinHiddenBones.contains(boneName);
+        return (!skinHiddenBones.isEmpty() && skinHiddenBones.contains(boneName))
+                || (!nbtHiddenBones.isEmpty() && nbtHiddenBones.contains(boneName))
+                || (inspectHideActive && !inspectHideBones.isEmpty() && inspectHideBones.contains(boneName))
+                || (viewFilterEnabled && ((viewIsFirstPerson && thirdPersonOnlyBones.contains(boneName))
+                || (!viewIsFirstPerson && firstPersonOnlyBones.contains(boneName))));
+    }
+
+    private boolean isSkippedByCustomPass(String boneName) {
+        return !customPassBones.isEmpty() && customPassBones.contains(boneName);
+    }
+
+    public void updateBoneNbtVisibility(@Nullable net.minecraft.world.item.ItemStack stack) {
+        updateBoneNbtVisibility(com.example.taczmeshloader.util.TmlItemData.getTag(stack));
+    }
+
+    public void updateBoneNbtVisibility(@Nullable net.minecraft.nbt.CompoundTag tag) {
+        nbtHiddenBones.clear();
+        if (boneNbtRules.isEmpty()) return;
+        for (Map.Entry<String, NbtRule> e : boneNbtRules.entrySet()) {
+            if (!e.getValue().matches(tag)) {
+                nbtHiddenBones.add(e.getKey());
+            }
+        }
+    }
+
+    public void setInspectHideActive(boolean active) {
+        this.inspectHideActive = active;
+    }
+
+    public void setViewFilter(boolean enabled, boolean firstPerson) {
+        this.viewFilterEnabled = enabled;
+        this.viewIsFirstPerson = firstPerson;
+    }
+
+    public void setLightLimits(int skyCap, int blockCap, float skyKeep, float blockKeep) {
+        this.lightSkyCap = skyCap;
+        this.lightBlockCap = blockCap;
+        this.lightSkyKeep = skyKeep;
+        this.lightBlockKeep = blockKeep;
+    }
+
+    private static int softenLight(int v, int cap, float keep) {
+        if (cap < 0 || v <= cap) return v;
+        int out = Math.round(cap + (v - cap) * keep);
+        return Math.max(0, Math.min(15, out));
+    }
+
+    private int applyLightLimit(int packed) {
+        if (lightSkyCap < 0 && lightBlockCap < 0) return packed;
+        int block = (packed >> 4) & 0xF;
+        int sky = (packed >> 20) & 0xF;
+        sky = softenLight(sky, lightSkyCap, lightSkyKeep);
+        block = softenLight(block, lightBlockCap, lightBlockKeep);
+        return (packed & ~0x00F000F0) | (block << 4) | (sky << 20);
+    }
+
+    public Map<String, String> getBoneTexturesForSkin(@Nullable String skinId) {
+        if (boneTextures.isEmpty() && boneTextureSkins.isEmpty()) return Collections.emptyMap();
+        String eff = (skinId == null || skinId.isBlank()) ? "base" : skinId;
+        Map<String, String> cached = boneTexturesCache.get(eff);
+        if (cached != null) return cached;
+        Map<String, String> resolved = new LinkedHashMap<>(boneTextures);
+        for (Map.Entry<String, Map<String, String>> e : boneTextureSkins.entrySet()) {
+            Map<String, String> per = e.getValue();
+            String tex = per.get(eff);
+            if (tex == null) tex = per.get("default");
+            if (tex == null) tex = per.get("base");
+            if (tex != null && !tex.isEmpty()) resolved.put(e.getKey(), tex);
+        }
+        Map<String, String> out = resolved.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(resolved);
+        boneTexturesCache.put(eff, out);
+        return out;
+    }
+
+    public Set<String> getGlowBones() { return glowBones; }
+    public boolean isGlowBone(String name) { return glowBones.contains(name); }
+    public boolean isGlowOpaque(String name) { return glowOpaqueBones.contains(name); }
+    @Nullable public String getGlowBlendMode(String name) { return glowBlendModes.get(name); }
+    @Nullable public float[] getGlowScroll(String name) { return glowScroll.get(name); }
+    public float getGlowAlpha(String name) { Float f = glowAlpha.get(name); return f != null ? f : 1.0f; }
+    @Nullable
+    public float[] getGlowTint(String name, @Nullable String skinId) {
+        Map<String, float[]> per = glowTint.get(name);
+        if (per == null || per.isEmpty()) return null;
+        String eff = (skinId == null || skinId.isBlank()) ? "base" : skinId;
+        float[] v = per.get(eff);
+        if (v != null) return v;
+        v = per.get("default");
+        if (v != null) return v;
+        return per.get("");
+    }
+    public Map<String, NbtRule> getBoneNbtRules() { return Collections.unmodifiableMap(boneNbtRules); }
+    public Map<String, float[]> getStaticScales() { return Collections.unmodifiableMap(staticScales); }
+    public Set<String> getEmissiveBodyBones() { return Collections.unmodifiableSet(emissiveBodyBones); }
+    public boolean isBoneHiddenForState(String boneName) { return isSkinHidden(boneName); }
+
+    public void setCustomPassBones(@Nullable Set<String> bones) {
+        this.customPassBones = (bones == null || bones.isEmpty()) ? Collections.emptySet() : bones;
+    }
+
+    public void renderSubsetConsumer(PoseStack ps, VertexConsumer vc, Set<String> targetBones,
+                                     int light, int overlay, float r, float g, float b, float a) {
+        if (meshMap.isEmpty() || targetBones == null || targetBones.isEmpty()) return;
+        renderSubsetBones(this.root, ps, vc, targetBones, light, overlay, r, g, b, a);
+    }
+
+    private void renderSubsetBones(IPolyMeshBone bone, PoseStack ps, VertexConsumer vc, Set<String> targetBones,
+                                   int light, int overlay, float r, float g, float b, float a) {
+        if (!bone.isVisible() || !meshAncestorBones.contains(bone.getName())) return;
+        if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
+        if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
+        if (ocularRingBonesHidden && ocularRingBones.contains(bone.getName())) return;
+        if (divisionBones.contains(bone.getName())) return;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        float[] sc = staticScales.get(bone.getName());
+        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
+        if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName())) {
+            List<PolyMesh> meshes = meshMap.get(bone.getName());
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+                }
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderSubsetBones(child, ps, vc, targetBones, light, overlay, r, g, b, a);
+        }
+        ps.popPose();
+    }
+
+    private static float[] readRgb(JsonArray arr) {
+        float r = arr.size() > 0 ? arr.get(0).getAsFloat() : 1f;
+        float g = arr.size() > 1 ? arr.get(1).getAsFloat() : 1f;
+        float b = arr.size() > 2 ? arr.get(2).getAsFloat() : 1f;
+        return new float[]{r, g, b};
+    }
+
+    private static @Nullable String readGlowBlendMode(JsonObject bone) {
+        String raw = null;
+        for (String key : new String[]{"glow_blend", "blend_mode", "blend"}) {
+            if (bone.has(key) && bone.get(key).isJsonPrimitive()) {
+                raw = bone.get(key).getAsString();
+                break;
+            }
+        }
+        if (raw == null && bone.has("glow") && bone.get("glow").isJsonObject()) {
+            JsonObject g = bone.getAsJsonObject("glow");
+            for (String key : new String[]{"blend", "blend_mode", "mode"}) {
+                if (g.has(key) && g.get(key).isJsonPrimitive()) {
+                    raw = g.get(key).getAsString();
+                    break;
+                }
+            }
+        }
+        if (raw == null) return null;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if ("alpha".equals(s) || "translucent".equals(s) || "blend".equals(s)) return "translucent";
+        if ("opaque".equals(s) || "solid".equals(s)) return "opaque";
+        if ("add".equals(s) || "additive".equals(s)) return "additive";
+        return null;
     }
 
     public List<String> getAllBoneNames() {
@@ -239,6 +447,64 @@ public class PolyMeshModel {
             JsonObject boneObj = boneElem.getAsJsonObject();
             if (!boneObj.has("name")) continue;
             String name = boneObj.get("name").getAsString();
+            if (boneObj.has("inspect_hide") && boneObj.get("inspect_hide").isJsonPrimitive()
+                    && boneObj.get("inspect_hide").getAsBoolean()) {
+                inspectHideBones.add(name);
+            }
+            if (boneObj.has("first_person_only") && boneObj.get("first_person_only").isJsonPrimitive()
+                    && boneObj.get("first_person_only").getAsBoolean()) {
+                firstPersonOnlyBones.add(name);
+            }
+            if (boneObj.has("third_person_only") && boneObj.get("third_person_only").isJsonPrimitive()
+                    && boneObj.get("third_person_only").getAsBoolean()) {
+                thirdPersonOnlyBones.add(name);
+            }
+            if (boneObj.has("texture")) {
+                JsonElement te = boneObj.get("texture");
+                if (te.isJsonPrimitive() && te.getAsJsonPrimitive().isString()) {
+                    boneTextures.put(name, te.getAsString());
+                } else if (te.isJsonObject()) {
+                    Map<String, String> per = new LinkedHashMap<>();
+                    for (Map.Entry<String, JsonElement> en : te.getAsJsonObject().entrySet()) {
+                        if (en.getValue().isJsonPrimitive()) per.put(en.getKey(), en.getValue().getAsString());
+                    }
+                    if (!per.isEmpty()) boneTextureSkins.put(name, per);
+                }
+            }
+            if (boneObj.has("glow")) {
+                JsonElement gl = boneObj.get("glow");
+                if (gl.isJsonPrimitive() && gl.getAsBoolean()) {
+                    glowBones.add(name);
+                } else if (gl.isJsonObject()) {
+                    glowBones.add(name);
+                    JsonObject go = gl.getAsJsonObject();
+                    if (go.has("opaque") && go.get("opaque").isJsonPrimitive() && go.get("opaque").getAsBoolean()) {
+                        glowOpaqueBones.add(name);
+                    }
+                    float su = go.has("speed_u") ? go.get("speed_u").getAsFloat() : 0f;
+                    float sv = go.has("speed_v") ? go.get("speed_v").getAsFloat() : 0f;
+                    if (su != 0f || sv != 0f) glowScroll.put(name, new float[]{su, sv});
+                    if (go.has("alpha")) glowAlpha.put(name, go.get("alpha").getAsFloat());
+                    JsonElement ti = go.get("tint");
+                    if (ti != null && !ti.isJsonNull()) {
+                        Map<String, float[]> per = new LinkedHashMap<>();
+                        if (ti.isJsonArray()) {
+                            per.put("", readRgb(ti.getAsJsonArray()));
+                        } else if (ti.isJsonObject()) {
+                            for (Map.Entry<String, JsonElement> en : ti.getAsJsonObject().entrySet()) {
+                                if (en.getValue().isJsonArray()) per.put(en.getKey(), readRgb(en.getValue().getAsJsonArray()));
+                            }
+                        }
+                        if (!per.isEmpty()) glowTint.put(name, per);
+                    }
+                }
+                String bm = readGlowBlendMode(boneObj);
+                if (bm != null) glowBlendModes.put(name, bm);
+            }
+            if (boneObj.has("emissive") && boneObj.get("emissive").isJsonPrimitive()
+                    && boneObj.get("emissive").getAsBoolean()) {
+                emissiveBodyBones.add(name);
+            }
             if (boneObj.has("skins")) {
                 Set<String> allow = new LinkedHashSet<>();
                 JsonElement sk = boneObj.get("skins");
@@ -255,6 +521,29 @@ public class PolyMeshModel {
                 }
                 if (!allow.isEmpty()) {
                     boneSkins.put(name, Collections.unmodifiableSet(allow));
+                }
+            }
+            if (boneObj.has("nbt_match") && boneObj.get("nbt_match").isJsonObject()) {
+                JsonObject nm = boneObj.getAsJsonObject("nbt_match");
+                String key = nm.has("key") && nm.get("key").isJsonPrimitive() ? nm.get("key").getAsString() : "";
+                if (!key.isEmpty()) {
+                    Set<String> vals = new LinkedHashSet<>();
+                    if (nm.has("values") && nm.get("values").isJsonArray()) {
+                        for (JsonElement e : nm.getAsJsonArray("values")) {
+                            if (e.isJsonPrimitive()) vals.add(e.getAsString());
+                        }
+                    } else if (nm.has("value") && nm.get("value").isJsonPrimitive()) {
+                        vals.add(nm.get("value").getAsString());
+                    }
+                    boolean dflt = nm.has("default_when_missing") && nm.get("default_when_missing").isJsonPrimitive()
+                            && nm.get("default_when_missing").getAsBoolean();
+                    boneNbtRules.put(name, new NbtRule(key, vals, dflt));
+                }
+            }
+            if (boneObj.has("scale") && boneObj.get("scale").isJsonArray()) {
+                JsonArray sc = boneObj.getAsJsonArray("scale");
+                if (sc.size() >= 3) {
+                    staticScales.put(name, new float[]{sc.get(0).getAsFloat(), sc.get(1).getAsFloat(), sc.get(2).getAsFloat()});
                 }
             }
             if (!boneObj.has("poly_mesh")) continue;
@@ -482,15 +771,18 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        float[] sc = staticScales.get(bone.getName());
+        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName())) {
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isSkippedByCustomPass(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
-                int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
+                int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName()))
+                        ? 15728880 : applyLightLimit(light);
                 for (PolyMesh mesh : meshes) {
                     // 【AR 対応】AR で描けたらそれで終わり。描けなければ従来の通常描画
                     if (arAllowedThisPass

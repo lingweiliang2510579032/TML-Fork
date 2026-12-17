@@ -140,6 +140,10 @@ public final class CharmLogic {
     }
 
     public static Result installOrSwap(SlotInventory inv, int gunSlot, Item charmItem, ResourceLocation targetCharmId, boolean creativeMode) {
+        return installOrSwap(inv, gunSlot, charmItem, targetCharmId, creativeMode, false);
+    }
+
+    public static Result installOrSwap(SlotInventory inv, int gunSlot, Item charmItem, ResourceLocation targetCharmId, boolean creativeMode, boolean liberatedMode) {
         if (inv == null || charmItem == null || gunSlot < 0 || gunSlot >= inv.size()) return Result.INVALID_GUN;
         if (targetCharmId == null) return Result.UNKNOWN_CHARM;
         ItemStack gunStack = inv.getStack(gunSlot);
@@ -148,6 +152,21 @@ public final class CharmLogic {
         ResourceLocation oldCharmId = readGunCharmId(gunStack);
         ItemStack oldExternal = BrainlayersCharmCompat.readGunCharmItem(gunStack);
         if (oldExternal.isEmpty() && targetCharmId.equals(oldCharmId)) return Result.SUCCESS;
+
+        if (liberatedMode) {
+            if (!oldExternal.isEmpty()) {
+                ItemStack extCopy = oldExternal.copy();
+                if (!creativeMode) {
+                    if (!tryAddToInventory(inv, extCopy)) return Result.INVENTORY_FULL;
+                } else if (!containsSame(inv, extCopy)) {
+                    tryAddToInventory(inv, extCopy);
+                }
+            }
+            BrainlayersCharmCompat.writeGunCharmItem(gunStack, null);
+            writeGunCharmId(gunStack, targetCharmId);
+            inv.setStack(gunSlot, gunStack);
+            return Result.SUCCESS;
+        }
 
         int srcSlot = findCharmSlot(inv, charmItem, targetCharmId, gunSlot);
         if (srcSlot < 0) {
@@ -189,6 +208,10 @@ public final class CharmLogic {
     }
 
     public static Result installExternalItemOrSwap(SlotInventory inv, int gunSlot, Item charmItem, int sourceInvSlot, boolean creativeMode) {
+        return installExternalItemOrSwap(inv, gunSlot, charmItem, sourceInvSlot, creativeMode, false);
+    }
+
+    public static Result installExternalItemOrSwap(SlotInventory inv, int gunSlot, Item charmItem, int sourceInvSlot, boolean creativeMode, boolean liberatedMode) {
         if (inv == null || charmItem == null || gunSlot < 0 || gunSlot >= inv.size()) return Result.INVALID_GUN;
         if (sourceInvSlot < 0 || sourceInvSlot >= inv.size() || sourceInvSlot == gunSlot) return Result.NO_CHARM_ITEM;
         ItemStack gunStack = inv.getStack(gunSlot);
@@ -214,7 +237,7 @@ public final class CharmLogic {
 
         ItemStack oldStack = !oldExternal.isEmpty()
                 ? oldExternal.copy()
-                : (oldCharmId != null ? createCharmStack(charmItem, oldCharmId, 1) : ItemStack.EMPTY);
+                : (!liberatedMode && oldCharmId != null ? createCharmStack(charmItem, oldCharmId, 1) : ItemStack.EMPTY);
         if (!oldStack.isEmpty()) {
             if (!creativeMode) {
                 if (!tryAddToInventory(inv, oldStack)) {
@@ -232,6 +255,10 @@ public final class CharmLogic {
     }
 
     public static Result uninstall(SlotInventory inv, int gunSlot, Item charmItem, boolean creativeMode) {
+        return uninstall(inv, gunSlot, charmItem, creativeMode, false);
+    }
+
+    public static Result uninstall(SlotInventory inv, int gunSlot, Item charmItem, boolean creativeMode, boolean liberatedMode) {
         if (inv == null || charmItem == null || gunSlot < 0 || gunSlot >= inv.size()) return Result.INVALID_GUN;
         ItemStack gunStack = inv.getStack(gunSlot);
         if (gunStack == null || gunStack.isEmpty()) return Result.INVALID_GUN;
@@ -239,6 +266,12 @@ public final class CharmLogic {
         ResourceLocation oldCharmId = readGunCharmId(gunStack);
         ItemStack oldExternal = BrainlayersCharmCompat.readGunCharmItem(gunStack);
         if (oldCharmId == null && oldExternal.isEmpty()) return Result.NO_EQUIPPED_CHARM;
+
+        if (liberatedMode && oldExternal.isEmpty()) {
+            clearGunCharmId(gunStack);
+            inv.setStack(gunSlot, gunStack);
+            return Result.SUCCESS;
+        }
 
         ItemStack oldStack = !oldExternal.isEmpty() ? oldExternal.copy() : createCharmStack(charmItem, oldCharmId, 1);
         if (!creativeMode) {

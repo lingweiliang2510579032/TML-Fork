@@ -21,21 +21,37 @@ public class GunSkinCardSlot extends Button implements IStackTooltip {
 
     private final int slotIndex;
     private final Inventory inventory;
+    private final ItemStack virtualStack;
 
     public GunSkinCardSlot(int x, int y, int slotIndex, Inventory inventory, OnPress onPress) {
         super(x, y, GunRefitScreen.SLOT_SIZE, GunRefitScreen.SLOT_SIZE, Component.empty(), onPress, DEFAULT_NARRATION);
         this.slotIndex = slotIndex;
         this.inventory = inventory;
+        this.virtualStack = ItemStack.EMPTY;
+    }
+
+    public GunSkinCardSlot(int x, int y, ItemStack virtualStack, OnPress onPress) {
+        super(x, y, GunRefitScreen.SLOT_SIZE, GunRefitScreen.SLOT_SIZE, Component.empty(), onPress, DEFAULT_NARRATION);
+        this.slotIndex = -1;
+        this.inventory = null;
+        this.virtualStack = virtualStack == null ? ItemStack.EMPTY : virtualStack.copy();
     }
 
     public int getSlotIndex() {
         return slotIndex;
     }
 
+    private ItemStack displayStack() {
+        if (!virtualStack.isEmpty()) return virtualStack;
+        return (inventory != null && 0 <= slotIndex && slotIndex < inventory.getContainerSize())
+                ? inventory.getItem(slotIndex) : ItemStack.EMPTY;
+    }
+
     @Override
     public void renderTooltip(Consumer<ItemStack> consumer) {
-        if (this.isHoveredOrFocused() && 0 <= slotIndex && slotIndex < inventory.getContainerSize()) {
-            consumer.accept(inventory.getItem(slotIndex));
+        if (this.isHoveredOrFocused()) {
+            ItemStack st = displayStack();
+            if (!st.isEmpty()) consumer.accept(st);
         }
     }
 
@@ -50,7 +66,7 @@ public class GunSkinCardSlot extends Button implements IStackTooltip {
         } else {
             graphics.blit(GunRefitScreen.SLOT_TEXTURE, x + 1, y + 1, 1, 1, width - 2, height - 2, 18, 18);
         }
-        graphics.renderItem(inventory.getItem(slotIndex), x + 1, y + 1);
+        graphics.renderItem(displayStack(), x + 1, y + 1);
         RenderSystem.enableDepthTest();
         RenderSystem.disableBlend();
     }

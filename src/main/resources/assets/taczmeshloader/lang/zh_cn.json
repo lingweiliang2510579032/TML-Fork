@@ -101,5 +101,20 @@
   "message.taczmeshloader.charm.unknown": "未知的武器挂饰",
   "message.taczmeshloader.charm.no_slot": "该武器未配置挂饰插槽",
   "message.taczmeshloader.charm.transform_updated": "挂件位置与姿态已保存并同步",
-  "message.taczmeshloader.charm.transform_reset": "挂件已恢复武器默认挂点"
+  "message.taczmeshloader.charm.transform_reset": "挂件已恢复武器默认挂点",
+  "taczmeshloader.bow.no_ammo": "背包中没有可用箭矢",
+  "taczmeshloader.bow.only_one_ammo": "当前背包仅有：%s",
+  "taczmeshloader.bow.switched_ammo": "已切换箭矢：%s",
+  "taczmeshloader.bow.auto_switched_ammo": "原箭矢已耗尽，自动切换为：%s",
+  "taczmeshloader.bow.hud.switch_hint": "[%s] 切换箭矢",
+  "taczmeshloader.bow.hud.multishot": "×%s 齐射",
+  "taczmeshloader.bow.effect.normal": "高初速精准打击",
+  "taczmeshloader.bow.effect.penetrate": "破甲贯穿 · 目标高亮",
+  "taczmeshloader.bow.effect.explosion": "附着延时爆炸 · 范围击退",
+  "taczmeshloader.bow.effect.burn": "点燃目标 · 持续火焰灼烧区",
+  "taczmeshloader.bow.effect.ice": "寒冰冻结 · 霜冻减速区",
+  "taczmeshloader.bow.effect.venom": "剧毒腐蚀 · 持续毒雾区",
+  "taczmeshloader.bow.effect.recoverable": "可回收",
+  "taczmeshloader.bow.tooltip.recover_left": "剩余可回收次数：%s / %s",
+  "taczmeshloader.bow.tooltip.recover_exhausted": "剩余可回收次数：0 / %s（下次射出后消耗）"
 }

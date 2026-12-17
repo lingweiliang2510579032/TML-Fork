@@ -1,5 +1,10 @@
 package com.example.taczmeshloader;
 
+import com.example.taczmeshloader.bow.ChargeArrowZoneManager;
+import com.example.taczmeshloader.bow.ChargeWeaponNetwork;
+import com.example.taczmeshloader.bow.ChargeWeaponServer;
+import com.example.taczmeshloader.bow.client.ChargeWeaponClient;
+import com.example.taczmeshloader.bow.client.ChargeWeaponHudOverlay;
 import com.example.taczmeshloader.charm.CharmCatalog;
 import com.example.taczmeshloader.charm.CharmRefitScreenHook;
 import com.example.taczmeshloader.charm.ManageGunCharmPayload;
@@ -45,6 +50,8 @@ public class TacZMeshLoaderMod {
         NeoForge.EVENT_BUS.addListener(CharmCatalog::onAddReloadListeners);
         NeoForge.EVENT_BUS.addListener(KillIconRegistry::onAddReloadListeners);
         NeoForge.EVENT_BUS.register(KillIconServerHandler.INSTANCE);
+        NeoForge.EVENT_BUS.register(ChargeWeaponServer.class);
+        NeoForge.EVENT_BUS.register(ChargeArrowZoneManager.class);
 
         if (FMLLoader.getDist() == Dist.CLIENT) {
             modEventBus.addListener(TaczMeshyIntegration::onClientSetup);
@@ -55,7 +62,8 @@ public class TacZMeshLoaderMod {
             modEventBus.addListener(SkinCardItem.ClientRender::registerClientExtensions);
             modEventBus.addListener(KillIconCardItem.ClientRender::registerClientExtensions);
             modEventBus.addListener(KillIconHudOverlay::onRegisterGuiLayers);
-            LOGGER.info("[TML-Fork] Registered TacZ client setup, charm/skin/killicon catalogs, HUD layer & item renderers.");
+            modEventBus.addListener(ChargeWeaponHudOverlay::onRegisterGuiLayers);
+            LOGGER.info("[TML-Fork] Registered TacZ client setup, charm/skin/killicon catalogs, HUD layers & item renderers.");
 
             NeoForge.EVENT_BUS.register(MeshyBatchFlushHandler.class);
             NeoForge.EVENT_BUS.register(ShaderStateTracker.class);
@@ -64,6 +72,7 @@ public class TacZMeshLoaderMod {
             NeoForge.EVENT_BUS.addListener(CharmRefitScreenHook::onScreenRender);
             NeoForge.EVENT_BUS.addListener(MeleeSkinScreen::onKey);
             NeoForge.EVENT_BUS.addListener(KillIconHudOverlay::onClientLogout);
+            NeoForge.EVENT_BUS.register(ChargeWeaponClient.class);
             LOGGER.info("[TML-Fork] Registered unified refit UI hook, melee refit keybind, batch flush handler & shader state tracker.");
         }
     }
@@ -95,5 +104,6 @@ public class TacZMeshLoaderMod {
                 TriggerKillIconPayload.STREAM_CODEC,
                 TriggerKillIconPayload::handle
         );
+        ChargeWeaponNetwork.register(registrar);
     }
 }

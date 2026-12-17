@@ -2,6 +2,7 @@ package com.example.taczmeshloader.killicon;
 
 import com.example.taczmeshloader.TacZMeshLoaderMod;
 import com.example.taczmeshloader.charm.CharmLogic;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.ModItems;
 import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.util.WeaponIdHelper;
@@ -71,10 +72,11 @@ public record ManageWeaponKillIconPayload(
 
             CharmLogic.SlotInventory inv = KillIconLogic.playerInventoryWithOffhand(player.getInventory());
             boolean creative = player.getAbilities().instabuild;
+            boolean liberated = TaczAddonCompat.isLiberateAttachmentServer(player);
             KillIconLogic.Result result;
 
             if (msg.killIconId.isEmpty()) {
-                result = KillIconLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), creative);
+                result = KillIconLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), creative, liberated);
             } else {
                 ResourceLocation targetId = ResourceLocation.tryParse(msg.killIconId);
                 KillIconDefinition def = KillIconRegistry.getDefinition(targetId);
@@ -91,7 +93,7 @@ public record ManageWeaponKillIconPayload(
                     return;
                 }
                 result = KillIconLogic.installOrSwap(
-                        inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), targetId, creative, msg.preferredCardSlot);
+                        inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), targetId, creative, liberated, msg.preferredCardSlot);
             }
 
             switch (result) {

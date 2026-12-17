@@ -3,6 +3,7 @@ package com.example.taczmeshloader.charm;
 import com.example.taczmeshloader.client.GunSkinCardSlot;
 import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.client.GunSkinSlot;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
 import com.example.taczmeshloader.killicon.GunKillIconSlot;
 import com.example.taczmeshloader.killicon.KillIconCardItem;
@@ -21,6 +22,7 @@ import com.tacz.guns.client.gui.components.refit.RefitTurnPageButton;
 import com.tacz.guns.client.gui.components.refit.RefitUnloadButton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -52,7 +54,8 @@ public final class CharmRefitScreenHook {
     private static final int UNLOAD_ABOVE_OFFSET_Y = 10;
     private static final int LIST_Y = 50;
 
-    private record SlotCandidate(int slotIndex, ResourceLocation entryId, boolean compatible) {}
+    private record SlotCandidate(int slotIndex, ResourceLocation entryId, boolean compatible, @Nullable ItemStack virtualStack) {}
+    private record SkinCandidate(int cardSlot, String skinId, ItemStack displayStack) {}
 
     private static boolean skinSelected = false;
     private static boolean charmSelected = false;
@@ -127,6 +130,8 @@ public final class CharmRefitScreenHook {
         StringBuilder sb = new StringBuilder();
         sb.append(inv.selected)
                 .append('|')
+                .append(TaczAddonCompat.isLiberateAttachmentClient() ? '1' : '0')
+                .append('|')
                 .append(TmlItemData.getTag(inv.getItem(inv.selected)))
                 .append('|')
                 .append(RefitTransform.getCurrentTransformType());
@@ -180,20 +185,20 @@ public final class CharmRefitScreenHook {
 
         if (showSkinColumn && skinInfo != null) {
             ResourceLocation gunId = WeaponIdHelper.weaponId(gun);
-            List<Integer> cards = matchingSkinCards(inv, gunId, skinInfo);
+            List<SkinCandidate> cards = matchingSkinCards(inv, gunId, skinInfo);
             int totalPage = cards.isEmpty() ? 0 : (cards.size() - 1) / PAGE_SIZE;
             skinPage = Math.max(0, Math.min(skinPage, totalPage));
             int pageStart = skinPage * PAGE_SIZE;
             int shown = 0;
             for (int k = pageStart; k < cards.size() && shown < PAGE_SIZE; k++, shown++) {
-                final int cardSlot = cards.get(k);
-                out.add(new GunSkinCardSlot(colX, LIST_Y + shown * SLOT, cardSlot, inv, b -> {
-                    ItemStack card = inv.getItem(cardSlot);
-                    String sid = SkinCardItem.skinId(card);
-                    if (!sid.isEmpty()) {
-                        PacketDistributor.sendToServer(new SetGunSkinPayload(gunSlot, skinInfo.nbtKey, sid, cardSlot));
-                    }
-                }));
+                final SkinCandidate cand = cards.get(k);
+                Button.OnPress onPress = b -> PacketDistributor.sendToServer(
+                        new SetGunSkinPayload(gunSlot, skinInfo.nbtKey, cand.skinId, cand.cardSlot));
+                if (cand.cardSlot >= 0) {
+                    out.add(new GunSkinCardSlot(colX, LIST_Y + shown * SLOT, cand.cardSlot, inv, onPress));
+                } else {
+                    out.add(new GunSkinCardSlot(colX, LIST_Y + shown * SLOT, cand.displayStack, onPress));
+                }
             }
             if (skinPage < totalPage) {
                 out.add(new RefitTurnPageButton(colX, LIST_Y + SLOT * PAGE_SIZE + 2, false,
@@ -249,23 +254,25 @@ public final class CharmRefitScreenHook {
                     int shown = 0;
                     for (int k = pageStart; k < entries.size() && shown < PAGE_SIZE; k++, shown++) {
                         final SlotCandidate candidate = entries.get(k);
-                        out.add(new GunCharmSlot.CharmItemSlot(
-                                colX, LIST_Y + shown * SLOT, candidate.slotIndex, inv, candidate.compatible,
-                                b -> {
-                                    if (!candidate.compatible) {
-                                        if (mc.player != null) {
-                                            mc.player.displayClientMessage(
-                                                    Component.translatable("message.taczmeshloader.charm.incompatible"), true);
-                                        }
-                                        return;
-                                    }
-                                    if (BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(candidate.entryId)) {
-                                        installExternalCharm(gunSlot, candidate.slotIndex);
-                                    } else {
-                                        installCharm(gunSlot, candidate.entryId);
-                                    }
+                        Button.OnPress onPress = b -> {
+                            if (!candidate.compatible) {
+                                if (mc.player != null) {
+                                    mc.player.displayClientMessage(
+                                            Component.translatable("message.taczmeshloader.charm.incompatible"), true);
                                 }
-                        ));
+                                return;
+                            }
+                            if (candidate.slotIndex >= 0 && BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(candidate.entryId)) {
+                                installExternalCharm(gunSlot, candidate.slotIndex);
+                            } else {
+                                installCharm(gunSlot, candidate.entryId);
+                            }
+                        };
+                        if (candidate.virtualStack != null) {
+                            out.add(new GunCharmSlot.CharmItemSlot(colX, LIST_Y + shown * SLOT, candidate.virtualStack, candidate.compatible, onPress));
+                        } else {
+                            out.add(new GunCharmSlot.CharmItemSlot(colX, LIST_Y + shown * SLOT, candidate.slotIndex, inv, candidate.compatible, onPress));
+                        }
                     }
                     if (charmPage < totalPage) {
                         out.add(new RefitTurnPageButton(colX, LIST_Y + SLOT * PAGE_SIZE + 2, false,
@@ -339,20 +346,22 @@ public final class CharmRefitScreenHook {
                     int shown = 0;
                     for (int k = pageStart; k < entries.size() && shown < PAGE_SIZE; k++, shown++) {
                         final SlotCandidate candidate = entries.get(k);
-                        out.add(new GunKillIconSlot.KillIconItemSlot(
-                                colX, LIST_Y + shown * SLOT, candidate.slotIndex, inv, candidate.compatible,
-                                b -> {
-                                    if (!candidate.compatible) {
-                                        if (mc.player != null) {
-                                            mc.player.displayClientMessage(
-                                                    Component.translatable("message.taczmeshloader.killicon.incompatible"), true);
-                                        }
-                                        return;
-                                    }
-                                    PacketDistributor.sendToServer(new ManageWeaponKillIconPayload(
-                                            gunSlot, candidate.entryId.toString(), candidate.slotIndex));
+                        Button.OnPress onPress = b -> {
+                            if (!candidate.compatible) {
+                                if (mc.player != null) {
+                                    mc.player.displayClientMessage(
+                                            Component.translatable("message.taczmeshloader.killicon.incompatible"), true);
                                 }
-                        ));
+                                return;
+                            }
+                            PacketDistributor.sendToServer(new ManageWeaponKillIconPayload(
+                                    gunSlot, candidate.entryId.toString(), candidate.slotIndex));
+                        };
+                        if (candidate.virtualStack != null) {
+                            out.add(new GunKillIconSlot.KillIconItemSlot(colX, LIST_Y + shown * SLOT, candidate.virtualStack, candidate.compatible, onPress));
+                        } else {
+                            out.add(new GunKillIconSlot.KillIconItemSlot(colX, LIST_Y + shown * SLOT, candidate.slotIndex, inv, candidate.compatible, onPress));
+                        }
                     }
                     if (killIconPage < totalPage) {
                         out.add(new RefitTurnPageButton(colX, LIST_Y + SLOT * PAGE_SIZE + 2, false,
@@ -373,16 +382,24 @@ public final class CharmRefitScreenHook {
         }
     }
 
-    private static List<Integer> matchingSkinCards(Inventory inv, @Nullable ResourceLocation gunId, GunSkinCatalog.Info info) {
-        List<Integer> out = new ArrayList<>();
+    private static List<SkinCandidate> matchingSkinCards(Inventory inv, @Nullable ResourceLocation gunId, GunSkinCatalog.Info info) {
+        List<SkinCandidate> out = new ArrayList<>();
         if (gunId == null) return out;
+        boolean liberated = TaczAddonCompat.isLiberateAttachmentClient();
+        if (liberated) {
+            for (String sid : info.ids) {
+                if (sid == null || sid.isEmpty()) continue;
+                out.add(new SkinCandidate(-1, sid, SkinCardItem.create(gunId, sid, 1)));
+            }
+            return out;
+        }
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof SkinCardItem)) continue;
             if (!gunId.equals(SkinCardItem.gunId(st))) continue;
             String sid = SkinCardItem.skinId(st);
             if (!sid.isEmpty() && info.ids.contains(sid)) {
-                out.add(i);
+                out.add(new SkinCandidate(i, sid, st));
             }
         }
         return out;
@@ -391,20 +408,34 @@ public final class CharmRefitScreenHook {
     private static List<SlotCandidate> matchingCharms(Inventory inv, ResourceLocation gunId) {
         List<SlotCandidate> compatible = new ArrayList<>();
         List<SlotCandidate> incompatible = new ArrayList<>();
+        boolean liberated = TaczAddonCompat.isLiberateAttachmentClient();
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (BrainlayersCharmCompat.isBeadArtwork(st)) {
-                compatible.add(new SlotCandidate(i, BrainlayersCharmCompat.SENTINEL_CHARM_ID, true));
-                continue;
+                compatible.add(new SlotCandidate(i, BrainlayersCharmCompat.SENTINEL_CHARM_ID, true, null));
             }
+        }
+        if (liberated) {
+            for (CharmDefinition def : CharmCatalog.all()) {
+                if (def == null || def.id() == null) continue;
+                boolean ok = CharmLogic.isCompatible(def, gunId, null, Collections.emptySet());
+                ItemStack virt = WeaponCharmItem.create(def.id());
+                if (ok) compatible.add(new SlotCandidate(-1, def.id(), true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id(), false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof WeaponCharmItem)) continue;
             ResourceLocation cid = WeaponCharmItem.charmId(st);
             if (cid == null) continue;
             CharmDefinition def = CharmCatalog.get(cid);
             if (def == null) continue;
             boolean ok = CharmLogic.isCompatible(def, gunId, null, Collections.emptySet());
-            if (ok) compatible.add(new SlotCandidate(i, cid, true));
-            else incompatible.add(new SlotCandidate(i, cid, false));
+            if (ok) compatible.add(new SlotCandidate(i, cid, true, null));
+            else incompatible.add(new SlotCandidate(i, cid, false, null));
         }
         compatible.addAll(incompatible);
         return compatible;
@@ -413,6 +444,18 @@ public final class CharmRefitScreenHook {
     private static List<SlotCandidate> matchingKillIcons(Inventory inv, ResourceLocation gunId) {
         List<SlotCandidate> compatible = new ArrayList<>();
         List<SlotCandidate> incompatible = new ArrayList<>();
+        boolean liberated = TaczAddonCompat.isLiberateAttachmentClient();
+        if (liberated) {
+            for (KillIconDefinition def : KillIconRegistry.allDefinitions()) {
+                if (def == null || def.id == null) continue;
+                boolean ok = KillIconLogic.isCompatible(def, gunId, null, Collections.emptySet());
+                ItemStack virt = KillIconCardItem.create(def.id);
+                if (ok) compatible.add(new SlotCandidate(-1, def.id, true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id, false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
             if (!(st.getItem() instanceof KillIconCardItem)) continue;
@@ -421,8 +464,8 @@ public final class CharmRefitScreenHook {
             KillIconDefinition def = KillIconRegistry.getDefinition(iid);
             if (def == null) continue;
             boolean ok = KillIconLogic.isCompatible(def, gunId, null, Collections.emptySet());
-            if (ok) compatible.add(new SlotCandidate(i, iid, true));
-            else incompatible.add(new SlotCandidate(i, iid, false));
+            if (ok) compatible.add(new SlotCandidate(i, iid, true, null));
+            else incompatible.add(new SlotCandidate(i, iid, false, null));
         }
         compatible.addAll(incompatible);
         return compatible;
