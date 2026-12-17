@@ -152,6 +152,8 @@ public class GunCharmSlot extends Button implements IComponentTooltip {
         private final Inventory inventory;
         private final int slotIndex;
         private final boolean compatible;
+        @Nullable
+        private final ItemStack virtualStack;
 
         public CharmItemSlot(
                 int x,
@@ -165,6 +167,21 @@ public class GunCharmSlot extends Button implements IComponentTooltip {
             this.slotIndex = slotIndex;
             this.inventory = inventory;
             this.compatible = compatible;
+            this.virtualStack = null;
+        }
+
+        public CharmItemSlot(
+                int x,
+                int y,
+                ItemStack displayStack,
+                boolean compatible,
+                OnPress onPress
+        ) {
+            super(x, y, GunRefitScreen.SLOT_SIZE, GunRefitScreen.SLOT_SIZE, Component.empty(), onPress, DEFAULT_NARRATION);
+            this.slotIndex = -1;
+            this.inventory = null;
+            this.compatible = compatible;
+            this.virtualStack = displayStack == null ? ItemStack.EMPTY : displayStack.copy();
         }
 
         public int getSlotIndex() {
@@ -175,10 +192,20 @@ public class GunCharmSlot extends Button implements IComponentTooltip {
             return compatible;
         }
 
+        private ItemStack displayStack() {
+            if (virtualStack != null) {
+                return virtualStack;
+            }
+            if (inventory != null && slotIndex >= 0 && slotIndex < inventory.getContainerSize()) {
+                return inventory.getItem(slotIndex);
+            }
+            return ItemStack.EMPTY;
+        }
+
         @Override
         public void renderTooltip(Consumer<List<Component>> consumer) {
             if (!this.isHoveredOrFocused()) return;
-            ItemStack stack = inventory.getItem(slotIndex);
+            ItemStack stack = displayStack();
             if (stack.isEmpty()) return;
             List<Component> lines = new ArrayList<>(IComponentTooltip.getTooltipFromItem(stack));
             if (!compatible) {
@@ -203,7 +230,7 @@ public class GunCharmSlot extends Button implements IComponentTooltip {
                         GunRefitScreen.SLOT_SIZE, GunRefitScreen.SLOT_SIZE);
             }
 
-            ItemStack stack = inventory.getItem(slotIndex);
+            ItemStack stack = displayStack();
             graphics.renderItem(stack, x + 1, y + 1);
             if (stack.getCount() > 1) {
                 graphics.renderItemDecorations(Minecraft.getInstance().font, stack, x + 1, y + 1);

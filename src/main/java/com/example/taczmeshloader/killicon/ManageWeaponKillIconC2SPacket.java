@@ -62,10 +62,11 @@ public final class ManageWeaponKillIconC2SPacket {
 
                 CharmLogic.SlotInventory inv = CharmLogic.fromPlayerInventory(player.getInventory());
                 boolean creative = player.getAbilities().instabuild;
+                boolean liberated = com.example.taczmeshloader.compat.TaczAddonCompat.isLiberateAttachmentServer(player);
 
                 KillIconLogic.Result result;
                 if (msg.killIconId.isEmpty()) {
-                    result = KillIconLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), creative);
+                    result = KillIconLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), creative, liberated);
                 } else {
                     ResourceLocation targetId = ResourceLocation.tryParse(msg.killIconId);
                     KillIconDefinition def = KillIconRegistry.getDefinition(targetId);
@@ -94,7 +95,7 @@ public final class ManageWeaponKillIconC2SPacket {
                         return;
                     }
                     result = KillIconLogic.installOrSwap(
-                            inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), targetId, creative);
+                            inv, msg.weaponSlot, ModItems.KILLICON_CARD.get(), targetId, creative, liberated);
                 }
 
                 switch (result) {

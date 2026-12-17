@@ -12,6 +12,7 @@ import com.example.taczmeshloader.charm.CharmUiStyle;
 import com.example.taczmeshloader.charm.GunCharmSlot;
 import com.example.taczmeshloader.charm.ManageGunCharmC2SPacket;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
 import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.killfx.GunKillFxSlot;
@@ -208,21 +209,21 @@ public final class MeleeSkinScreen extends Screen {
     }
 
     private void buildSkinColumn(Inventory inv, ItemStack weapon, GunSkinCatalog.Info info, int skinX, int colX) {
-        List<Integer> cards = new ArrayList<>();
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            ItemStack card = inv.getItem(i);
-            if (card.getItem() instanceof SkinCardItem && weaponId.equals(SkinCardItem.gunId(card))
-                    && info.ids.contains(SkinCardItem.skinId(card))
-                    && !info.ids.get(0).equals(SkinCardItem.skinId(card))) {
-                cards.add(i);
-            }
-        }
+        boolean liberated = TaczAddonCompat.isLiberateAttachmentClient();
+        List<GunSkinScreenHook.SkinCandidate> cards =
+                GunSkinScreenHook.matchingSkinCandidates(inv, weaponId, info, liberated, true);
         int totalPage = cards.isEmpty() ? 0 : (cards.size() - 1) / PAGE_SIZE;
         page = Math.max(0, Math.min(page, totalPage));
         for (int n = page * PAGE_SIZE; n < cards.size() && n < (page + 1) * PAGE_SIZE; n++) {
-            int slot = cards.get(n);
-            addRenderableWidget(new GunSkinCardSlot(colX, LIST_Y + (n % PAGE_SIZE) * SLOT, slot, inv,
-                    b -> sendSkin(new SetGunSkinMessage(weaponSlot, info.nbtKey, SkinCardItem.skinId(inv.getItem(slot)), slot))));
+            GunSkinScreenHook.SkinCandidate cand = cards.get(n);
+            int yPos = LIST_Y + (n % PAGE_SIZE) * SLOT;
+            if (cand.virtualStack() != null) {
+                addRenderableWidget(new GunSkinCardSlot(colX, yPos, cand.virtualStack(),
+                        b -> sendSkin(new SetGunSkinMessage(weaponSlot, info.nbtKey, cand.skinId(), -1))));
+            } else {
+                addRenderableWidget(new GunSkinCardSlot(colX, yPos, cand.cardSlot(), inv,
+                        b -> sendSkin(new SetGunSkinMessage(weaponSlot, info.nbtKey, cand.skinId(), cand.cardSlot()))));
+            }
         }
         addPageButtons(colX, totalPage);
         String skin = GunSkinSlot.installedSkin(weapon, info);
@@ -249,23 +250,40 @@ public final class MeleeSkinScreen extends Screen {
             int start = page * PAGE_SIZE;
             for (int k = start, row = 0; k < entries.size() && row < PAGE_SIZE; k++, row++) {
                 GunSkinScreenHook.SlotCandidate cand = entries.get(k);
-                addRenderableWidget(new GunCharmSlot.CharmItemSlot(
-                        colX,
-                        LIST_Y + row * SLOT,
-                        cand.slotIndex(),
-                        inv,
-                        cand.compatible(),
-                        b -> {
-                            if (!cand.compatible()) {
-                                if (minecraft != null && minecraft.player != null) {
-                                    minecraft.player.displayClientMessage(
-                                            Component.translatable("message.taczmeshloader.charm.incompatible"), true);
-                                }
-                                return;
-                            }
-                            sendCharm(cand.entryId().toString());
+                net.minecraft.client.gui.components.Button.OnPress onPress = b -> {
+                    if (!cand.compatible()) {
+                        if (minecraft != null && minecraft.player != null) {
+                            minecraft.player.displayClientMessage(
+                                    Component.translatable("message.taczmeshloader.charm.incompatible"), true);
                         }
-                ));
+                        return;
+                    }
+                    if (cand.slotIndex() >= 0
+                            && com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID != null
+                            && com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(cand.entryId())) {
+                        sendExternalCharm(cand.slotIndex());
+                    } else {
+                        sendCharm(cand.entryId().toString());
+                    }
+                };
+                if (cand.virtualStack() != null) {
+                    addRenderableWidget(new GunCharmSlot.CharmItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.virtualStack(),
+                            cand.compatible(),
+                            onPress
+                    ));
+                } else {
+                    addRenderableWidget(new GunCharmSlot.CharmItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.slotIndex(),
+                            inv,
+                            cand.compatible(),
+                            onPress
+                    ));
+                }
             }
             addPageButtons(colX, totalPage);
             addRenderableWidget(new CharmUiStyle.TacticalButton(
@@ -318,23 +336,34 @@ public final class MeleeSkinScreen extends Screen {
             int start = page * PAGE_SIZE;
             for (int k = start, row = 0; k < entries.size() && row < PAGE_SIZE; k++, row++) {
                 GunSkinScreenHook.SlotCandidate cand = entries.get(k);
-                addRenderableWidget(new GunKillFxSlot.KillFxItemSlot(
-                        colX,
-                        LIST_Y + row * SLOT,
-                        cand.slotIndex(),
-                        inv,
-                        cand.compatible(),
-                        b -> {
-                            if (!cand.compatible()) {
-                                if (minecraft != null && minecraft.player != null) {
-                                    minecraft.player.displayClientMessage(
-                                            Component.translatable("message.taczmeshloader.killfx.incompatible"), true);
-                                }
-                                return;
-                            }
-                            sendKillFx(cand.entryId().toString());
+                net.minecraft.client.gui.components.Button.OnPress onPress = b -> {
+                    if (!cand.compatible()) {
+                        if (minecraft != null && minecraft.player != null) {
+                            minecraft.player.displayClientMessage(
+                                    Component.translatable("message.taczmeshloader.killfx.incompatible"), true);
                         }
-                ));
+                        return;
+                    }
+                    sendKillFx(cand.entryId().toString());
+                };
+                if (cand.virtualStack() != null) {
+                    addRenderableWidget(new GunKillFxSlot.KillFxItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.virtualStack(),
+                            cand.compatible(),
+                            onPress
+                    ));
+                } else {
+                    addRenderableWidget(new GunKillFxSlot.KillFxItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.slotIndex(),
+                            inv,
+                            cand.compatible(),
+                            onPress
+                    ));
+                }
             }
             addPageButtons(colX, totalPage);
         }
@@ -361,23 +390,34 @@ public final class MeleeSkinScreen extends Screen {
             int start = page * PAGE_SIZE;
             for (int k = start, row = 0; k < entries.size() && row < PAGE_SIZE; k++, row++) {
                 GunSkinScreenHook.SlotCandidate cand = entries.get(k);
-                addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(
-                        colX,
-                        LIST_Y + row * SLOT,
-                        cand.slotIndex(),
-                        inv,
-                        cand.compatible(),
-                        b -> {
-                            if (!cand.compatible()) {
-                                if (minecraft != null && minecraft.player != null) {
-                                    minecraft.player.displayClientMessage(
-                                            Component.translatable("message.taczmeshloader.killicon.incompatible"), true);
-                                }
-                                return;
-                            }
-                            sendKillIcon(cand.entryId().toString());
+                net.minecraft.client.gui.components.Button.OnPress onPress = b -> {
+                    if (!cand.compatible()) {
+                        if (minecraft != null && minecraft.player != null) {
+                            minecraft.player.displayClientMessage(
+                                    Component.translatable("message.taczmeshloader.killicon.incompatible"), true);
                         }
-                ));
+                        return;
+                    }
+                    sendKillIcon(cand.entryId().toString());
+                };
+                if (cand.virtualStack() != null) {
+                    addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.virtualStack(),
+                            cand.compatible(),
+                            onPress
+                    ));
+                } else {
+                    addRenderableWidget(new GunKillIconSlot.KillIconItemSlot(
+                            colX,
+                            LIST_Y + row * SLOT,
+                            cand.slotIndex(),
+                            inv,
+                            cand.compatible(),
+                            onPress
+                    ));
+                }
             }
             addPageButtons(colX, totalPage);
         }
@@ -418,6 +458,22 @@ public final class MeleeSkinScreen extends Screen {
         }
         GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(weaponSlot, charmId, preset));
     }
+    private void sendExternalCharm(int sourceInvSlot) {
+        CharmTransform preset = null;
+        if (minecraft != null && minecraft.player != null) {
+            ItemStack weapon = minecraft.player.getInventory().getItem(weaponSlot);
+            String skinId = "";
+            try {
+                String key = GunSkinCatalog.nbtKeyOfGun(weapon);
+                if (weapon.getTag() != null && weapon.getTag().contains(key)) {
+                    skinId = weapon.getTag().getString(key);
+                }
+            } catch (Throwable ignored) {
+            }
+            preset = CharmPresetStore.getPreset(weaponId, skinId, CharmDefinition.MOUNT_PENDANT);
+        }
+        GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(weaponSlot, "", preset, sourceInvSlot));
+    }
     private void sendKillFx(String killFxId) { GunSkinNetwork.CHANNEL.sendToServer(new ManageWeaponKillFxC2SPacket(weaponSlot, killFxId)); }
     private void sendKillIcon(String killIconId) { GunSkinNetwork.CHANNEL.sendToServer(new ManageWeaponKillIconC2SPacket(weaponSlot, killIconId)); }
     private void rebuild() { clearWidgets(); init(); }
@@ -431,7 +487,9 @@ public final class MeleeSkinScreen extends Screen {
             return;
         }
         // Only rebuild after the authoritative inventory update, so consumed/returned cards stay in sync.
-        StringBuilder key = new StringBuilder(String.valueOf(inv.getItem(weaponSlot).getTag()));
+        StringBuilder key = new StringBuilder(String.valueOf(inv.getItem(weaponSlot).getTag()))
+                .append('|')
+                .append(TaczAddonCompat.isLiberateAttachmentClient());
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack item = inv.items.get(i);
             if (item.getItem() instanceof SkinCardItem

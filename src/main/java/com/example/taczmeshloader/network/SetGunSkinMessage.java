@@ -54,9 +54,10 @@ public class SetGunSkinMessage {
             ItemStack stack = player.getInventory().getItem(m.inventorySlot);
             var targetId = com.example.taczmeshloader.item.SkinWeapon.id(stack);
             if (targetId == null) return;
+            boolean liberated = com.example.taczmeshloader.compat.TaczAddonCompat.isLiberateAttachmentServer(player);
             // Melee skins use the same MeshSkin contract; no arbitrary NBT writes/free card installs.
             if (com.example.taczmeshloader.item.SkinWeapon.isMelee(stack)
-                    && (!"MeshSkin".equals(m.nbtKey) || (m.cardSlot < 0 && !"base".equals(m.skinId)))) return;
+                    && (!"MeshSkin".equals(m.nbtKey) || (m.cardSlot < 0 && !"base".equals(m.skinId) && !liberated))) return;
             // 安装模式：确认来源槽位真是一张"皮肤卡"（带 GunId/Skin 的物品），才写皮肤并消耗它
             if (m.cardSlot >= 0) {
                 if (m.cardSlot == m.inventorySlot || m.cardSlot >= player.getInventory().getContainerSize()) return;
@@ -66,7 +67,7 @@ public class SetGunSkinMessage {
                         || !m.skinId.equals(com.example.taczmeshloader.item.SkinCardItem.skinId(card))) {
                     return;
                 }
-                if (!player.getAbilities().instabuild) card.shrink(1);
+                if (!player.getAbilities().instabuild && !liberated) card.shrink(1);
             }
             stack.getOrCreateTag().putString(m.nbtKey, m.skinId);
             player.getInventory().setChanged();

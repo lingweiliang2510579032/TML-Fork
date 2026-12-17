@@ -62,10 +62,11 @@ public final class ManageWeaponKillFxC2SPacket {
 
                 CharmLogic.SlotInventory inv = CharmLogic.fromPlayerInventory(player.getInventory());
                 boolean creative = player.getAbilities().instabuild;
+                boolean liberated = com.example.taczmeshloader.compat.TaczAddonCompat.isLiberateAttachmentServer(player);
 
                 KillFxLogic.Result result;
                 if (msg.killFxId.isEmpty()) {
-                    result = KillFxLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLFX_CARD.get(), creative);
+                    result = KillFxLogic.uninstall(inv, msg.weaponSlot, ModItems.KILLFX_CARD.get(), creative, liberated);
                 } else {
                     ResourceLocation targetId = ResourceLocation.tryParse(msg.killFxId);
                     KillFxDefinition def = KillFxRegistry.getDefinition(targetId);
@@ -94,7 +95,7 @@ public final class ManageWeaponKillFxC2SPacket {
                         return;
                     }
                     result = KillFxLogic.installOrSwap(
-                            inv, msg.weaponSlot, ModItems.KILLFX_CARD.get(), targetId, creative);
+                            inv, msg.weaponSlot, ModItems.KILLFX_CARD.get(), targetId, creative, liberated);
                 }
 
                 switch (result) {

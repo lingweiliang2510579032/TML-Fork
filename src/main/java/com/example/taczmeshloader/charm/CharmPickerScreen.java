@@ -2,6 +2,7 @@ package com.example.taczmeshloader.charm;
 
 import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.client.GunSkinScreenHook;
+import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinWeapon;
 import com.example.taczmeshloader.network.GunSkinNetwork;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -61,7 +62,7 @@ public final class CharmPickerScreen extends Screen {
     private int categoryIdx = 0;
     private final List<String> categories = new ArrayList<>();
     private boolean inventoryOnly;
-    private boolean lastCreative;
+    private boolean lastBrowseAll;
     private int lastInventorySignature = Integer.MIN_VALUE;
     private int page = 0;
 
@@ -88,12 +89,16 @@ public final class CharmPickerScreen extends Screen {
         this.parent = parent;
         this.gunSlot = gunSlot;
         Minecraft mc = Minecraft.getInstance();
-        this.lastCreative = isCreative(mc);
-        this.inventoryOnly = !this.lastCreative;
+        this.lastBrowseAll = canBrowseAll(mc);
+        this.inventoryOnly = !this.lastBrowseAll;
     }
 
     private static boolean isCreative(Minecraft mc) {
         return mc.player != null && mc.player.getAbilities().instabuild;
+    }
+
+    private static boolean canBrowseAll(Minecraft mc) {
+        return isCreative(mc) || TaczAddonCompat.isLiberateAttachmentClient();
     }
 
     @Override
@@ -109,9 +114,9 @@ public final class CharmPickerScreen extends Screen {
             return;
         }
 
-        boolean creative = isCreative(mc);
-        this.lastCreative = creative;
-        if (!creative) {
+        boolean browseAll = canBrowseAll(mc);
+        this.lastBrowseAll = browseAll;
+        if (!browseAll) {
             this.inventoryOnly = true;
         }
 
@@ -126,7 +131,7 @@ public final class CharmPickerScreen extends Screen {
         int row1Y = panelTop + 23;
         searchFrameX = panelLeft + pad;
         searchFrameY = row1Y;
-        searchFrameW = creative
+        searchFrameW = browseAll
                 ? Math.max(90, panelWidth - pad * 2 - 206)
                 : Math.max(90, panelWidth - pad * 2 - 138);
 
@@ -164,7 +169,7 @@ public final class CharmPickerScreen extends Screen {
         }).selected(categoryIdx != 0));
 
         bx += 70;
-        if (creative) {
+        if (browseAll) {
             scopeFilterBtn = addRenderableWidget(new CharmUiStyle.TacticalButton(bx, row1Y, 66, 16, scopeFilterLabel(), b -> {
                 inventoryOnly = !inventoryOnly;
                 page = 0;
@@ -231,10 +236,10 @@ public final class CharmPickerScreen extends Screen {
         super.tick();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
-        boolean creative = isCreative(mc);
-        if (creative != lastCreative) {
-            lastCreative = creative;
-            inventoryOnly = !creative;
+        boolean browseAll = canBrowseAll(mc);
+        if (browseAll != lastBrowseAll) {
+            lastBrowseAll = browseAll;
+            inventoryOnly = !browseAll;
             page = 0;
             this.rebuildWidgets();
             return;
@@ -254,7 +259,7 @@ public final class CharmPickerScreen extends Screen {
     private int computeInventorySignature(Minecraft mc) {
         if (mc.player == null) return 0;
         Inventory inv = mc.player.getInventory();
-        int h = isCreative(mc) ? 1 : 0;
+        int h = canBrowseAll(mc) ? 1 : 0;
         ItemStack gun = inv.getItem(gunSlot);
         ResourceLocation eq = WeaponCharmItem.gunCharmId(gun);
         h = 31 * h + (eq != null ? eq.hashCode() : 0);
@@ -325,7 +330,7 @@ public final class CharmPickerScreen extends Screen {
 
         Entry hoveredEntry = null;
         if (filtered.isEmpty()) {
-            Component emptyMsg = (!isCreative(mc) && searchQuery.isBlank() && mountFilter == 0 && categoryIdx == 0)
+            Component emptyMsg = (!canBrowseAll(mc) && searchQuery.isBlank() && mountFilter == 0 && categoryIdx == 0)
                     ? Component.translatable("taczmeshloader.charm_picker.empty_survival")
                     : Component.translatable("taczmeshloader.charm_picker.empty");
             int mw = this.font.width(emptyMsg);
@@ -342,8 +347,8 @@ public final class CharmPickerScreen extends Screen {
                 boolean equipped = isExternal
                         ? (!equippedExternal.isEmpty() && ItemStack.isSameItemSameTags(equippedExternal, entry.externalStack))
                         : (equippedId != null && entry.def != null && equippedId.equals(entry.def.id()));
-                boolean creative = mc.player != null && mc.player.getAbilities().instabuild;
-                boolean usable = entry.compatible && (creative || entry.invCount > 0);
+                boolean browseAll = canBrowseAll(mc);
+                boolean usable = entry.compatible && (browseAll || entry.invCount > 0);
 
                 int inset = (hovered || equipped) ? 0 : 1;
                 int bg = equipped ? CharmUiStyle.BG_BTN_SELECTED
@@ -447,8 +452,8 @@ public final class CharmPickerScreen extends Screen {
             mc.player.displayClientMessage(Component.translatable("message.taczmeshloader.charm.incompatible"), true);
             return;
         }
-        boolean creative = mc.player.getAbilities().instabuild;
-        if (!creative && entry.invCount <= 0) {
+        boolean browseAll = canBrowseAll(mc);
+        if (!browseAll && entry.invCount <= 0) {
             mc.player.displayClientMessage(Component.translatable("message.taczmeshloader.charm.missing_item"), true);
             return;
         }
@@ -491,9 +496,9 @@ public final class CharmPickerScreen extends Screen {
         categories.clear();
         categories.add("");
         Minecraft mc = Minecraft.getInstance();
-        boolean creative = isCreative(mc);
+        boolean browseAll = canBrowseAll(mc);
         Set<ResourceLocation> ownedIds = null;
-        if (!creative && mc.player != null) {
+        if (!browseAll && mc.player != null) {
             ownedIds = new LinkedHashSet<>();
             Inventory inv = mc.player.getInventory();
             for (int i = 0; i < inv.items.size(); i++) {
@@ -559,8 +564,8 @@ public final class CharmPickerScreen extends Screen {
         List<Entry> compatibleFirst = new ArrayList<>();
         List<Entry> incompatibleAfter = new ArrayList<>();
 
-        boolean creative = isCreative(mc);
-        boolean effectiveInventoryOnly = !creative || inventoryOnly;
+        boolean browseAll = canBrowseAll(mc);
+        boolean effectiveInventoryOnly = !browseAll || inventoryOnly;
 
         for (CharmDefinition def : CharmCatalog.all()) {
             int count = invCounts.getOrDefault(def.id(), 0);
@@ -645,10 +650,10 @@ public final class CharmPickerScreen extends Screen {
                 entry.def.category().toUpperCase(Locale.ROOT)
         ).withStyle(ChatFormatting.GOLD));
 
-        boolean creative = mc.player != null && mc.player.getAbilities().instabuild;
+        boolean browseAll = canBrowseAll(mc);
         if (!entry.compatible) {
             lines.add(Component.translatable("taczmeshloader.refit.charm.incompatible").withStyle(ChatFormatting.RED));
-        } else if (!creative && entry.invCount <= 0) {
+        } else if (!browseAll && entry.invCount <= 0) {
             lines.add(Component.translatable("taczmeshloader.charm_picker.missing_hint").withStyle(ChatFormatting.YELLOW));
         } else {
             lines.add(Component.translatable("taczmeshloader.charm_picker.click_equip").withStyle(ChatFormatting.GREEN));
