@@ -146,4 +146,56 @@ public final class MeshyRenderTypes extends RenderType {
         GLOW_TRANSLUCENT_CACHE.put(key, rt);
         return rt;
     }
+
+    private static final java.util.Map<String, RenderType> FX_SPRITE_CACHE = new java.util.HashMap<>();
+    private static final java.util.Map<String, RenderType> FX_SOURCE_MESH_CACHE = new java.util.HashMap<>();
+
+    public static RenderType fxSource(ResourceLocation texture, boolean additive, String operation,
+                                      float scale, float power, boolean srgb) {
+        String key = "source|" + texture + '|' + additive + '|' + operation + '|' + scale + '|' + power + '|' + srgb;
+        return FX_SPRITE_CACHE.computeIfAbsent(key, ignored -> {
+            int mode = "red_opacity".equals(operation) ? 1 : "power_subuv".equals(operation) ? 2
+                    : "raw_opaque_alpha".equals(operation) ? 3 : "ui_card_masked".equals(operation) ? 5
+                    : "screen_refract".equals(operation) ? FxSourceShader.SCREEN_REFRACT : 0;
+            if (mode == FxSourceShader.SCREEN_REFRACT) {
+                return create("meshy_fx_screen_refract", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                        16384, false, false, CompositeState.builder()
+                        .setShaderState(new RenderStateShard.ShaderStateShard(() ->
+                                FxSourceShader.get(false, FxSourceShader.SCREEN_REFRACT, scale, power, srgb)))
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, true, false))
+                        .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(NO_CULL).setWriteMaskState(COLOR_WRITE).setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .createCompositeState(false));
+            }
+            return create("meshy_fx_source", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                    16384, false, mode != 5 && !additive, CompositeState.builder()
+                    .setShaderState(new RenderStateShard.ShaderStateShard(() -> FxSourceShader.get(additive, mode, scale, power, srgb)))
+                    .setTextureState(RenderStateShard.MultiTextureStateShard.builder()
+                            .add(texture, true, false).add(texture, true, false).add(texture, true, false).build())
+                    .setTransparencyState(mode == 5 ? NO_TRANSPARENCY : additive ? ADDITIVE_TRANSPARENCY : TRANSLUCENT_TRANSPARENCY)
+                    .setCullState(NO_CULL).setWriteMaskState(mode == 5 ? COLOR_DEPTH_WRITE : COLOR_WRITE).setDepthTestState(LEQUAL_DEPTH_TEST)
+                    .createCompositeState(false));
+        });
+    }
+
+    public static RenderType fxLineTranslucent(ResourceLocation dissolve, ResourceLocation base,
+                                                 ResourceLocation maskB, ResourceLocation maskA) {
+        String key = "line|" + dissolve + "|" + base + "|" + maskB + "|" + maskA;
+        RenderType cached = FX_SOURCE_MESH_CACHE.get(key);
+        if (cached != null) return cached;
+        if (FX_SOURCE_MESH_CACHE.size() > 512) FX_SOURCE_MESH_CACHE.clear();
+        RenderType result = create("meshy_fx_line_translucent", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                1536, false, true, CompositeState.builder()
+                .setShaderState(new RenderStateShard.ShaderStateShard(() ->
+                        FxSourceShader.get(false, FxSourceShader.LINE_TRANSLUCENT, 1f, 1f, false)))
+                .setTextureState(RenderStateShard.MultiTextureStateShard.builder()
+                        .add(dissolve, true, false).add(base, true, false)
+                        .add(maskB, true, false).add(maskA, true, false).build())
+                .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                .setCullState(NO_CULL).setLightmapState(NO_LIGHTMAP).setOverlayState(NO_OVERLAY)
+                .setWriteMaskState(COLOR_WRITE).setDepthTestState(LEQUAL_DEPTH_TEST)
+                .createCompositeState(false));
+        FX_SOURCE_MESH_CACHE.put(key, result);
+        return result;
+    }
 }

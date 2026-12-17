@@ -47,6 +47,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     private PolyMeshModel polyMeshModel;
     private ResourceLocation cachedTexture = null;
+    private ResourceLocation sourceGeo = null;
+
+    public void setSourceGeo(@Nullable ResourceLocation geo) {
+        this.sourceGeo = geo;
+    }
+
+    @Nullable
+    public ResourceLocation getSourceGeo() {
+        return this.sourceGeo;
+    }
     private List<IPolyMeshBone> cachedRootChildren = null;
     /** LODモデル用にテクスチャを固定する場合にセット。nullなら通常通りTimelessAPIから取得。 */
     private ResourceLocation overrideTexture = null;

@@ -460,6 +460,32 @@ public final class CharmRenderer {
         }
     }
 
+    /**
+     * Generic entry point for render backends that provide an explicit bone/socket matrix
+     * directly (e.g. {@code NativeGunModel}).
+     */
+    public static void renderAtSocketMatrix(
+            @Nullable TaczPolyMeshGunModel gunModel,
+            ItemStack gunStack,
+            Matrix4f socketMat,
+            CharmSocketConfig.ResolvedSocket sock,
+            CharmDefinition def,
+            @Nullable CharmTransform effectiveTransform,
+            MultiBufferSource.BufferSource buffers,
+            ItemDisplayContext ctx,
+            int light,
+            int overlay
+    ) {
+        if (gunStack == null || gunStack.isEmpty() || socketMat == null || sock == null || def == null || buffers == null) {
+            return;
+        }
+        if (ctx == ItemDisplayContext.GUI || IrisCompat.isRenderShadow()) {
+            return;
+        }
+        RenderScratch scratch = SCRATCH.get();
+        renderCharmCore(gunModel, gunStack, def, def.id(), sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+    }
+
     private static void renderCharmCore(
             @Nullable TaczPolyMeshGunModel gunModel,
             ItemStack gunStack,

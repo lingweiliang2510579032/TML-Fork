@@ -70,7 +70,8 @@ public final class MeshPresence {
     }
 
     private static boolean isMeshGun(BedrockGunModel model) {
-        return model instanceof TaczPolyMeshGunModel mesh && mesh.hasMeshData();
+        return (model instanceof TaczPolyMeshGunModel mesh && mesh.hasMeshData())
+                || (model instanceof com.example.taczmeshloader.nzmrender.NativeGunModel);
     }
 
     private static boolean isMeshAttachment(BedrockAttachmentModel model) {

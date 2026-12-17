@@ -29,6 +29,7 @@ import com.example.taczmeshloader.killicon.ManageWeaponKillIconPayload;
 import com.example.taczmeshloader.killicon.TriggerKillIconPayload;
 import com.example.taczmeshloader.network.SecondaryFirePayload;
 import com.example.taczmeshloader.network.SetGunSkinPayload;
+import com.example.taczmeshloader.scorpion.ScorpionNetwork;
 import com.example.taczmeshloader.render.FxPresetRegistry;
 import com.example.taczmeshloader.render.MeshyBatchFlushHandler;
 import com.example.taczmeshloader.render.ShaderStateTracker;
@@ -139,5 +140,6 @@ public class TacZMeshLoaderMod {
                 SecondaryFirePayload::handle
         );
         ChargeWeaponNetwork.register(registrar);
+        ScorpionNetwork.registerPayloads(registrar);
     }
 }

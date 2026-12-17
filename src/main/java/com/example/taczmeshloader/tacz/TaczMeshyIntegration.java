@@ -52,6 +52,7 @@ public class TaczMeshyIntegration {
      */
     public static void onClientSetup(FMLClientSetupEvent event) {
         event.enqueueWork(TaczPolyMeshGunModel::register);
+        event.enqueueWork(com.example.taczmeshloader.nzmrender.NativeGunModel::register);
         // MeshyLoader 独自の Accelerated Rendering 対応の初期化。
         // 対象の TacZ（MUKSC/TACZ-1.21.1、1.1.8-hotfix-r6）では AR 対応が有効。
         // メッシュモデルの描画中は TaczPolyMeshGunModel / TaczPolyMeshAttachmentModel が

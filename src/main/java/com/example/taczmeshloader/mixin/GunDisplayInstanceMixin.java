@@ -44,6 +44,15 @@ public class GunDisplayInstanceMixin implements GunDisplayIdAccess {
 
     @Inject(method = "checkTextureAndModel", at = @At("TAIL"))
     private void meshyloader$afterCheckTextureAndModel(GunDisplay display, CallbackInfo ci) {
+        if (this.gunModel instanceof com.example.taczmeshloader.nzmrender.NativeGunModel nativeModel) {
+            ResourceLocation modelId = display.getModelLocation();
+            if (modelId != null) {
+                nativeModel.loadNative(modelId);
+                GunSkinCatalog.rememberDisplayGeo(this.displayId,
+                        ResourceLocation.fromNamespaceAndPath(modelId.getNamespace(), "geo_models/" + modelId.getPath() + ".json"));
+            }
+            return;
+        }
         ResourceLocation modelId = display.getModelLocation();
         if (modelId == null) return;
         ResourceLocation geoPath = ResourceLocation.fromNamespaceAndPath(
