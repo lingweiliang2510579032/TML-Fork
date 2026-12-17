@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @OnlyIn(Dist.CLIENT)
-public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunModel {
+public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunModel implements com.example.taczmeshloader.render.FxParticleSource {
 
     /**
      * 【AR 対応】true にすると、メッシュ銃を Accelerated Rendering（AR）に載せる
@@ -143,6 +143,19 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             return;
         }
 
+        this.lastSkinStack = stack;
+        final boolean isFirstPersonFx = transformType.firstPerson()
+                && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                && !com.tacz.guns.compat.iris.IrisCompat.isRenderShadow();
+        if (isFirstPersonFx) {
+            LAST_LOCAL_FP_MODEL = this;
+            captureFxHandProjection(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix(),
+                    com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix());
+            if (hasFxParticles()) {
+                activeFxEmitters();
+                com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
+            }
+        }
         final String activeSkin = resolveActiveSkinId(stack);
         final ResourceLocation effectiveTexture = resolveEffectiveTexture(activeSkin, cachedTexture);
         this.polyMeshModel.setActiveSkin(activeSkin);
@@ -315,6 +328,20 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 com.example.taczmeshloader.charm.CharmRenderer.render(
                         this, this.polyMeshModel, stack, poseStack, bufferSource, transformType, safeLight, safeOverlay);
             }
+            if (isFirstPersonFx && com.example.taczmeshloader.render.GunFxDepthPolicy.enabled(this)
+                    && validLocalOwner(mc2) && !activeFxEmitters().isEmpty()) {
+                double itemFov = com.tacz.guns.client.event.CameraSetupEvent.ITEM_MODEL_FOV_DYNAMICS.get();
+                double worldFov = com.tacz.guns.client.event.CameraSetupEvent.WORLD_FOV_DYNAMICS.get();
+                float scale = itemFov > 0 && worldFov > 0
+                        ? (float) (Math.tan(Math.toRadians(itemFov) / 2.0) / Math.tan(Math.toRadians(worldFov) / 2.0)) : 1f;
+                if (Float.isFinite(scale) && scale > 0f) {
+                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)
+                            && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+                        bs.endBatch();
+                    }
+                    com.example.taczmeshloader.render.FxHeldDepth.capture(this, 1f, scale, polyMeshModel.wasCutoutDirectVbo());
+                }
+            }
         } finally {
             if (shouldRestoreAcceleration) {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
@@ -359,6 +386,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, true);
         renderEmissivePass(poseStack, bufferSource, light, overlay, currentActiveSkin);
         renderStarflowPass(poseStack, bufferSource, overlay, currentActiveSkin);
+        if (!com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) {
+            com.example.taczmeshloader.render.GunLineFx.render(polyMeshModel, poseStack, currentActiveSkin);
+        }
     }
 
     private void renderStarflowPass(PoseStack poseStack, MultiBufferSource bufferSource, int overlay, String skinId) {
@@ -382,6 +412,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, false);
         renderEmissivePass(poseStack, bufferSource, light, overlay, currentActiveSkin);
+        if (!com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) {
+            com.example.taczmeshloader.render.GunLineFx.render(polyMeshModel, poseStack, currentActiveSkin);
+        }
     }
 
     private String currentActiveSkin = "base";
@@ -651,6 +684,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
                 this.sourceGeo = modelLocation;
                 this.gunConfig = GunConfig.fromGeo(rawJson);
+                applyFxAndShotConfig(this.gunConfig);
+                com.example.taczmeshloader.render.GunFxDepthPolicy.bind(this, this.gunConfig);
+                com.example.taczmeshloader.render.GunLineFx.configure(this.polyMeshModel, rawJson);
                 com.example.taczmeshloader.tacz.InspectAttachmentPolicy.bind(this, this.gunConfig);
                 this.inspectFadePolicy = com.example.taczmeshloader.render.InspectMeshFade.get(this.gunConfig);
                 loadSkinExtras(modelLocation, rawJson);
@@ -1070,5 +1106,325 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             return cachedChildren;
         }
         @Override public void applyTransform(PoseStack ps) { part.translateAndRotateAndScale(ps); }
+    }
+
+    // =========================================================================
+    // FxParticleSource + ShotFx + Hand Projection Bridge
+    // =========================================================================
+    private static volatile TaczPolyMeshGunModel LAST_LOCAL_FP_MODEL = null;
+    private volatile ItemStack lastSkinStack = ItemStack.EMPTY;
+    private volatile List<GunConfig.FxEmitter> fxEmitters = List.of();
+    private volatile List<GunConfig.FxEmitter> fxBridgeSource = null;
+    private volatile ItemStack fxBridgeStack = null;
+    private volatile String fxBridgeSkin = null;
+    private volatile String fxBridgeNbtSig = null;
+    private volatile List<GunConfig.FxEmitter> fxBridgeSelected = List.of();
+    private volatile boolean fxDeferUntilHand = false;
+    private com.tacz.guns.api.client.animation.ObjectAnimationRunner[] fxBridgeRunners = null;
+
+    private final org.joml.Matrix4f fxHandProjection = new org.joml.Matrix4f();
+    private final org.joml.Matrix4f fxHandView = new org.joml.Matrix4f();
+    private final org.joml.Matrix4f fxWorldProjection = new org.joml.Matrix4f();
+    private final org.joml.Matrix4f fxWorldView = new org.joml.Matrix4f();
+    private final org.joml.Matrix4f fxHeldToWorld = new org.joml.Matrix4f();
+    private final org.joml.Matrix4f fxProjectionScratch = new org.joml.Matrix4f();
+    private long fxHandProjectionFrame = -1L;
+    private long fxMatchedProjectionFrame = -1L;
+    private boolean fxMatchedProjection = false;
+
+    private boolean SHOT_FX_ENABLED = false;
+    private String SHOT_FX_MUZZLE_BONE = "";
+    private float SHOT_FX_AIM_THRESHOLD = 0.9f;
+    private String SHOT_FX_HIP_PARTICLE = "";
+    private int SHOT_FX_HIP_COUNT = 0;
+    private double SHOT_FX_HIP_SPEED = 0.0;
+    private String SHOT_FX_CHAIN_PARTICLE = "";
+    private double SHOT_FX_CHAIN_SPACING = 0.5;
+    private int SHOT_FX_CHAIN_WAVES = 1;
+    private double SHOT_FX_CHAIN_RANGE = 32.0;
+    private double SHOT_FX_CHAIN_JITTER = 0.0;
+
+    private void applyFxAndShotConfig(@Nullable GunConfig cfg) {
+        if (cfg == null) {
+            fxEmitters = List.of();
+            SHOT_FX_ENABLED = false;
+            SHOT_FX_MUZZLE_BONE = "";
+            fxBridgeSource = null;
+            fxBridgeSelected = List.of();
+            fxDeferUntilHand = false;
+            fxHandProjectionFrame = -1L;
+            fxMatchedProjectionFrame = -1L;
+            fxMatchedProjection = false;
+            return;
+        }
+        SHOT_FX_ENABLED = cfg.shotFxEnabled;
+        SHOT_FX_MUZZLE_BONE = cfg.shotFxMuzzleBone == null ? "" : cfg.shotFxMuzzleBone;
+        SHOT_FX_AIM_THRESHOLD = cfg.shotFxAimThreshold;
+        SHOT_FX_HIP_PARTICLE = cfg.shotFxHipBurstParticle == null ? "" : cfg.shotFxHipBurstParticle;
+        SHOT_FX_HIP_COUNT = cfg.shotFxHipBurstCount;
+        SHOT_FX_HIP_SPEED = cfg.shotFxHipBurstSpeed;
+        SHOT_FX_CHAIN_PARTICLE = cfg.shotFxChainParticle == null ? "" : cfg.shotFxChainParticle;
+        SHOT_FX_CHAIN_SPACING = cfg.shotFxChainSpacing;
+        SHOT_FX_CHAIN_WAVES = cfg.shotFxChainWaves;
+        SHOT_FX_CHAIN_RANGE = cfg.shotFxChainRange;
+        SHOT_FX_CHAIN_JITTER = cfg.shotFxChainJitter;
+        fxEmitters = cfg.fxEmitters.isEmpty() ? List.of() : List.copyOf(cfg.fxEmitters);
+        fxBridgeSource = null;
+        fxBridgeSelected = List.of();
+        fxDeferUntilHand = false;
+        if (polyMeshModel != null) {
+            java.util.LinkedHashSet<String> bones = new java.util.LinkedHashSet<>();
+            if (!SHOT_FX_MUZZLE_BONE.isEmpty()) bones.add(SHOT_FX_MUZZLE_BONE);
+            for (GunConfig.FxEmitter em : fxEmitters) {
+                if (em.bone != null && !em.bone.isEmpty()) bones.add(em.bone);
+                if (em.beam != null && em.beam.targetBone != null && !em.beam.targetBone.isEmpty()) {
+                    bones.add(em.beam.targetBone);
+                }
+            }
+            polyMeshModel.setFxCaptureBones(bones);
+        }
+    }
+
+    public static TaczPolyMeshGunModel lastLocalFirstPersonModel() { return LAST_LOCAL_FP_MODEL; }
+    public ItemStack lastRenderStack() { return lastSkinStack; }
+    public boolean hasFxParticles() { return !fxEmitters.isEmpty(); }
+    public boolean isShotFxEnabled() { return SHOT_FX_ENABLED && polyMeshModel != null && !SHOT_FX_MUZZLE_BONE.isEmpty(); }
+    public boolean rawShotFxEnabled() { return SHOT_FX_ENABLED; }
+    public String rawShotFxBone() { return SHOT_FX_MUZZLE_BONE; }
+    public boolean rawHasPolyMesh() { return polyMeshModel != null; }
+    public String getShotFxHipBurstParticle() { return SHOT_FX_HIP_PARTICLE; }
+    public int getShotFxHipBurstCount() { return SHOT_FX_HIP_COUNT; }
+    public double getShotFxHipBurstSpeed() { return SHOT_FX_HIP_SPEED; }
+    public String getShotFxChainParticle() { return SHOT_FX_CHAIN_PARTICLE; }
+    public double getShotFxChainSpacing() { return SHOT_FX_CHAIN_SPACING; }
+    public int getShotFxChainWaves() { return SHOT_FX_CHAIN_WAVES; }
+    public double getShotFxChainRange() { return SHOT_FX_CHAIN_RANGE; }
+    public double getShotFxChainJitter() { return SHOT_FX_CHAIN_JITTER; }
+
+    private void captureFxHandProjection(org.joml.Matrix4f preRenderProjection, org.joml.Matrix4f preRenderModelView) {
+        fxHandProjection.set(preRenderProjection);
+        fxHandView.identity();
+        if (polyMeshModel != null && !polyMeshModel.wasCutoutDirectVbo()) {
+            fxHandView.set(preRenderModelView);
+        }
+        fxHandProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        fxMatchedProjection = false;
+        fxMatchedProjectionFrame = -1L;
+    }
+
+    private boolean prepareFxHeldProjection() {
+        long frame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        if (frame <= 0L) return false;
+        if (fxMatchedProjectionFrame == frame) return fxMatchedProjection;
+        fxMatchedProjection = false;
+        if (fxHandProjectionFrame != frame
+                || !com.example.taczmeshloader.render.FxParticles.copyLevelProjection(fxWorldProjection, fxWorldView)) {
+            return false;
+        }
+        fxMatchedProjection = com.example.taczmeshloader.render.FxHandProjection.map(
+                fxHandProjection, fxHandView, fxWorldProjection, fxWorldView,
+                fxHeldToWorld, fxProjectionScratch);
+        if (fxMatchedProjection) fxMatchedProjectionFrame = frame;
+        return fxMatchedProjection;
+    }
+
+    @Override
+    public boolean copyFxHeldHandTransform(org.joml.Matrix4f outHandClipFromLocal, org.joml.Matrix4f outHeldToWorld) {
+        if (!prepareFxHeldProjection()) return false;
+        outHandClipFromLocal.set(fxHandProjection).mul(fxHandView);
+        outHeldToWorld.set(fxHeldToWorld);
+        return outHandClipFromLocal.isFinite() && outHeldToWorld.isFinite();
+    }
+
+    @Override
+    public boolean validLocalOwner(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.level == null || !mc.player.isAlive()
+                || mc.getCameraEntity() != mc.player || !mc.options.getCameraType().isFirstPerson()
+                || this.sourceGeo == null || !this.hasFxParticles()) {
+            return false;
+        }
+        ItemStack held = mc.player.getMainHandItem();
+        if (held.isEmpty() || !ItemStack.isSameItem(this.lastSkinStack, held)) return false;
+        return com.example.taczmeshloader.client.GunSkinCatalog.modelBelongsTo(this.sourceGeo, held);
+    }
+
+    @Override
+    public boolean isShooterAiming(Minecraft mc) {
+        if (mc == null || mc.player == null) return false;
+        try {
+            Float progress = com.tacz.guns.entity.sync.ModSyncedEntityData.AIMING_PROGRESS_KEY.getValue(mc.player);
+            if (progress != null) return progress >= SHOT_FX_AIM_THRESHOLD;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    @Override
+    public float getInspectProgressSeconds(ItemStack stack) {
+        return com.example.taczmeshloader.tacz.InspectAttachmentPolicy.liveProgress(this, stack);
+    }
+
+    public net.minecraft.world.phys.Vec3 getShotFxMuzzleWorld(Minecraft mc) {
+        if (polyMeshModel == null || SHOT_FX_MUZZLE_BONE.isEmpty()) return null;
+        org.joml.Matrix4f pose = polyMeshModel.getFxCapturedPose(SHOT_FX_MUZZLE_BONE);
+        return pose == null ? null : toWorldPos(mc, pose);
+    }
+
+    @Override
+    public net.minecraft.world.phys.Vec3 fxBoneWorld(String bone, float ox, float oy, float oz, boolean boneSpace, Minecraft mc) {
+        if (bone == null || bone.isEmpty() || polyMeshModel == null || mc == null) return null;
+        if (prepareFxHeldProjection()) {
+            org.joml.Matrix4f scratch = new org.joml.Matrix4f();
+            if (!polyMeshModel.copyFxCapturedPose(bone, scratch)) return null;
+            org.joml.Vector3f offset = new org.joml.Vector3f();
+            if (boneSpace) scratch.transformPosition(offset.set(ox, oy, oz));
+            else offset.set(scratch.m30() + ox, scratch.m31() + oy, scratch.m32() + oz);
+            fxHeldToWorld.transformPosition(offset);
+            return mc.gameRenderer.getMainCamera().getPosition().add(offset.x, offset.y, offset.z);
+        }
+        org.joml.Matrix4f pose = polyMeshModel.getFxCapturedPose(bone);
+        if (pose == null) return null;
+        if (ox != 0f || oy != 0f || oz != 0f) {
+            pose = boneSpace ? new org.joml.Matrix4f(pose).translate(ox, oy, oz)
+                    : new org.joml.Matrix4f(pose).setTranslation(pose.m30() + ox, pose.m31() + oy, pose.m32() + oz);
+        }
+        return toWorldPos(mc, pose);
+    }
+
+    @Override
+    public boolean fxBoneWorldOffset(String bone, float ox, float oy, float oz, boolean boneSpace,
+                                     Minecraft mc, float fovScale, org.joml.Matrix4f scratch, org.joml.Vector3f result) {
+        if (polyMeshModel == null || !polyMeshModel.copyFxCapturedPose(bone, scratch)) return false;
+        if (boneSpace) scratch.transformPosition(result.set(ox, oy, oz));
+        else result.set(scratch.m30() + ox, scratch.m31() + oy, scratch.m32() + oz);
+        if (prepareFxHeldProjection()) {
+            fxHeldToWorld.transformPosition(result);
+            return true;
+        }
+        result.z *= fovScale;
+        result.x = -result.x;
+        result.z = -result.z;
+        mc.gameRenderer.getMainCamera().rotation().transform(result);
+        return true;
+    }
+
+    @Override
+    public boolean fxBoneWorldPose(String bone, Minecraft mc, float fovScale, org.joml.Matrix4f result) {
+        if (polyMeshModel == null || !polyMeshModel.copyFxCapturedPose(bone, result)) return false;
+        if (prepareFxHeldProjection()) {
+            fxProjectionScratch.set(fxHeldToWorld).mul(result);
+            result.set(fxProjectionScratch);
+            return true;
+        }
+        result.scaleLocal(-1f, 1f, -fovScale).rotateLocal(mc.gameRenderer.getMainCamera().rotation());
+        return true;
+    }
+
+    private net.minecraft.world.phys.Vec3 toWorldPos(Minecraft mc, org.joml.Matrix4f camSpacePose) {
+        net.minecraft.client.Camera cam = mc.gameRenderer.getMainCamera();
+        double itemFov = com.tacz.guns.client.event.CameraSetupEvent.ITEM_MODEL_FOV_DYNAMICS.get();
+        double levelFov = com.tacz.guns.client.event.CameraSetupEvent.WORLD_FOV_DYNAMICS.get();
+        double fovScale = 1.0;
+        if (itemFov > 0 && levelFov > 0) {
+            fovScale = Math.tan(Math.toRadians(itemFov) / 2.0) / Math.tan(Math.toRadians(levelFov) / 2.0);
+        }
+        float ox = camSpacePose.m30();
+        float oy = camSpacePose.m31();
+        float oz = (float) (camSpacePose.m32() * fovScale);
+        PoseStack ps = new PoseStack();
+        ps.mulPose(com.mojang.math.Axis.YN.rotationDegrees(cam.getYRot() + 180f));
+        ps.mulPose(com.mojang.math.Axis.XN.rotationDegrees(cam.getXRot()));
+        org.joml.Vector4f v = new org.joml.Matrix4f(ps.last().pose()).transform(new org.joml.Vector4f(ox, oy, oz, 1f));
+        return cam.getPosition().add(v.x, v.y, v.z);
+    }
+
+    private static boolean fxNbtMatches(GunConfig.FxEmitter emitter, ItemStack stack) {
+        if (emitter.nbtKey == null || emitter.nbtKey.isEmpty()) return true;
+        var tag = com.example.taczmeshloader.util.TmlItemData.getTag(stack);
+        String val = (tag != null && tag.contains(emitter.nbtKey)) ? tag.getString(emitter.nbtKey) : "";
+        if (val.isEmpty()) return emitter.nbtValues.isEmpty();
+        return emitter.nbtValues.contains(val);
+    }
+
+    private static String fxNbtSignature(List<GunConfig.FxEmitter> emitters, ItemStack stack) {
+        var tag = com.example.taczmeshloader.util.TmlItemData.getTag(stack);
+        if (emitters == null || stack == null || stack.isEmpty() || tag == null) return "";
+        StringBuilder sb = null;
+        for (GunConfig.FxEmitter em : emitters) {
+            if (em.nbtKey != null && !em.nbtKey.isEmpty()) {
+                if (sb == null) sb = new StringBuilder();
+                sb.append(em.nbtKey).append('=').append(tag.getString(em.nbtKey)).append(';');
+            }
+        }
+        return sb == null ? "" : sb.toString();
+    }
+
+    @Override
+    public List<GunConfig.FxEmitter> activeFxEmitters() {
+        Minecraft mc = Minecraft.getInstance();
+        ItemStack stack = mc.player == null ? ItemStack.EMPTY : mc.player.getMainHandItem();
+        String skin = resolveActiveSkinId(stack);
+        if (skin == null || skin.isEmpty()) skin = "base";
+        String nbtSig = fxNbtSignature(fxEmitters, stack);
+        if (fxBridgeSource != fxEmitters || fxBridgeStack != stack
+                || !java.util.Objects.equals(fxBridgeSkin, skin)
+                || !java.util.Objects.equals(fxBridgeNbtSig, nbtSig)) {
+            ArrayList<GunConfig.FxEmitter> selected = new ArrayList<>();
+            boolean hasHeld = false;
+            if (!stack.isEmpty() && fxEmitters != null) {
+                for (GunConfig.FxEmitter emitter : fxEmitters) {
+                    if (emitter.enabled
+                            && (emitter.skins.isEmpty() || emitter.skins.contains(skin))
+                            && fxNbtMatches(emitter, stack)) {
+                        selected.add(emitter);
+                        if ("held".equals(emitter.trigger)) hasHeld = true;
+                    }
+                }
+            }
+            fxDeferUntilHand = hasHeld;
+            fxBridgeSource = fxEmitters;
+            fxBridgeStack = stack;
+            fxBridgeSkin = skin;
+            fxBridgeNbtSig = nbtSig;
+            if (fxBridgeSelected == null || !fxBridgeSelected.equals(selected)) {
+                fxBridgeSelected = java.util.Collections.unmodifiableList(selected);
+                if (fxBridgeRunners != null) java.util.Arrays.fill(fxBridgeRunners, null);
+            }
+        }
+        return fxBridgeSelected == null ? List.of() : fxBridgeSelected;
+    }
+
+    @Override
+    public boolean deferEmissionUntilHand() { return fxDeferUntilHand; }
+
+    @Override
+    public void sampleAnimations() {
+        if (fxBridgeRunners == null) {
+            fxBridgeRunners = new com.tacz.guns.api.client.animation.ObjectAnimationRunner[16];
+        }
+        java.util.Arrays.fill(fxBridgeRunners, null);
+        activeFxEmitters();
+        if (fxBridgeStack == null || fxBridgeStack.isEmpty()) return;
+        var display = TimelessAPI.getGunDisplay(fxBridgeStack);
+        if (display.isEmpty() || !com.example.taczmeshloader.client.GunSkinCatalog.modelBelongsTo(getSourceGeo(), fxBridgeStack)) return;
+        var stateMachine = display.get().getAnimationStateMachine();
+        if (stateMachine == null) return;
+        var controller = stateMachine.getAnimationController();
+        if (controller == null) return;
+        for (int track = 0; track < fxBridgeRunners.length; track++) {
+            var runner = controller.getAnimation(track);
+            if (runner != null && runner.getTransitionTo() != null) runner = runner.getTransitionTo();
+            if (runner != null && !runner.isStopped() && !runner.isHolding()) {
+                fxBridgeRunners[track] = runner;
+            }
+        }
+    }
+
+    @Override
+    public com.tacz.guns.api.client.animation.ObjectAnimationRunner animation(GunConfig.FxEmitter emitter) {
+        if (fxBridgeRunners == null || fxBridgeSelected == null || !fxBridgeSelected.contains(emitter)) return null;
+        for (var runner : fxBridgeRunners) {
+            if (runner != null && emitter.animations.contains(runner.getAnimation().name)) return runner;
+        }
+        return null;
     }
 }

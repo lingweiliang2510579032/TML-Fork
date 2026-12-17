@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.mixin;
 
 import com.example.taczmeshloader.nzmrender.NativeLatePass;
+import com.example.taczmeshloader.render.FxParticles;
 import net.minecraft.client.renderer.GameRenderer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -24,5 +25,6 @@ public class FxAfterHandRenderMixin {
     )
     private void tml$drawFxAfterHand(net.minecraft.client.DeltaTracker deltaTracker, boolean renderLevel, CallbackInfo ci) {
         NativeLatePass.present();
+        FxParticles.renderAfterHand();
     }
 }

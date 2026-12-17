@@ -474,6 +474,7 @@ public class GunConfig {
             com.example.taczmeshloader.render.InspectMeshFade.parse(cfg, root);
         }
         if (root.has("fx")) {
+            com.example.taczmeshloader.render.GunFxDepthPolicy.parse(cfg, root);
             JsonObject fx = root.getAsJsonObject("fx");
             cfg.fxEnabled = !fx.has("enabled") || fx.get("enabled").getAsBoolean();
             if (fx.has("jets")) {

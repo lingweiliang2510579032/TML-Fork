@@ -319,4 +319,80 @@ public final class MeshyRenderTypes extends RenderType {
         FX_SOURCE_MESH_CACHE.put(key, result);
         return result;
     }
+
+    private static final java.util.Map<String, RenderType> FX_CASCADE_CACHE = new java.util.HashMap<>();
+    private static final RenderStateShard.TransparencyStateShard FX_CASCADE_ADDITIVE = cascadeTransparency(true);
+    private static final RenderStateShard.TransparencyStateShard FX_CASCADE_ALPHA = cascadeTransparency(false);
+
+    private static RenderStateShard.TransparencyStateShard cascadeTransparency(boolean additive) {
+        return new RenderStateShard.TransparencyStateShard("meshy_fx_cascade_blend", () ->
+                FxShaderInstance.applyBlend(FxCascadeShader.isDistortionPass() ? FxShaderInstance.Blend.DISTORTION
+                        : additive ? FxShaderInstance.Blend.ADDITIVE : FxShaderInstance.Blend.ALPHA), () -> {
+                    com.mojang.blaze3d.systems.RenderSystem.disableBlend();
+                    com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+                });
+    }
+
+    public static RenderType fxCascade(ResourceLocation texture, ResourceLocation texture2, int operation, boolean additive, float sourceUnit) {
+        return fxCascade(texture, texture2, texture, texture, texture, operation, additive, sourceUnit);
+    }
+
+    public static RenderType fxCascade(ResourceLocation texture, ResourceLocation texture2,
+                                        ResourceLocation texture3, ResourceLocation texture4, ResourceLocation texture5,
+                                        int operation, boolean additive, float sourceUnit) {
+        String key = texture + "|" + texture2 + "|" + texture3 + "|" + texture4 + "|" + texture5
+                + "|" + operation + "|" + additive + "|" + sourceUnit;
+        RenderType cached = FX_CASCADE_CACHE.get(key);
+        if (cached != null) return cached;
+        if (FX_CASCADE_CACHE.size() > 512) FX_CASCADE_CACHE.clear();
+        RenderType result = create("meshy_fx_cascade", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                16384, false, !additive, CompositeState.builder()
+                .setShaderState(new RenderStateShard.ShaderStateShard(() -> FxCascadeShader.get(additive, operation, sourceUnit)))
+                .setTextureState(RenderStateShard.MultiTextureStateShard.builder()
+                        .add(texture, true, false).add(texture2, true, false)
+                        .add(texture3, true, false).add(texture4, true, false)
+                        .add(texture5, true, false).add(texture, true, false).build())
+                .setTransparencyState(additive ? FX_CASCADE_ADDITIVE : FX_CASCADE_ALPHA)
+                .setCullState(NO_CULL).setLightmapState(NO_LIGHTMAP).setOverlayState(NO_OVERLAY)
+                .setWriteMaskState(COLOR_WRITE).setDepthTestState(LEQUAL_DEPTH_TEST)
+                .createCompositeState(false));
+        FX_CASCADE_CACHE.put(key, result);
+        return result;
+    }
+
+    public static RenderType fxSourceMesh(ResourceLocation smoke, ResourceLocation light, ResourceLocation scanline,
+                                          boolean additive) {
+        String key = smoke + "|" + light + "|" + scanline + "|" + additive;
+        RenderType cached = FX_SOURCE_MESH_CACHE.get(key);
+        if (cached != null) return cached;
+        if (FX_SOURCE_MESH_CACHE.size() > 512) FX_SOURCE_MESH_CACHE.clear();
+        RenderType result = create("meshy_fx_source_mesh", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                1536, false, true, CompositeState.builder()
+                .setShaderState(new RenderStateShard.ShaderStateShard(() ->
+                        FxSourceShader.get(additive, FxSourceShader.RELEASE_OF_MAGIC, 1f, 1f, false)))
+                .setTextureState(RenderStateShard.MultiTextureStateShard.builder()
+                        .add(smoke, true, false).add(light, true, false).add(scanline, true, false).build())
+                .setTransparencyState(additive ? ADDITIVE_TRANSPARENCY : TRANSLUCENT_TRANSPARENCY)
+                .setCullState(NO_CULL).setLightmapState(NO_LIGHTMAP).setOverlayState(NO_OVERLAY)
+                .setWriteMaskState(COLOR_WRITE).setDepthTestState(LEQUAL_DEPTH_TEST)
+                .createCompositeState(false));
+        FX_SOURCE_MESH_CACHE.put(key, result);
+        return result;
+    }
+
+    public static synchronized void clearCaches() {
+        FLOW_OPAQUE_CACHE.clear();
+        GLOW_ADDITIVE_CACHE.clear();
+        GLOW_TRANSLUCENT_CACHE.clear();
+        STARFLOW_CACHE.clear();
+        EMISSIVE_CACHE.clear();
+        FX_SPRITE_CACHE.clear();
+        FX_SOURCE_MESH_CACHE.clear();
+        FX_CASCADE_CACHE.clear();
+        FxSceneSnapshot.release();
+        starflowU = 0f;
+        starflowV = 0f;
+        starflowScaleU = 1f;
+        starflowScaleV = 1f;
+    }
 }

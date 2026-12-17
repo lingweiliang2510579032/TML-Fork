@@ -43,6 +43,7 @@
     "GunCrosshairMixin",
     "HipAutoShootKeyMixin",
     "InspectAttachmentRenderMixin",
+    "MuzzleFlashRenderMixin",
     "ObjectAnimationRunnerEndMixin",
     "bow.ChargeAnimContextMixin",
     "bow.ChargeCrosshairMixin",

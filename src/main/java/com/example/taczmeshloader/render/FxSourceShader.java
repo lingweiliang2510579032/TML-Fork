@@ -86,8 +86,26 @@ public final class FxSourceShader {
             shader.safeGetUniform("TextureSrgb").set(srgb ? 1 : 0);
             shader.safeGetUniform("LdrOutput").set(ldrOutputOverride);
             if (operation != LINE_TRANSLUCENT && operation != 5) {
-                shader.safeGetUniform("HeldDepthValid").set(0);
-                shader.safeGetUniform("DepthClampEnabled").set(0);
+                int sceneDepth = FxSceneCapture.depthTexture();
+                int fallbackDepth = (sceneDepth > 0 && GL11.glIsTexture(sceneDepth)) ? sceneDepth : fallbackWhiteTextureId();
+                FxHeldDepth.uniforms(shader, fallbackDepth);
+            }
+            if (operation == SCREEN_REFRACT) {
+                int snapId = FxSceneSnapshot.captureCurrentColor();
+                int whiteId = fallbackWhiteTextureId();
+                int s1 = (snapId > 0 && GL11.glIsTexture(snapId)) ? snapId : whiteId;
+                if (s1 > 0) {
+                    RenderSystem.setShaderTexture(1, s1);
+                    shader.setSampler("Sampler1", s1);
+                }
+                if (whiteId > 0) {
+                    int s2 = RenderSystem.getShaderTexture(2);
+                    if (s2 <= 0 || !GL11.glIsTexture(s2)) {
+                        RenderSystem.setShaderTexture(2, whiteId);
+                    }
+                    shader.setSampler("Sampler2", RenderSystem.getShaderTexture(2));
+                }
+            } else if (operation != RELEASE_OF_MAGIC && operation != LINE_TRANSLUCENT && operation != 5) {
                 int whiteId = fallbackWhiteTextureId();
                 if (whiteId > 0) {
                     int s1 = RenderSystem.getShaderTexture(1);
@@ -96,8 +114,6 @@ public final class FxSourceShader {
                     if (s2 <= 0 || !GL11.glIsTexture(s2)) RenderSystem.setShaderTexture(2, whiteId);
                     shader.setSampler("Sampler1", RenderSystem.getShaderTexture(1));
                     shader.setSampler("Sampler2", RenderSystem.getShaderTexture(2));
-                    shader.setSampler("SceneDepth", whiteId);
-                    shader.setSampler("HeldDepth", whiteId);
                 }
             }
         }

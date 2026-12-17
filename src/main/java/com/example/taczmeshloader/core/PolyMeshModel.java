@@ -146,6 +146,62 @@ public class PolyMeshModel {
 
     public SocketPoseProvider getSocketPoseProvider() { return socketPoseProvider; }
 
+    private boolean lastCutoutDirectVbo = false;
+
+    public boolean wasCutoutDirectVbo() { return lastCutoutDirectVbo; }
+
+    public void setFxCaptureBones(Collection<String> names) {
+        socketPoseProvider.registerCaptureBones("fx_legacy", names);
+    }
+
+    @Nullable
+    public Matrix4f getFxCapturedPose(String bone) {
+        return socketPoseProvider.getCapturedPose(bone);
+    }
+
+    public boolean copyFxCapturedPose(String bone, Matrix4f destination) {
+        return socketPoseProvider.copyCapturedPose(bone, destination);
+    }
+
+    public void renderSurfaceVbo(PoseStack ps) {
+        if (!allVboReady(0)) {
+            ensureAllUploaded(0);
+        }
+        renderSurfaceBonesVbo(root, ps);
+    }
+
+    private void renderSurfaceBonesVbo(IPolyMeshBone bone, PoseStack ps) {
+        if (!bone.isVisible()) return;
+        String name = bone.getName();
+        if (!meshAncestorBones.contains(name)) return;
+        if (!excludedBones.isEmpty() && excludedBones.contains(name)) return;
+        if (ocularBonesHidden && ocularBones.contains(name)) return;
+        if (ocularRingBonesHidden && ocularRingBones.contains(name)) return;
+        if (divisionBones.contains(name)) return;
+
+        ps.pushPose();
+        bone.applyTransform(ps);
+        float[] bo = bonePositionOffsets.get(name);
+        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
+        float[] sc = staticScales.get(name);
+        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
+
+        boolean isTranslucent = translucentBones.contains(name);
+        boolean isTexOverride = !customPassBones.isEmpty() && customPassBones.contains(name);
+        if (!isTranslucent && !isTexOverride && !isSkinHidden(name) && !isInspectHidden(name)) {
+            List<PolyMesh> meshes = meshMap.get(name);
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    mesh.drawVBO(ps.last().pose(), 0);
+                }
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderSurfaceBonesVbo(child, ps);
+        }
+        ps.popPose();
+    }
+
     public void setActiveSkin(@Nullable String skinId) {
         String eff = (skinId == null || skinId.isBlank()) ? "base" : skinId;
         if (eff.equals(this.activeSkinId)) return;
@@ -639,10 +695,12 @@ public class PolyMeshModel {
         if (socketPoseProvider.hasCaptureBones()) {
             socketPoseProvider.beginFrame();
         }
+        lastCutoutDirectVbo = false;
         // 設定でメッシュの影を切っている場合、シェーダーの影の描画では何もしない
         if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
         if (useVBO && (FORCE_CONSUMER_PATH || shaderPackForbidsVbo())) useVBO = false;
         if (useVBO && allVboReady(light)) {
+            lastCutoutDirectVbo = true;
             renderVBO(ps, tex, light, false);
         } else {
             if (useVBO) ensureAllUploaded(light);

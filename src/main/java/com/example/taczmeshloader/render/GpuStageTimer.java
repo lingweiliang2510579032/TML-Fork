@@ -2,7 +2,7 @@ package com.example.taczmeshloader.render;
 
 /** Minimal no-op stage timer stub for nzmrender/nzmfx on MC 1.21.1. */
 public final class GpuStageTimer {
-    public enum Stage { FX_PARTICLES, NZM_GUN, SHADOW }
+    public enum Stage { FX_PARTICLES, NZM_GUN, SHADOW, SCENE_CAP }
 
     private GpuStageTimer() {}
 

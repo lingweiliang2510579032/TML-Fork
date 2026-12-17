@@ -50,6 +50,7 @@ import java.util.stream.Collectors;
 public class LrPolyMeshModel extends CustomBedrockModel {
 
     private PolyMeshModel polyMeshModel;
+    private LrFxSource fxSource;
     private ResourceLocation texture;
     private ResourceLocation baseTexture;
     private ResourceLocation geoLocation;
@@ -126,6 +127,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             projectileModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
             return;
         }
+        if (transformType.firstPerson() && fxSource != null
+                && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()) {
+            fxSource.bind(skinStack);
+        }
         LrPolyMeshModel handModel = transformType == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                 ? thirdPersonLeft : transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
                 ? thirdPersonRight : null;
@@ -185,6 +190,9 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, effectiveTex);
         }
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, activeSkin, light, overlay);
+        if (!isGuiLike && ctx.firstPerson() && fxSource != null) {
+            fxSource.capture(polyMeshModel);
+        }
 
         if (!isGuiLike) {
             mc.gameRenderer.lightTexture().turnOffLightLayer();
@@ -344,6 +352,15 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                this.fxSource = null;
+                if (allowThirdPersonModels && rawJson.has("extras")
+                        && rawJson.getAsJsonObject("extras").has("fx")) {
+                    try {
+                        this.fxSource = new LrFxSource(this, rawJson.getAsJsonObject("extras"), this.polyMeshModel);
+                    } catch (Exception err) {
+                        MESH_LOG.error("[MeshyLoader] Failed to initialize FX source for {}", modelLocation, err);
+                    }
+                }
                 loadSkinExtras(modelLocation, rawJson);
                 loadSubModels(modelLocation, rawJson);
                 this.cachedRootChildren = null;
