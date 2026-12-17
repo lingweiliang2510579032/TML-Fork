@@ -3,7 +3,7 @@
   "vertex": "taczmeshloader:fx_source",
   "fragment": "taczmeshloader:fx_source",
   "attributes": ["Position", "Color", "UV0", "UV1", "UV2", "Normal"],
-  "samplers": [{"name": "Sampler0"}, {"name": "Sampler1"}, {"name": "Sampler2"}],
+  "samplers": [{"name": "Sampler0"}, {"name": "Sampler1"}, {"name": "Sampler2"}, {"name": "FxHeldDepth"}],
   "uniforms": [
     {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
     {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
@@ -11,6 +11,12 @@
     {"name": "TextureScale", "type": "float", "count": 1, "values": [1]},
     {"name": "TexturePower", "type": "float", "count": 1, "values": [1]},
     {"name": "TextureSrgb", "type": "int", "count": 1, "values": [0]},
-    {"name": "LdrOutput", "type": "int", "count": 1, "values": [1]}
+    {"name": "LdrOutput", "type": "int", "count": 1, "values": [1]},
+    {"name": "FxToHandClip", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+    {"name": "FxHandDepthRange", "type": "float", "count": 2, "values": [0, 1]},
+    {"name": "FxHandDepthMin", "type": "float", "count": 1, "values": [0.0]},
+    {"name": "FxHandDepthMax", "type": "float", "count": 1, "values": [1.0]},
+    {"name": "FxHeldOcclusion", "type": "float", "count": 1, "values": [0]},
+    {"name": "FxGunOcclusion", "type": "float", "count": 1, "values": [0]}
   ]
 }

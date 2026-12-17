@@ -77,7 +77,12 @@
     "TmlShaderBinaryCacheMixin",
     "BedrockGunModelCharmMixin",
     "CharmEditorRefitMixin",
-    "CharmEditorCameraMixin"
+    "CharmEditorCameraMixin",
+    "gunext.GunExtFireSelectClientMixin",
+    "gunext.GunExtShootKeyMixin",
+    "gunext.GunExtLocalShootMixin",
+    "gunext.GunExtBulletRendererMixin",
+    "geckolib.GeckoLibCacheMixin"
   ],
   "injectors": {
     "defaultRequire": 1
@@ -103,6 +108,11 @@
     "lrtactical.LrMeleeIndexManagerMixin",
     "lrtactical.LrMeleeNetworkCacheMixin",
     "lrtactical.LrMeleeCreativeTabMixin",
-    "lrtactical.LrMeleeSkillCombatMixin"
+    "lrtactical.LrMeleeSkillCombatMixin",
+    "gunext.GunExtCreativeTabMixin",
+    "gunext.GunExtFireSelectServerMixin",
+    "gunext.GunExtReloadServerMixin",
+    "gunext.GunExtShootServerMixin",
+    "gunext.GunExtBulletMixin"
   ]
 }

@@ -32,15 +32,26 @@ public final class ManageGunCharmC2SPacket {
     private final String charmId;
     @Nullable
     private final CharmTransform initialTransform;
+    private final int externalInvSlot;
 
     public ManageGunCharmC2SPacket(int gunSlot, @Nullable String charmId) {
-        this(gunSlot, charmId, null);
+        this(gunSlot, charmId, null, -1);
     }
 
     public ManageGunCharmC2SPacket(int gunSlot, @Nullable String charmId, @Nullable CharmTransform initialTransform) {
+        this(gunSlot, charmId, initialTransform, -1);
+    }
+
+    public ManageGunCharmC2SPacket(
+            int gunSlot,
+            @Nullable String charmId,
+            @Nullable CharmTransform initialTransform,
+            int externalInvSlot
+    ) {
         this.gunSlot = gunSlot;
         this.charmId = charmId == null ? "" : charmId.trim();
         this.initialTransform = initialTransform != null ? initialTransform.sanitize() : null;
+        this.externalInvSlot = externalInvSlot;
     }
 
     public static void encode(ManageGunCharmC2SPacket msg, FriendlyByteBuf buf) {
@@ -50,13 +61,15 @@ public final class ManageGunCharmC2SPacket {
         if (msg.initialTransform != null) {
             msg.initialTransform.encode(buf);
         }
+        buf.writeVarInt(msg.externalInvSlot);
     }
 
     public static ManageGunCharmC2SPacket decode(FriendlyByteBuf buf) {
         int slot = buf.readVarInt();
         String charm = buf.readUtf(MAX_CHARM_ID_LEN);
         CharmTransform initial = buf.readBoolean() ? CharmTransform.decode(buf) : null;
-        return new ManageGunCharmC2SPacket(slot, charm, initial);
+        int extSlot = buf.readableBytes() > 0 ? buf.readVarInt() : -1;
+        return new ManageGunCharmC2SPacket(slot, charm, initial, extSlot);
     }
 
     public static void handle(ManageGunCharmC2SPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -78,7 +91,30 @@ public final class ManageGunCharmC2SPacket {
                 boolean creative = player.getAbilities().instabuild;
 
                 CharmLogic.Result result;
-                if (msg.charmId.isEmpty()) {
+                if (msg.externalInvSlot >= 0) {
+                    ResourceLocation displayId = resolveWeaponDisplayId(weaponStack);
+                    if (!CharmCatalog.supportsCharmSlot(weaponId, displayId)) {
+                        player.displayClientMessage(
+                                Component.translatable("message.taczmeshloader.charm.no_slot"),
+                                true
+                        );
+                        return;
+                    }
+                    ResourceLocation prevCharmId = CharmLogic.readGunCharmId(weaponStack);
+                    CharmDefinition prevDef = prevCharmId != null ? CharmCatalog.get(prevCharmId) : null;
+                    String oldMount = prevDef != null ? prevDef.mountType() : CharmDefinition.MOUNT_PENDANT;
+
+                    result = CharmLogic.installExternalItemOrSwap(
+                            inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), msg.externalInvSlot, creative);
+                    if (result == CharmLogic.Result.SUCCESS) {
+                        CharmLogic.applyTransformOnEquip(
+                                player.getInventory().getItem(msg.gunSlot),
+                                oldMount,
+                                CharmDefinition.MOUNT_PENDANT,
+                                msg.initialTransform
+                        );
+                    }
+                } else if (msg.charmId.isEmpty()) {
                     result = CharmLogic.uninstall(inv, msg.gunSlot, ModItems.WEAPON_CHARM.get(), creative);
                 } else {
                     ResourceLocation targetId = ResourceLocation.tryParse(msg.charmId);

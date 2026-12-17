@@ -210,7 +210,8 @@ public final class GunSkinScreenHook {
             if (item.getItem() instanceof SkinCardItem
                     || item.getItem() instanceof WeaponCharmItem
                     || item.getItem() instanceof KillFxCardItem
-                    || item.getItem() instanceof KillIconCardItem) {
+                    || item.getItem() instanceof KillIconCardItem
+                    || com.example.taczmeshloader.charm.BrainlayersCharmCompat.isBeadArtwork(item)) {
                 sb.append(';').append(i).append(':').append(item.getCount()).append(item.getTag());
             }
         }
@@ -238,7 +239,9 @@ public final class GunSkinScreenHook {
         boolean socketSupported = (socketCfg == null || !socketCfg.isDisabled())
                 && CharmCatalog.supportsCharmSlot(gunIdForCharm, null);
         boolean hasEquippedCharm = WeaponCharmItem.hasGunCharm(gun);
-        boolean charmsAvailable = !com.example.taczmeshloader.charm.CharmCatalog.all().isEmpty() || hasEquippedCharm;
+        boolean charmsAvailable = !com.example.taczmeshloader.charm.CharmCatalog.all().isEmpty()
+                || hasEquippedCharm
+                || com.example.taczmeshloader.charm.BrainlayersCharmCompat.isLoaded();
         if (!charmsAvailable) {
             charmSelected = false;
             killFxX = skinX - BOTTOM_SLOT_STEP;
@@ -464,7 +467,12 @@ public final class GunSkinScreenHook {
                                 }
                                 return;
                             }
-                            installCharm(screen, gunSlot, candidate.entryId);
+                            if (com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID != null
+                                    && com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(candidate.entryId)) {
+                                installExternalCharm(screen, gunSlot, candidate.slotIndex);
+                            } else {
+                                installCharm(screen, gunSlot, candidate.entryId);
+                            }
                         }
                 ));
             }
@@ -643,6 +651,12 @@ public final class GunSkinScreenHook {
         List<SlotCandidate> incompatibleList = new ArrayList<>();
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
+            if (com.example.taczmeshloader.charm.BrainlayersCharmCompat.isBeadArtwork(s)) {
+                if (com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID != null) {
+                    compatibleList.add(new SlotCandidate(i, com.example.taczmeshloader.charm.BrainlayersCharmCompat.SENTINEL_CHARM_ID, true));
+                }
+                continue;
+            }
             if (!(s.getItem() instanceof WeaponCharmItem)) continue;
             ResourceLocation charmId = WeaponCharmItem.charmId(s);
             if (charmId == null) continue;
@@ -722,6 +736,26 @@ public final class GunSkinScreenHook {
             preset = CharmPresetStore.getPreset(SkinWeapon.id(gun), skinId, def.mountType());
         }
         GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(gunSlot, charmId.toString(), preset));
+        screen.resize(mc, screen.width, screen.height);
+        refresh(screen);
+    }
+
+    private static void installExternalCharm(GunRefitScreen screen, int gunSlot, int sourceInvSlot) {
+        Minecraft mc = Minecraft.getInstance();
+        CharmTransform preset = null;
+        if (mc.player != null) {
+            ItemStack gun = mc.player.getInventory().getItem(gunSlot);
+            String skinId = "";
+            try {
+                String key = GunSkinCatalog.nbtKeyOfGun(gun);
+                if (gun.getTag() != null && gun.getTag().contains(key)) {
+                    skinId = gun.getTag().getString(key);
+                }
+            } catch (Throwable ignored) {
+            }
+            preset = CharmPresetStore.getPreset(SkinWeapon.id(gun), skinId, CharmDefinition.MOUNT_PENDANT);
+        }
+        GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(gunSlot, "", preset, sourceInvSlot));
         screen.resize(mc, screen.width, screen.height);
         refresh(screen);
     }

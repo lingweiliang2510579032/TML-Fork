@@ -89,45 +89,95 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
         TmlTextureQuality.clearTracking();
         WarmupPlan plan = new WarmupPlan();
 
+        // Discover TML-Fork pack ownership from <gameDir>/tacz + active ResourceManager packs first
+        // so third-party cube/mesh gunpacks are completely isolated from TML-Fork warmup & scaling.
+        TmlPackOwnership.refreshFromDisk(TmlPackOwnership.resolveDefaultTaczDirSafe());
+        Map<ResourceLocation, Resource> preloadResources =
+                resources.listResources("tml_texture_preload", id -> id.getPath().endsWith(".json"));
+        Map<ResourceLocation, Resource> nzmNativeResources =
+                resources.listResources("nzm_native", id -> id.getPath().endsWith(".json"));
+        Map<ResourceLocation, Resource> tmlResources =
+                resources.listResources("tml", id -> id.getPath().endsWith(".json"));
+        Map<ResourceLocation, Resource> displayResources =
+                resources.listResources("display", id -> id.getPath().endsWith(".json"));
+        Map<ResourceLocation, Resource> geoResources =
+                resources.listResources("geo_models", id -> id.getPath().endsWith(".json"));
+
+        Set<String> resourceOwnedNs = new HashSet<>();
+        for (ResourceLocation id : preloadResources.keySet()) resourceOwnedNs.add(id.getNamespace());
+        for (ResourceLocation id : nzmNativeResources.keySet()) resourceOwnedNs.add(id.getNamespace());
+        for (ResourceLocation id : tmlResources.keySet()) resourceOwnedNs.add(id.getNamespace());
+        for (String ns : resources.getNamespaces()) {
+            if (TmlPackOwnership.isProtectedNamespace(ns)
+                    || TmlPackOwnership.isOwnedNamespace(ns)
+                    || resourceOwnedNs.contains(ns)) {
+                continue;
+            }
+            if (resources.getResource(new ResourceLocation(ns, "tml_fork.json")).isPresent()) {
+                resourceOwnedNs.add(ns);
+            }
+        }
+        for (Map.Entry<ResourceLocation, Resource> entry : geoResources.entrySet()) {
+            ResourceLocation geoId = entry.getKey();
+            String ns = geoId.getNamespace();
+            if (TmlPackOwnership.isProtectedNamespace(ns)
+                    || TmlPackOwnership.isOwnedNamespace(ns)
+                    || resourceOwnedNs.contains(ns)) {
+                continue;
+            }
+            TmlGunpackScanner.CachedGeoExtras cached = TmlGunpackScanner.lookupCachedGeoExtras(geoId);
+            if (cached != null) {
+                if (cached.extras() != null && cached.extras().size() > 0) {
+                    resourceOwnedNs.add(ns);
+                }
+                continue;
+            }
+            try (var is = entry.getValue().open()) {
+                var extras = TmlGunpackScanner.extractGeoExtras(is);
+                if (extras != null && extras.size() > 0) {
+                    resourceOwnedNs.add(ns);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        TmlPackOwnership.replaceResourceOwnedNamespaces(resourceOwnedNs);
+
         // 1. Explicit preload lists (warmed synchronously behind loading screen)
-        resources.listResources("tml_texture_preload", id -> id.getPath().endsWith(".json"))
-                .forEach((id, resource) -> {
-                    TmlTextureQuality.registerNamespace(id.getNamespace());
-                    try (var reader = new InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
-                        var root = JsonParser.parseReader(reader).getAsJsonObject();
-                        if (!root.has("textures") || !root.get("textures").isJsonArray()) return;
-                        for (var element : root.getAsJsonArray("textures")) {
-                            var entry = element.getAsJsonObject();
-                            ResourceLocation texture = ResourceLocation.tryParse(entry.get("texture").getAsString());
-                            if (!isValidDirectPath(texture)) continue;
-                            boolean pbr = (entry.has("pbr") && entry.get("pbr").getAsBoolean())
-                                    || hasIrisPbrCompanion(resources, texture);
-                            plan.immediatePreloads.merge(texture, pbr, (a, b) -> a || b);
-                        }
-                    } catch (Exception error) {
-                        LOGGER.warn("[TextureWarmup] Invalid list {}", id);
-                    }
-                });
+        preloadResources.forEach((id, resource) -> {
+            try (var reader = new InputStreamReader(resource.open(), StandardCharsets.UTF_8)) {
+                var root = JsonParser.parseReader(reader).getAsJsonObject();
+                if (!root.has("textures") || !root.get("textures").isJsonArray()) return;
+                for (var element : root.getAsJsonArray("textures")) {
+                    var entry = element.getAsJsonObject();
+                    ResourceLocation texture = ResourceLocation.tryParse(entry.get("texture").getAsString());
+                    if (!isValidDirectPath(texture)) continue;
+                    TmlPackOwnership.registerOwnedResource(texture);
+                    boolean pbr = (entry.has("pbr") && entry.get("pbr").getAsBoolean())
+                            || hasIrisPbrCompanion(resources, texture);
+                    plan.immediatePreloads.merge(texture, pbr, (a, b) -> a || b);
+                }
+            } catch (Exception error) {
+                LOGGER.warn("[TextureWarmup] Invalid list {}", id);
+            }
+        });
 
-        // 2. Display JSONs across all namespaces (gun, lod, shell, ammo, melee display textures)
-        resources.listResources("display", id -> id.getPath().endsWith(".json"))
-                .forEach((id, resource) -> scanDisplayJson(id, resource, resources, plan));
+        // 2. Display JSONs for verified TML-Fork namespaces ONLY
+        displayResources.forEach((id, resource) -> {
+            if (TmlPackOwnership.isOwnedNamespace(id.getNamespace())) {
+                scanDisplayJson(id, resource, resources, plan);
+            }
+        });
 
-        // 3. Geo JSONs across all namespaces (skins, starflow, emissive, dissolve, surface, fx, bone overrides)
-        resources.listResources("geo_models", id -> id.getPath().endsWith(".json"))
-                .forEach((id, resource) -> scanGeoJson(id, resource, resources, plan));
+        // 3. Geo JSONs for verified TML-Fork namespaces ONLY
+        geoResources.forEach((id, resource) -> {
+            if (TmlPackOwnership.isOwnedNamespace(id.getNamespace())) {
+                scanGeoJson(id, resource, resources, plan);
+            }
+        });
 
         // 4. Optional NZM FX profiles & TML charm/killfx configs
-        resources.listResources("nzm_native", id -> id.getPath().endsWith(".json"))
-                .forEach((id, resource) -> {
-                    TmlTextureQuality.registerNamespace(id.getNamespace());
-                    scanGenericJsonStrings(resource, resources, plan, null);
-                });
-        resources.listResources("tml", id -> id.getPath().endsWith(".json"))
-                .forEach((id, resource) -> {
-                    TmlTextureQuality.registerNamespace(id.getNamespace());
-                    scanGenericJsonStrings(resource, resources, plan, null);
-                });
+        nzmNativeResources.forEach((id, resource) -> scanGenericJsonStrings(resource, resources, plan, null));
+        tmlResources.forEach((id, resource) -> scanGenericJsonStrings(resource, resources, plan, null));
 
         return plan;
     }
@@ -317,7 +367,7 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
 
     private static void recordUiTexture(String raw, ResourceManager resources, WarmupPlan plan) {
         ResourceLocation loc = resolveTexture(raw);
-        if (loc == null || resources.getResource(loc).isEmpty()) return;
+        if (loc == null || !TmlPackOwnership.isOwnedTexture(loc) || resources.getResource(loc).isEmpty()) return;
         plan.uiIcons.putIfAbsent(loc, Boolean.FALSE);
     }
 
@@ -332,7 +382,7 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
     private static void recordTexture(String raw, ResourceManager resources, WarmupPlan plan,
                                       Set<ResourceLocation> geoBucket) {
         ResourceLocation loc = resolveTexture(raw);
-        if (loc == null || resources.getResource(loc).isEmpty()) return;
+        if (loc == null || !TmlPackOwnership.isOwnedTexture(loc) || resources.getResource(loc).isEmpty()) return;
         boolean pbr = hasIrisPbrCompanion(resources, loc);
         plan.autoTextures.merge(loc, pbr, (a, b) -> a || b);
         if (geoBucket != null) {
@@ -389,7 +439,7 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
                 if (m != null) {
                     if ("nzm_native".equals(modelTypeRaw)) {
                         plan.nativeModelIds.add(m);
-                        TmlTextureQuality.registerNamespace(m.getNamespace());
+                        TmlPackOwnership.registerRuntimeOwnedNamespace(m.getNamespace());
                     }
                     geoId = new ResourceLocation(m.getNamespace(), "geo_models/" + m.getPath() + ".json");
                     String dispPath = id.getPath();
@@ -454,7 +504,6 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
                 : skinInfo);
         if (!geoBucket.isEmpty()) {
             plan.geoTextures.put(geoId, List.copyOf(geoBucket));
-            TmlTextureQuality.registerNamespace(geoId.getNamespace());
         }
     }
 

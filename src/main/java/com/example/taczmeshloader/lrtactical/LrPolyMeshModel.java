@@ -55,6 +55,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     private boolean dualWieldThirdPerson = false;
     private boolean allowThirdPersonModels = true;
     private LrFxSource fxSource;
+    private volatile float firstPersonFov = 0f;
     private final java.util.Map<String, com.example.taczmeshloader.render.MeleeSurfaceMaterial> surfaceMaterials = new java.util.LinkedHashMap<>();
     private ItemStack renderStack = ItemStack.EMPTY;
 
@@ -93,6 +94,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     public LrPolyMeshModel(BedrockModelPOJO pojo, BedrockVersion version) {
         super(pojo, version);
+    }
+
+    public float getFirstPersonFov() {
+        return this.firstPersonFov;
     }
 
     // -------------------------------------------------------------------------
@@ -178,6 +183,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             if (appliedOrbit) poseStack.popPose();
             if (shouldRestoreAcceleration) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
         }
+    }
+
+    public boolean hasPolyMesh() {
+        return polyMeshModel != null;
     }
 
     public boolean hasThirdPersonPair() {
@@ -412,13 +421,11 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             if (this.polyMeshModel != null) this.polyMeshModel.close();
             clearThirdPersonModels();
             fxSource = null;
+            firstPersonFov = 0f;
             surfaceMaterials.clear();
 
             JsonObject rawJson = LrPolyMeshInjector.getOrParseGeoJson(
                     modelLocation, Minecraft.getInstance().getResourceManager());
-            if (texture != null) {
-                com.example.taczmeshloader.client.TmlTextureQuality.registerNamespace(texture.getNamespace());
-            }
             {
                 loadSkinTextures(rawJson);
                 if (allowThirdPersonModels && rawJson.has("extras")) {
@@ -452,6 +459,12 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
                 if (rawJson.has("extras") && rawJson.get("extras").isJsonObject()) {
                     JsonObject ex = rawJson.getAsJsonObject("extras");
+                    if (ex.has("first_person_fov") && ex.get("first_person_fov").isJsonPrimitive()) {
+                        float fov = ex.get("first_person_fov").getAsFloat();
+                        if (Float.isFinite(fov) && fov >= 20f && fov <= 90f) {
+                            this.firstPersonFov = fov;
+                        }
+                    }
                     if (ex.has("light_limit") && ex.get("light_limit").isJsonObject()) {
                         JsonObject ll = ex.getAsJsonObject("light_limit");
                         int skyCap = (ll.has("sky") && ll.get("sky").isJsonPrimitive()) ? ll.get("sky").getAsInt() : -1;

@@ -163,6 +163,22 @@
       ]
     },
     {
+      "name": "FxHandDepthMin",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "name": "FxHandDepthMax",
+      "type": "float",
+      "count": 1,
+      "values": [
+        1.0
+      ]
+    },
+    {
       "name": "FxHeldOcclusion",
       "type": "float",
       "count": 1,

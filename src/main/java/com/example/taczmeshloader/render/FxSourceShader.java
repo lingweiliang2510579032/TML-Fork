@@ -80,6 +80,11 @@ public final class FxSourceShader {
             shader.safeGetUniform("TexturePower").set(power);
             shader.safeGetUniform("TextureSrgb").set(srgb ? 1 : 0);
             shader.safeGetUniform("LdrOutput").set(ldrOutputOverride);
+            if (operation != LINE_TRANSLUCENT && operation != 5) {
+                int sceneDepth = FxSceneCapture.depthTexture();
+                int fallbackDepth = (sceneDepth > 0 && GL11.glIsTexture(sceneDepth)) ? sceneDepth : fallbackWhiteTextureId();
+                FxHeldDepth.uniforms(shader, fallbackDepth);
+            }
             if (operation == SCREEN_REFRACT) {
                 int snapId = FxSceneSnapshot.captureCurrentColor();
                 int whiteId = fallbackWhiteTextureId();

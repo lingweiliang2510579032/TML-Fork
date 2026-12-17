@@ -17,7 +17,12 @@ public class TacZMeshLoaderMod {
     public static final String TACZ_COMPAT_RANGE = "1.1.7 ~ 1.2.x";
 
     public TacZMeshLoaderMod() {
+        com.example.taczmeshloader.util.TmlUpstreamConflictDetector.checkAndFailOnConstruct();
+
         LOGGER.info("[TacZMeshLoader] Initialized.");
+        String selfVer = com.example.taczmeshloader.util.TmlUpstreamConflictDetector.getSelfVersionSafe("unknown");
+        LOGGER.info("[TML-Fork] 版本 {} 启动：本分支基于原版 TacZ Mesh Loader 二次开发并保留原版基础加载功能；与原版不可同时安装，请按需二选一使用。",
+                selfVer);
 
         // TaCZ 版本自检：接受 1.1.7 / 1.1.8* / 1.2.*（含 1.2.0-hotfix），仅在缺失或不在已知兼容范围时提示。
         try {
@@ -52,6 +57,7 @@ public class TacZMeshLoaderMod {
 
         MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.ChargeArrowZoneManager.class);
         MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.ChargeWeaponServer.class);
+        MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.GunExtServer.class);
         if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillServer.class);
         }
@@ -76,6 +82,9 @@ public class TacZMeshLoaderMod {
             com.example.taczmeshloader.killfx.KillFxModule.initClient();
             com.example.taczmeshloader.killicon.KillIconModule.initClient();
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.bow.client.ChargeWeaponClient.class);
+            MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtClient.class);
+            MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer.class);
+            MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.client.FirstPersonFovClient.class);
             if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
                 MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeModeSwitchClient.class);
                 MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillClient.class);
@@ -85,6 +94,8 @@ public class TacZMeshLoaderMod {
             }
             FMLJavaModLoadingContext.get().getModEventBus()
                     .addListener(com.example.taczmeshloader.bow.client.ChargeWeaponHudOverlay::onRegisterGuiOverlays);
+            FMLJavaModLoadingContext.get().getModEventBus()
+                    .addListener(com.example.taczmeshloader.gunext.client.GunExtHudOverlay::onRegisterGuiOverlays);
 
             net.minecraftforge.fml.ModLoadingContext.get().registerExtensionPoint(
                     net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory.class,

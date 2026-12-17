@@ -3,10 +3,14 @@ package com.example.taczmeshloader.lrtactical;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
+import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
@@ -42,6 +46,8 @@ public final class MeleeSkillVfxRenderer {
         final float slashWidth;
         final boolean legacyRing;
         final boolean voidRift;
+        final boolean voidSlash;
+        final boolean whirlwindProj;
         final float r1, g1, b1;
         final float r2, g2, b2;
         final long startMs;
@@ -70,11 +76,13 @@ public final class MeleeSkillVfxRenderer {
             this.surfaceFace = surfaceFace;
             this.yawRad = yawRad;
             this.hasGround = surfaceFace == Direction.UP.get3DDataValue();
-            this.maxRadius = Math.max(1.5f, maxRadius);
+            this.whirlwindProj = "whirlwind_proj".equalsIgnoreCase(impactStyle);
+            this.maxRadius = this.whirlwindProj ? Math.max(0.35f, maxRadius) : Math.max(1.5f, maxRadius);
             this.crackRadius = Math.max(0.5f, crackRadius);
             this.slashLength = Math.max(0.5f, slashLength);
             this.slashWidth = Math.max(0.1f, slashWidth);
             this.voidRift = "void_rift".equalsIgnoreCase(impactStyle);
+            this.voidSlash = "void_slash".equalsIgnoreCase(impactStyle);
             this.legacyRing = "radial_ring".equalsIgnoreCase(impactStyle);
             this.r1 = r1; this.g1 = g1; this.b1 = b1;
             this.r2 = r2; this.g2 = g2; this.b2 = b2;
@@ -157,6 +165,10 @@ public final class MeleeSkillVfxRenderer {
         try {
             for (ActiveBurst b : BURSTS) {
                 long elapsed = Math.max(0L, now - b.startMs);
+                if (b.whirlwindProj) {
+                    renderWhirlwindProj(poseStack, tess, bb, mc, cam, b, elapsed);
+                    continue;
+                }
                 poseStack.pushPose();
                 poseStack.translate(b.x - cam.x, b.y - cam.y, b.z - cam.z);
                 Matrix4f m = poseStack.last().pose();
@@ -193,13 +205,13 @@ public final class MeleeSkillVfxRenderer {
                     float fp = (float) elapsed / (float) b.fissureDurationMs;
                     float fFade = fp < 0.25f ? 1.0f : (float) Math.pow(1.0f - (fp - 0.25f) / 0.75f, 1.35);
                     if (fFade > 0.01f) {
-                        if (b.voidRift) {
+                        if (b.voidRift || b.voidSlash) {
                             poseStack.pushPose();
                             poseStack.translate(b.surfX - b.x, b.surfY - b.y, b.surfZ - b.z);
                             Matrix4f sm = poseStack.last().pose();
                             RenderSystem.setShaderTexture(0, WHITE_FALLBACK);
                             bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
-                            drawVoidRiftVfx(bb, sm, b, fp, fFade);
+                            drawVoidRiftVfx(bb, sm, b, fp, fFade, !b.voidSlash);
                             tess.end();
                             poseStack.popPose();
                         } else if (b.hasGround) {
@@ -234,7 +246,87 @@ public final class MeleeSkillVfxRenderer {
         }
     }
 
-    private static void drawVoidRiftVfx(BufferBuilder bb, Matrix4f m, ActiveBurst b, float fp, float fade) {
+    private static void renderWhirlwindProj(PoseStack poseStack, Tesselator tess, BufferBuilder bb,
+                                            Minecraft mc, Vec3 cam, ActiveBurst b, long elapsed) {
+        if (elapsed >= b.durationMs) return;
+        float dtSec = elapsed / 1000.0f;
+        Vec3 start = new Vec3(b.x, b.y, b.z);
+        Vec3 target = new Vec3(
+                b.x + b.surfX * 20.0 * dtSec,
+                b.y + b.surfY * 20.0 * dtSec,
+                b.z + b.surfZ * 20.0 * dtSec
+        );
+        float impactFade = 1.0f;
+        BlockHitResult clip = mc.level.clip(new ClipContext(
+                start, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        if (clip.getType() == HitResult.Type.BLOCK && !clip.isInside()) {
+            double hitDist = clip.getLocation().distanceTo(start);
+            double speedSec = Math.hypot(b.surfX, Math.hypot(b.surfY, b.surfZ)) * 20.0;
+            if (speedSec > 0.1) {
+                float hitSec = (float) (hitDist / speedSec);
+                float overSec = Math.max(0f, dtSec - hitSec);
+                if (overSec > 0.15f) return;
+                impactFade = 1.0f - (overSec / 0.15f);
+            }
+            target = clip.getLocation();
+        }
+        float inFade = Math.min(1.0f, elapsed / 100.0f);
+        float remainMs = Math.max(0f, (float) (b.durationMs - elapsed));
+        float outFade = remainMs < 250.0f ? (remainMs / 250.0f) : 1.0f;
+        float fade = inFade * outFade * impactFade;
+        if (fade <= 0.01f) return;
+
+        float R = b.maxRadius;
+        poseStack.pushPose();
+        poseStack.translate(target.x - cam.x, target.y - cam.y, target.z - cam.z);
+
+        // 1. 3 stacked horizontal spinning disc rings
+        poseStack.pushPose();
+        poseStack.mulPose(Axis.YP.rotation(dtSec * 14.0f));
+        Matrix4f mh = poseStack.last().pose();
+        RenderSystem.setShaderTexture(0, b.burstTex);
+        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        drawRing(bb, mh, -0.32f, 0.38f * R, 0.78f * R, b.r1, b.g1, b.b1, fade * 0.85f, 24);
+        drawRing(bb, mh,  0.00f, 0.52f * R, 1.05f * R, b.r2, b.g2, b.b2, fade * 0.95f, 24);
+        drawRing(bb, mh,  0.32f, 0.35f * R, 0.72f * R, b.r1, b.g1, b.b1, fade * 0.85f, 24);
+        tess.end();
+        poseStack.popPose();
+
+        // 2. Counter-tilted orbital lightning rings + vertical vortex shell + inner core blades
+        RenderSystem.setShaderTexture(0, b.lightTex);
+
+        poseStack.pushPose();
+        poseStack.mulPose(Axis.YP.rotation(dtSec * 16.0f));
+        poseStack.mulPose(Axis.XP.rotationDegrees(52.0f));
+        Matrix4f m1 = poseStack.last().pose();
+        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        drawRing(bb, m1, 0.0f, 0.48f * R, 1.02f * R, b.r1, b.g1, b.b1, fade * 0.90f, 22);
+        tess.end();
+        poseStack.popPose();
+
+        poseStack.pushPose();
+        poseStack.mulPose(Axis.YP.rotation(-dtSec * 16.0f));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(-52.0f));
+        Matrix4f m2 = poseStack.last().pose();
+        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        drawRing(bb, m2, 0.0f, 0.44f * R, 0.96f * R, b.r2, b.g2, b.b2, fade * 0.85f, 22);
+        tess.end();
+        poseStack.popPose();
+
+        poseStack.pushPose();
+        poseStack.mulPose(Axis.YP.rotation(-dtSec * 11.0f));
+        Matrix4f mcyl = poseStack.last().pose();
+        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR_TEX);
+        drawCylinder(bb, mcyl, -0.55f, 0.55f, 0.78f * R, b.r1, b.g1, b.b1, fade * 0.75f, dtSec * 1.8f, 20);
+        drawRadialBlades(bb, mcyl, 0.95f * R, 0.26f, b.r1, b.g1, b.b1, b.r2, b.g2, b.b2, fade * 0.95f, 8);
+        tess.end();
+        poseStack.popPose();
+
+        poseStack.popPose();
+    }
+
+    private static void drawVoidRiftVfx(BufferBuilder bb, Matrix4f m, ActiveBurst b, float fp, float fade,
+                                        boolean drawShards) {
         if (b.surfaceFace < 0 || b.surfaceFace >= 6) return;
         Direction d = Direction.from3DDataValue(b.surfaceFace);
         float nx = d.getStepX(), ny = d.getStepY(), nz = d.getStepZ();
@@ -291,6 +383,8 @@ public final class MeleeSkillVfxRenderer {
             bb.vertex(m, px1 + cx * hw1, py1 + cy * hw1, pz1 + cz * hw1).color(irEdge, igEdge, ibEdge, 0).uv(u1, 1f).endVertex();
             bb.vertex(m, px1, py1, pz1).color(irCore, igCore, ibCore, iaCore).uv(u1, 0.5f).endVertex();
         }
+
+        if (!drawShards) return;
 
         // 2. 14 floating crystalline blue spatial-glass shards peeling off both flanks of the cut
         int shards = 14;

@@ -17,6 +17,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -62,6 +63,40 @@ public final class LrMeleeSkillServer {
         }
     }
 
+    private static final class PendingWhirlwind {
+        final ResourceKey<Level> dimension;
+        final ResourceLocation weaponId;
+        final long executeTick;
+        final MeleeSkillRegistry.WhirlwindSpec spec;
+
+        PendingWhirlwind(ResourceKey<Level> dimension, ResourceLocation weaponId, long executeTick,
+                          MeleeSkillRegistry.WhirlwindSpec spec) {
+            this.dimension = dimension;
+            this.weaponId = weaponId;
+            this.executeTick = executeTick;
+            this.spec = spec;
+        }
+    }
+
+    private static final class ActiveWhirlwind {
+        final ResourceKey<Level> dimension;
+        final ResourceLocation weaponId;
+        Vec3 pos;
+        final Vec3 vel;
+        int ageTicks;
+        final MeleeSkillRegistry.WhirlwindSpec spec;
+        final Map<Integer, Integer> lastHitAge = new HashMap<>();
+
+        ActiveWhirlwind(ResourceKey<Level> dimension, ResourceLocation weaponId,
+                        Vec3 pos, Vec3 vel, MeleeSkillRegistry.WhirlwindSpec spec) {
+            this.dimension = dimension;
+            this.weaponId = weaponId;
+            this.pos = pos;
+            this.vel = vel;
+            this.spec = spec;
+        }
+    }
+
     private static final class TargetSnapshot {
         final LivingEntity living;
         final boolean aliveBefore;
@@ -77,8 +112,12 @@ public final class LrMeleeSkillServer {
     }
 
     private static final Map<UUID, List<PendingBurst>> PENDING_BURSTS = new ConcurrentHashMap<>();
+    private static final Map<UUID, List<PendingWhirlwind>> PENDING_WHIRLWINDS = new ConcurrentHashMap<>();
+    private static final Map<UUID, List<ActiveWhirlwind>> ACTIVE_WHIRLWINDS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_WHIRLWIND_TICK = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceLocation> LAST_SYNCED_ID = new ConcurrentHashMap<>();
     private static final Map<UUID, Map<ResourceLocation, SkillState>> PLAYER_STATES = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_LIFESTEAL_TICK = new ConcurrentHashMap<>();
     private static final ThreadLocal<List<TargetSnapshot>> TARGET_SNAPSHOTS = new ThreadLocal<>();
 
     private LrMeleeSkillServer() {}
@@ -113,6 +152,20 @@ public final class LrMeleeSkillServer {
         if (stack.isEmpty() || !(stack.getItem() instanceof IMeleeWeapon melee)) return;
 
         ResourceLocation weaponId = melee.getId(stack);
+        if (action == MeleeAction.RIGHT) {
+            MeleeSkillRegistry.WhirlwindSpec wSpec = MeleeSkillRegistry.getWhirlwind(weaponId);
+            if (wSpec != null) {
+                ServerLevel sl = player.serverLevel();
+                long nowTick = sl.getGameTime();
+                Long last = LAST_WHIRLWIND_TICK.get(player.getUUID());
+                if (last == null || nowTick < last || (nowTick - last) >= wSpec.cooldownTicks) {
+                    LAST_WHIRLWIND_TICK.put(player.getUUID(), nowTick);
+                    PENDING_WHIRLWINDS.computeIfAbsent(player.getUUID(), k -> new ArrayList<>(2))
+                            .add(new PendingWhirlwind(sl.dimension(), weaponId, nowTick + wSpec.delayTicks, wSpec));
+                }
+            }
+        }
+
         MeleeSkillRegistry.SkillSpec spec = MeleeSkillRegistry.get(weaponId);
         if (spec == null) return;
 
@@ -156,8 +209,16 @@ public final class LrMeleeSkillServer {
 
     public static void capturePostAttackTargets(Player entity, MeleeAction action, List<Entity> targets) {
         TARGET_SNAPSHOTS.remove();
-        if (!(entity instanceof ServerPlayer sp) || sp.level().isClientSide || action != MeleeAction.LEFT) return;
+        if (!(entity instanceof ServerPlayer sp) || sp.level().isClientSide) return;
+        if (action != MeleeAction.LEFT && action != MeleeAction.RIGHT) return;
         if (targets == null || targets.isEmpty()) return;
+        ItemStack stack = sp.getMainHandItem();
+        if (stack.isEmpty() || !(stack.getItem() instanceof IMeleeWeapon melee)) return;
+        ResourceLocation weaponId = melee.getId(stack);
+        boolean wantSkill = action == MeleeAction.LEFT && MeleeSkillRegistry.get(weaponId) != null;
+        boolean wantLifesteal = MeleeLifestealRegistry.get(weaponId) != null;
+        if (!wantSkill && !wantLifesteal) return;
+
         List<TargetSnapshot> snaps = new ArrayList<>(targets.size());
         for (Entity e : targets) {
             if (e instanceof LivingEntity le && le != sp && le.isAlive()) {
@@ -175,18 +236,59 @@ public final class LrMeleeSkillServer {
         if (snaps == null || snaps.isEmpty()) return;
         if (!(entity instanceof ServerPlayer sp) || sp.level().isClientSide) return;
 
-        int hits = 0;
-        int kills = 0;
-        for (TargetSnapshot snap : snaps) {
-            boolean died = snap.aliveBefore && !snap.living.isAlive();
-            boolean damaged = died
-                    || snap.living.getHealth() < snap.healthBefore - 1e-4f
-                    || snap.living.hurtTime > snap.hurtTimeBefore;
-            if (damaged) hits++;
-            if (died) kills++;
+        ItemStack stack = sp.getMainHandItem();
+        if (stack.isEmpty() || !(stack.getItem() instanceof IMeleeWeapon melee)) return;
+        ResourceLocation weaponId = melee.getId(stack);
+
+        if (action == MeleeAction.LEFT) {
+            int hits = 0;
+            int kills = 0;
+            for (TargetSnapshot snap : snaps) {
+                boolean died = snap.aliveBefore && !snap.living.isAlive();
+                boolean damaged = died
+                        || snap.living.getHealth() < snap.healthBefore - 1e-4f
+                        || snap.living.hurtTime > snap.hurtTimeBefore;
+                if (damaged) hits++;
+                if (died) kills++;
+            }
+            if (hits > 0 || kills > 0) {
+                onPostAttackHits(sp, stack, action, hits, kills);
+            }
         }
-        if (hits > 0 || kills > 0) {
-            onPostAttackHits(sp, sp.getMainHandItem(), action, hits, kills);
+
+        MeleeLifestealRegistry.LifestealSpec lsSpec = MeleeLifestealRegistry.get(weaponId);
+        if (lsSpec != null && sp.isAlive() && sp.getHealth() < sp.getMaxHealth()) {
+            applyPassiveLifesteal(sp, snaps, lsSpec);
+        }
+    }
+
+    private static void applyPassiveLifesteal(ServerPlayer player, List<TargetSnapshot> snaps,
+                                              MeleeLifestealRegistry.LifestealSpec spec) {
+        ServerLevel sl = player.serverLevel();
+        long nowTick = sl.getGameTime();
+        Long lastTick = LAST_LIFESTEAL_TICK.get(player.getUUID());
+        if (lastTick != null && nowTick >= lastTick && (nowTick - lastTick) < spec.cooldownTicks) {
+            return;
+        }
+        float totalDealt = 0f;
+        for (TargetSnapshot snap : snaps) {
+            LivingEntity le = snap.living;
+            if (le instanceof ArmorStand) continue;
+            if (spec.nonPlayerOnly && le instanceof Player) continue;
+            if (spec.hostileOnly && !(le instanceof Enemy)) continue;
+            float dealt = (snap.aliveBefore && !le.isAlive())
+                    ? snap.healthBefore
+                    : Math.max(0f, snap.healthBefore - le.getHealth());
+            totalDealt += dealt;
+        }
+        if (totalDealt <= 0.01f) return;
+        float heal = Math.min(spec.maxHealPerHit, totalDealt * spec.ratio);
+        if (heal <= 0.01f) return;
+        player.heal(heal);
+        LAST_LIFESTEAL_TICK.put(player.getUUID(), nowTick);
+        if (spec.particle) {
+            sl.sendParticles(ParticleTypes.ELECTRIC_SPARK,
+                    player.getX(), player.getY(0.55), player.getZ(), 4, 0.25, 0.25, 0.25, 0.05);
         }
     }
 
@@ -196,6 +298,20 @@ public final class LrMeleeSkillServer {
         if (stack.isEmpty() || !(stack.getItem() instanceof IMeleeWeapon melee)) return;
 
         ResourceLocation weaponId = melee.getId(stack);
+        if (action == MeleeAction.RIGHT) {
+            MeleeSkillRegistry.WhirlwindSpec wSpec = MeleeSkillRegistry.getWhirlwind(weaponId);
+            if (wSpec != null) {
+                ServerLevel sl = player.serverLevel();
+                long nowTick = sl.getGameTime();
+                Long last = LAST_WHIRLWIND_TICK.get(player.getUUID());
+                if (last == null || nowTick < last || (nowTick - last) >= wSpec.cooldownTicks) {
+                    LAST_WHIRLWIND_TICK.put(player.getUUID(), nowTick);
+                    PENDING_WHIRLWINDS.computeIfAbsent(player.getUUID(), k -> new ArrayList<>(2))
+                            .add(new PendingWhirlwind(sl.dimension(), weaponId, nowTick + wSpec.delayTicks, wSpec));
+                }
+            }
+        }
+
         MeleeSkillRegistry.SkillSpec spec = MeleeSkillRegistry.get(weaponId);
         if (spec == null) return;
 
@@ -228,6 +344,8 @@ public final class LrMeleeSkillServer {
                 }
             }
         }
+
+        tickPlayerWhirlwinds(player, level, nowTick);
 
         if ((player.tickCount % 2) != 0) return;
         ItemStack stack = player.getMainHandItem();
@@ -384,7 +502,8 @@ public final class LrMeleeSkillServer {
             player.heal(Math.min(spec.aoeMaxHeal, hitCount * spec.aoeHealPerHit));
         }
 
-        if ("void_rift".equalsIgnoreCase(spec.vfx.groundImpactStyle)) {
+        if ("void_rift".equalsIgnoreCase(spec.vfx.groundImpactStyle)
+                || "void_slash".equalsIgnoreCase(spec.vfx.groundImpactStyle)) {
             boolean wall = surfaceFace >= 0 && Direction.from3DDataValue(surfaceFace).getAxis() != Direction.Axis.Y;
             double spreadY = wall ? 1.35 : 0.35;
             level.sendParticles(ParticleTypes.ELECTRIC_SPARK, surfPos.x, surfPos.y + (wall ? 0.0 : 0.22), surfPos.z,
@@ -413,20 +532,136 @@ public final class LrMeleeSkillServer {
         MeleeSkillNetwork.sendBurstNearby(level, player, burst.weaponId, impactCenter, surfPos, surfaceFace, yawRad, spec);
     }
 
+    private static void tickPlayerWhirlwinds(ServerPlayer player, ServerLevel level, long nowTick) {
+        List<PendingWhirlwind> pList = PENDING_WHIRLWINDS.get(player.getUUID());
+        if (pList != null && !pList.isEmpty()) {
+            Iterator<PendingWhirlwind> it = pList.iterator();
+            while (it.hasNext()) {
+                PendingWhirlwind pw = it.next();
+                if (!level.dimension().equals(pw.dimension)) {
+                    it.remove();
+                    continue;
+                }
+                if (nowTick < pw.executeTick) continue;
+                it.remove();
+                if (!player.isAlive() || player.isSpectator()) continue;
+                ItemStack held = player.getMainHandItem();
+                if (held.isEmpty() || !(held.getItem() instanceof IMeleeWeapon melee)
+                        || !pw.weaponId.equals(melee.getId(held))) {
+                    continue;
+                }
+                Vec3 eyes = player.getEyePosition();
+                Vec3 look = player.getLookAngle().normalize();
+                Vec3 desiredOrigin = eyes.add(look.scale(1.1)).add(0.0, -0.25, 0.0);
+                BlockHitResult spawnClip = level.clip(new ClipContext(
+                        eyes, desiredOrigin, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                Vec3 origin = spawnClip.getType() == HitResult.Type.BLOCK
+                        ? eyes.add(look.scale(Math.max(0.2, spawnClip.getLocation().distanceTo(eyes) - 0.15)))
+                        : desiredOrigin;
+                Vec3 vel = look.scale(pw.spec.speed);
+                ACTIVE_WHIRLWINDS.computeIfAbsent(player.getUUID(), k -> new ArrayList<>(4))
+                        .add(new ActiveWhirlwind(level.dimension(), pw.weaponId, origin, vel, pw.spec));
+                MeleeSkillNetwork.sendWhirlwindNearby(level, player, pw.weaponId, origin, vel, pw.spec);
+                if (pw.spec.sound != null) {
+                    level.playSound(null, origin.x, origin.y, origin.z,
+                            SoundEvent.createVariableRangeEvent(pw.spec.sound), SoundSource.PLAYERS, 1.05f, 1.15f);
+                }
+            }
+        }
+
+        List<ActiveWhirlwind> aList = ACTIVE_WHIRLWINDS.get(player.getUUID());
+        if (aList == null || aList.isEmpty()) return;
+        Iterator<ActiveWhirlwind> ait = aList.iterator();
+        while (ait.hasNext()) {
+            ActiveWhirlwind aw = ait.next();
+            if (!level.dimension().equals(aw.dimension) || aw.ageTicks >= aw.spec.lifeTicks) {
+                ait.remove();
+                continue;
+            }
+            Vec3 nextPos = aw.pos.add(aw.vel);
+            BlockHitResult blockHit = level.clip(new ClipContext(
+                    aw.pos, nextPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            if (blockHit.getType() == HitResult.Type.BLOCK && !blockHit.isInside()) {
+                Vec3 hp = blockHit.getLocation();
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, hp.x, hp.y, hp.z,
+                        18, 0.35, 0.35, 0.35, 0.16);
+                MeleeSkillNetwork.sendWhirlwindImpactNearby(level, player, aw.weaponId, hp, aw.spec);
+                ait.remove();
+                continue;
+            }
+
+            aw.pos = nextPos;
+            aw.ageTicks++;
+            if ((aw.ageTicks % 2) == 0) {
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, aw.pos.x, aw.pos.y, aw.pos.z,
+                        3, 0.25, 0.25, 0.25, 0.05);
+            }
+
+            AABB scan = new AABB(aw.pos, aw.pos).inflate(aw.spec.hitRadius);
+            Vec3 pushDir = aw.vel.lengthSqr() > 1e-6 ? aw.vel.normalize() : player.getLookAngle().normalize();
+            List<LivingEntity> victims = level.getEntitiesOfClass(LivingEntity.class, scan);
+            for (LivingEntity target : victims) {
+                if (target == player || !target.isAlive() || target.isSpectator()) continue;
+                if (target instanceof ArmorStand as && as.isMarker()) continue;
+                if (target instanceof Player tp && (tp.isCreative() || !player.canHarmPlayer(tp))) continue;
+                if (target.isAlliedTo(player)) continue;
+                if (!target.getBoundingBox().inflate(aw.spec.hitRadius * 0.75).contains(aw.pos)) continue;
+
+                Integer lastHit = aw.lastHitAge.get(target.getId());
+                if (lastHit != null && (aw.ageTicks - lastHit) < aw.spec.hitIntervalTicks) continue;
+                aw.lastHitAge.put(target.getId(), aw.ageTicks);
+
+                float hpBefore = target.getHealth();
+                boolean aliveBefore = target.isAlive();
+                target.invulnerableTime = 0;
+                if (!target.hurt(level.damageSources().indirectMagic(player, player), aw.spec.damage)) continue;
+
+                if (aw.spec.knockback > 0f) {
+                    target.push(pushDir.x * aw.spec.knockback, 0.18, pushDir.z * aw.spec.knockback);
+                    target.hurtMarked = true;
+                }
+                Vec3 hitPos = target.getBoundingBox().getCenter();
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, hitPos.x, hitPos.y, hitPos.z,
+                        10, 0.30, 0.30, 0.30, 0.14);
+                MeleeSkillNetwork.sendWhirlwindImpactNearby(level, player, aw.weaponId, hitPos, aw.spec);
+
+                if (!(target instanceof Player) && !(target instanceof ArmorStand)
+                        && aw.spec.lifestealRatio > 0f && player.isAlive() && player.getHealth() < player.getMaxHealth()) {
+                    float dealt = (aliveBefore && !target.isAlive()) ? hpBefore : Math.max(0f, hpBefore - target.getHealth());
+                    float heal = Math.min(aw.spec.maxHealPerHit, dealt * aw.spec.lifestealRatio);
+                    if (heal > 0.01f) {
+                        player.heal(heal);
+                    }
+                }
+            }
+            if (aw.ageTicks >= aw.spec.lifeTicks) {
+                ait.remove();
+            }
+        }
+    }
+
     @SubscribeEvent
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() != null) {
             UUID id = event.getEntity().getUUID();
             PENDING_BURSTS.remove(id);
+            PENDING_WHIRLWINDS.remove(id);
+            ACTIVE_WHIRLWINDS.remove(id);
+            LAST_WHIRLWIND_TICK.remove(id);
             LAST_SYNCED_ID.remove(id);
             PLAYER_STATES.remove(id);
+            LAST_LIFESTEAL_TICK.remove(id);
         }
     }
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         PENDING_BURSTS.clear();
+        PENDING_WHIRLWINDS.clear();
+        ACTIVE_WHIRLWINDS.clear();
+        LAST_WHIRLWIND_TICK.clear();
         LAST_SYNCED_ID.clear();
         PLAYER_STATES.clear();
+        LAST_LIFESTEAL_TICK.clear();
     }
 }

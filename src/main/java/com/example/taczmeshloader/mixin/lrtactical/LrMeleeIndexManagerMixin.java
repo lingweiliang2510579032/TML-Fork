@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin.lrtactical;
 
+import com.example.taczmeshloader.lrtactical.MeleeLifestealRegistry;
 import com.example.taczmeshloader.lrtactical.MeleeModeRegistry;
 import com.example.taczmeshloader.lrtactical.MeleeSkillRegistry;
 import com.google.gson.JsonElement;
@@ -30,6 +31,7 @@ public abstract class LrMeleeIndexManagerMixin {
                                             ResourceManager manager, ProfilerFiller profiler, CallbackInfo ci) {
         MeleeModeRegistry.clear();
         MeleeSkillRegistry.clear();
+        MeleeLifestealRegistry.clear();
     }
 
     @Inject(method = "parse(Lcom/google/gson/JsonObject;Lnet/minecraft/resources/ResourceLocation;)Lme/xjqsh/lrtactical/item/index/MeleeWeaponIndex;",
@@ -38,5 +40,6 @@ public abstract class LrMeleeIndexManagerMixin {
                                                  CallbackInfoReturnable<MeleeWeaponIndex<?>> cir) {
         MeleeModeRegistry.parseAndRegister(id, json);
         MeleeSkillRegistry.parseAndRegister(id, json);
+        MeleeLifestealRegistry.parseAndRegister(id, json);
     }
 }

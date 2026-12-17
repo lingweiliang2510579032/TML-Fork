@@ -307,13 +307,15 @@ public final class HotbarGpuWarmup {
         try {
             GunDisplayInstance display = TimelessAPI.getGunDisplay(stack).orElse(null);
             if (display != null) {
-                addTexture(priorityTextures, display.getModelTexture(), true);
-                addTexture(priorityTextures, display.getHUDTexture(), false);
-                addTexture(priorityTextures, display.getHudEmptyTexture(), false);
-                addTexture(priorityTextures, display.getSlotTexture(), false);
-                addTexture(priorityTextures, getShellTextureCompat(display), false);
-
                 BedrockGunModel gunModel = display.getGunModel();
+                boolean isTmlGunModel = (gunModel instanceof NativeGunModel) || (gunModel instanceof TaczPolyMeshGunModel);
+                if (isTmlGunModel) {
+                    addTexture(priorityTextures, display.getModelTexture(), true);
+                    addTexture(priorityTextures, display.getHUDTexture(), false);
+                    addTexture(priorityTextures, display.getHudEmptyTexture(), false);
+                    addTexture(priorityTextures, display.getSlotTexture(), false);
+                    addTexture(priorityTextures, getShellTextureCompat(display), false);
+                }
                 if (gunModel instanceof NativeGunModel nativeGun) {
                     nativeGun.collectWarmupTextures(stack, priorityTextures);
                 } else if (gunModel instanceof TaczPolyMeshGunModel polyGun) {
@@ -325,15 +327,13 @@ public final class HotbarGpuWarmup {
                 }
 
                 Pair<BedrockGunModel, ResourceLocation> lod = display.getLodModel();
-                if (lod != null) {
+                if (lod != null && lod.getLeft() instanceof TaczPolyMeshGunModel lodPolyGun) {
                     addTexture(priorityTextures, lod.getRight(), true);
-                    if (lod.getLeft() instanceof TaczPolyMeshGunModel lodPolyGun) {
-                        lodPolyGun.collectWarmupTextures(priorityTextures);
-                        if (lodPolyGun.sourceGeo() != null) {
-                            addGeoTextures(lodPolyGun.sourceGeo(), priorityTextures);
-                        }
-                        enqueueModelVbo(lodPolyGun.getPolyMeshModel());
+                    lodPolyGun.collectWarmupTextures(priorityTextures);
+                    if (lodPolyGun.sourceGeo() != null) {
+                        addGeoTextures(lodPolyGun.sourceGeo(), priorityTextures);
                     }
+                    enqueueModelVbo(lodPolyGun.getPolyMeshModel());
                 }
             }
         } catch (Throwable ignored) {
@@ -354,19 +354,17 @@ public final class HotbarGpuWarmup {
         try {
             ClientAttachmentIndex index = TimelessAPI.getClientAttachmentIndex(attId).orElse(null);
             if (index == null) return;
-            addTexture(priorityTextures, index.getModelTexture(), true);
             BedrockAttachmentModel model = index.getAttachmentModel();
             if (model instanceof TaczPolyMeshAttachmentModel polyAtt) {
+                addTexture(priorityTextures, index.getModelTexture(), true);
                 polyAtt.collectWarmupTextures(priorityTextures);
                 enqueueModelVbo(polyAtt.getPolyMeshModel());
             }
             Pair<BedrockAttachmentModel, ResourceLocation> lod = index.getLodModel();
-            if (lod != null) {
+            if (lod != null && lod.getLeft() instanceof TaczPolyMeshAttachmentModel lodPolyAtt) {
                 addTexture(priorityTextures, lod.getRight(), true);
-                if (lod.getLeft() instanceof TaczPolyMeshAttachmentModel lodPolyAtt) {
-                    lodPolyAtt.collectWarmupTextures(priorityTextures);
-                    enqueueModelVbo(lodPolyAtt.getPolyMeshModel());
-                }
+                lodPolyAtt.collectWarmupTextures(priorityTextures);
+                enqueueModelVbo(lodPolyAtt.getPolyMeshModel());
             }
         } catch (Throwable ignored) {
         }
@@ -449,7 +447,7 @@ public final class HotbarGpuWarmup {
     }
 
     private static void addGeoTextures(@Nullable ResourceLocation geoId, Map<ResourceLocation, Boolean> out) {
-        if (geoId == null) return;
+        if (geoId == null || !TmlPackOwnership.isOwnedNamespace(geoId.getNamespace())) return;
         for (ResourceLocation tex : MeshTextureWarmup.getTexturesForGeo(geoId)) {
             addTexture(out, tex, MeshTextureWarmup.hasKnownPbr(tex));
         }
@@ -460,7 +458,7 @@ public final class HotbarGpuWarmup {
             @Nullable ResourceLocation tex,
             boolean checkPbr
     ) {
-        if (tex == null) return;
+        if (tex == null || !TmlPackOwnership.isOwnedTexture(tex)) return;
         boolean pbr = checkPbr && MeshTextureWarmup.hasKnownPbr(tex);
         out.merge(tex, pbr, (a, b) -> a || b);
     }
@@ -561,13 +559,10 @@ public final class HotbarGpuWarmup {
             try {
                 var meleeDisp = me.xjqsh.lrtactical.api.LrTacticalAPI.getMeleeDisplay(stack).orElse(null);
                 if (meleeDisp != null) {
-                    if (meleeDisp.getTexture() != null) {
-                        outTextures.putIfAbsent(meleeDisp.getTexture(), Boolean.TRUE);
-                    }
-                    if (meleeDisp.getSlotTexture() != null) {
-                        outTextures.putIfAbsent(meleeDisp.getSlotTexture(), Boolean.FALSE);
-                    }
-                    if (meleeDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel) {
+                    if (meleeDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel
+                            && lrModel.hasPolyMesh()) {
+                        addTexture(outTextures, meleeDisp.getTexture(), true);
+                        addTexture(outTextures, meleeDisp.getSlotTexture(), false);
                         lrModel.collectWarmupTextures(outTextures);
                         lrModel.collectPolyMeshModelsForWarmup(outModels);
                     }
@@ -576,13 +571,10 @@ public final class HotbarGpuWarmup {
 
                 var throwDisp = me.xjqsh.lrtactical.api.LrTacticalAPI.getThrowableDisplay(stack).orElse(null);
                 if (throwDisp != null) {
-                    if (throwDisp.getTexture() != null) {
-                        outTextures.putIfAbsent(throwDisp.getTexture(), Boolean.TRUE);
-                    }
-                    if (throwDisp.getSlotTexture() != null) {
-                        outTextures.putIfAbsent(throwDisp.getSlotTexture(), Boolean.FALSE);
-                    }
-                    if (throwDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel) {
+                    if (throwDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel
+                            && lrModel.hasPolyMesh()) {
+                        addTexture(outTextures, throwDisp.getTexture(), true);
+                        addTexture(outTextures, throwDisp.getSlotTexture(), false);
                         lrModel.collectWarmupTextures(outTextures);
                         lrModel.collectPolyMeshModelsForWarmup(outModels);
                     }
@@ -591,13 +583,10 @@ public final class HotbarGpuWarmup {
 
                 var consDisp = me.xjqsh.lrtactical.api.LrTacticalAPI.getConsumableDisplay(stack).orElse(null);
                 if (consDisp != null) {
-                    if (consDisp.getTexture() != null) {
-                        outTextures.putIfAbsent(consDisp.getTexture(), Boolean.TRUE);
-                    }
-                    if (consDisp.getSlotTexture() != null) {
-                        outTextures.putIfAbsent(consDisp.getSlotTexture(), Boolean.FALSE);
-                    }
-                    if (consDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel) {
+                    if (consDisp.getModel() instanceof com.example.taczmeshloader.lrtactical.LrPolyMeshModel lrModel
+                            && lrModel.hasPolyMesh()) {
+                        addTexture(outTextures, consDisp.getTexture(), true);
+                        addTexture(outTextures, consDisp.getSlotTexture(), false);
                         lrModel.collectWarmupTextures(outTextures);
                         lrModel.collectPolyMeshModelsForWarmup(outModels);
                     }

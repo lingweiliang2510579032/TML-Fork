@@ -1,39 +1,63 @@
 package com.example.taczmeshloader.render;
 
+import com.example.taczmeshloader.util.TmlDebug;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.lwjgl.opengl.*;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 
 /** Read-only snapshot of actual hand depth, used only by held particles outside inspect. */
 public final class FxHeldDepth {
-    private static int fbo, texture, width, height, format;
+    private static int fbo, oculusReadFbo, texture, width, height, format;
     private static long readyFrame = -1, lastTargetUse;
     private static Object world, owner, emitters;
     private static FxParticleSource source;
     private static float capturedWeight, drawWeight;
+    private static boolean capturedOculus;
+    private static float handDepthMin = 0.0f;
+    private static float handDepthMax = 1.0f;
     private static final double[] depthRange = new double[2];
     private static final int[] viewport = new int[4];
     private static final Matrix4f handFromWorld = new Matrix4f(), fxToHand = new Matrix4f(), inverseWorld = new Matrix4f();
+    private static final Matrix4f handClipScratch = new Matrix4f(), heldToWorldScratch = new Matrix4f(), worldFromLocalScratch = new Matrix4f();
     private static final Quaternionf inverseCamera = new Quaternionf();
     private static boolean savedSampler;
+    private static int oldTexture3, oldSampler3, oldLogical3;
     private static int oldTexture6, oldSampler6, oldLogical6;
+
+    private static Method irisManagerMethod, irisPipelineMethod, irisDepthTexMethod, irisWidthMethod, irisHeightMethod;
+    private static Field irisTargetsField;
+    private static boolean irisDiscovered, irisAvailable;
+    private static boolean reportedSuccess;
+    private static boolean reportedPrepare;
+    private static int failWarnings;
+
     private FxHeldDepth() {}
 
     public static void invalidate() {
         readyFrame = -1; drawWeight = 0; capturedWeight = 0;
+        capturedOculus = false; handDepthMin = 0.0f; handDepthMax = 1.0f;
         world = owner = emitters = null; source = null;
+    }
+
+    public static boolean hasOculusCaptureThisFrame() {
+        long cur = BloomPostProcessor.currentFrameId();
+        return cur > 0 && readyFrame == cur && capturedOculus;
     }
 
     public static void release() {
         invalidate();
+        if (oculusReadFbo != 0) GL30.glDeleteFramebuffers(oculusReadFbo);
         if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
         if (texture != 0) GL11.glDeleteTextures(texture);
-        fbo = texture = width = height = format = 0;
+        oculusReadFbo = fbo = texture = width = height = format = 0;
         lastTargetUse = 0;
     }
 
@@ -41,8 +65,65 @@ public final class FxHeldDepth {
         if (now - lastTargetUse >= FxTargetCleanup.IDLE_NANOS) release();
     }
 
-    /** Called synchronously after the first-person knife and arms have been flushed. */
+    private static void discoverIris() {
+        irisDiscovered = true;
+        try {
+            ClassLoader loader = FxHeldDepth.class.getClassLoader();
+            Class<?> iris;
+            try { iris = Class.forName("net.irisshaders.iris.Iris", false, loader); }
+            catch (ClassNotFoundException absent) { return; }
+            irisManagerMethod = iris.getMethod("getPipelineManager");
+            irisPipelineMethod = Class.forName("net.irisshaders.iris.pipeline.PipelineManager", false, loader).getMethod("getPipelineNullable");
+            Class<?> pipeline = Class.forName("net.irisshaders.iris.pipeline.IrisRenderingPipeline", false, loader);
+            irisTargetsField = pipeline.getDeclaredField("renderTargets");
+            irisTargetsField.setAccessible(true);
+            Class<?> targets = Class.forName("net.irisshaders.iris.targets.RenderTargets", false, loader);
+            irisDepthTexMethod = targets.getMethod("getDepthTexture");
+            irisWidthMethod = targets.getMethod("getCurrentWidth");
+            irisHeightMethod = targets.getMethod("getCurrentHeight");
+            irisAvailable = true;
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            warnFail("iris reflection discovery failed: " + err);
+        }
+    }
+
+    private static int resolveOculusHandDepthTexture(int expectedW, int expectedH) {
+        if (!OculusStateGuard.isOculusHandPass()) return 0;
+        if (!irisDiscovered) discoverIris();
+        if (!irisAvailable) return 0;
+        try {
+            Object pm = irisManagerMethod.invoke(null);
+            if (pm == null) return 0;
+            Object pipeline = irisPipelineMethod.invoke(pm);
+            if (pipeline == null || !irisTargetsField.getDeclaringClass().isInstance(pipeline)) return 0;
+            Object targets = irisTargetsField.get(pipeline);
+            if (targets == null) return 0;
+            if ((Integer) irisWidthMethod.invoke(targets) != expectedW
+                    || (Integer) irisHeightMethod.invoke(targets) != expectedH) {
+                return 0;
+            }
+            int tex = (Integer) irisDepthTexMethod.invoke(targets);
+            return (tex > 0 && GL11.glIsTexture(tex)) ? tex : 0;
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            warnFail("iris depth lookup failed: " + err);
+            return 0;
+        }
+    }
+
+    private static void warnFail(String reason) {
+        if (failWarnings < 3) {
+            failWarnings++;
+            LogUtils.getLogger().warn("[FxHeldDepth] {}", reason);
+        }
+    }
+
+    /** Called synchronously after the first-person weapon and arms have been flushed. */
     public static void capture(FxParticleSource input, float weight, float fovScale, boolean directVbo) {
+        long curFrame = BloomPostProcessor.currentFrameId();
+        boolean oculusHandNow = OculusStateGuard.isOculusHandPass();
+        if (curFrame > 0 && readyFrame == curFrame && capturedOculus && !oculusHandNow) {
+            return;
+        }
         readyFrame = -1;
         if (!FxDiagnostics.particlesEnabled() || weight <= 0 || !Float.isFinite(fovScale) || fovScale <= 0) return;
         Minecraft mc = Minecraft.getInstance();
@@ -54,54 +135,117 @@ public final class FxHeldDepth {
         int oldRenderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         int oldUnpack = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
         boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean usingOculusDepth = false;
+        int oculusDepthTex = 0;
+        int oculusAttachment = GL30.GL_DEPTH_ATTACHMENT;
         try {
-            if (oldDraw == 0 || GL11.glGetInteger(GL13.GL_SAMPLES) != 0) return;
+            // Drain stale upstream GL errors so unrelated errors never silently abort capture.
+            while (GL11.glGetError() != GL11.GL_NO_ERROR) {}
             GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
             if (viewport[0] != 0 || viewport[1] != 0 || viewport[2] != mc.getWindow().getWidth()
                     || viewport[3] != mc.getWindow().getHeight()) return;
-            int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                    GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-            int object = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                    GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-            if (object == 0) return;
-            int internal, w, h;
-            if (type == GL11.GL_TEXTURE) {
-                int level = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                        GL30.GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL);
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, object);
-                internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_INTERNAL_FORMAT);
-                w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_WIDTH);
-                h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_HEIGHT);
-            } else if (type == GL30.GL_RENDERBUFFER) {
-                GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, object);
-                internal = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_INTERNAL_FORMAT);
-                w = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_WIDTH);
-                h = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_HEIGHT);
-            } else return;
-            if (w != viewport[2] || h != viewport[3] || !supported(internal)) return;
+
+            int internal, w, h, readFboToBlit;
+            oculusDepthTex = resolveOculusHandDepthTexture(viewport[2], viewport[3]);
+            if (oculusDepthTex > 0) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, oculusDepthTex);
+                internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
+                w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+                h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+                if (w != viewport[2] || h != viewport[3] || !supported(internal)) {
+                    warnFail("unsupported Oculus depth format/size: fmt=" + internal + " " + w + "x" + h);
+                    return;
+                }
+                if (oculusReadFbo == 0) oculusReadFbo = GL30.glGenFramebuffers();
+                boolean stencil = internal == GL30.GL_DEPTH24_STENCIL8 || internal == GL30.GL_DEPTH32F_STENCIL8;
+                oculusAttachment = stencil ? GL30.GL_DEPTH_STENCIL_ATTACHMENT : GL30.GL_DEPTH_ATTACHMENT;
+                usingOculusDepth = true;
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, oculusReadFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, oculusAttachment,
+                        GL11.GL_TEXTURE_2D, oculusDepthTex, 0);
+                GL11.glReadBuffer(GL11.GL_NONE);
+                GL11.glDrawBuffer(GL11.GL_NONE);
+                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                    warnFail("Oculus read FBO incomplete");
+                    return;
+                }
+                readFboToBlit = oculusReadFbo;
+            } else {
+                if (oldDraw == 0 || GL11.glGetInteger(GL13.GL_SAMPLES) != 0) return;
+                int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+                int object = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+                if (object == 0) return;
+                if (type == GL11.GL_TEXTURE) {
+                    int level = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                            GL30.GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, object);
+                    internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_INTERNAL_FORMAT);
+                    w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_WIDTH);
+                    h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, level, GL11.GL_TEXTURE_HEIGHT);
+                } else if (type == GL30.GL_RENDERBUFFER) {
+                    GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, object);
+                    internal = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_INTERNAL_FORMAT);
+                    w = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_WIDTH);
+                    h = GL30.glGetRenderbufferParameteri(GL30.GL_RENDERBUFFER, GL30.GL_RENDERBUFFER_HEIGHT);
+                } else return;
+                if (w != viewport[2] || h != viewport[3] || !supported(internal)) return;
+                readFboToBlit = oldDraw;
+            }
+
             GL11.glGetDoublev(GL11.GL_DEPTH_RANGE, depthRange);
             if (!(depthRange[1] > depthRange[0])) return;
-            // Direct VBO uses the captured pose as ModelViewMat itself. Consumer vertices
-            // already contain pose but are additionally multiplied by the global ModelViewMat.
+            // Fallback matrix for sources that do not supply exact captured hand matrices.
             handFromWorld.set(RenderSystem.getProjectionMatrix());
             if (!directVbo) handFromWorld.mul(RenderSystem.getModelViewMatrix());
             handFromWorld.scale(-1f, 1f, -1f/fovScale)
                     .rotate(inverseCamera.set(mc.gameRenderer.getMainCamera().rotation()).conjugate());
             if (!handFromWorld.isFinite()) return;
+
             ensureTarget(w, h, internal);
             lastTargetUse = System.nanoTime();
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oldDraw);
+            if (usingOculusDepth) {
+                // Re-bind in case ensureTarget released/recreated our private FBO.
+                if (oculusReadFbo == 0) oculusReadFbo = GL30.glGenFramebuffers();
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, oculusReadFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, oculusAttachment,
+                        GL11.GL_TEXTURE_2D, oculusDepthTex, 0);
+                GL11.glReadBuffer(GL11.GL_NONE);
+                GL11.glDrawBuffer(GL11.GL_NONE);
+                readFboToBlit = oculusReadFbo;
+            }
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFboToBlit);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);
-            if (GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) return;
+            if (GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                warnFail("private depth FBO incomplete");
+                return;
+            }
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
-            if (GL11.glGetError() != GL11.GL_NO_ERROR) return;
+            int err = GL11.glGetError();
+            if (err != GL11.GL_NO_ERROR) {
+                warnFail("depth blit GL error " + err + " oculus=" + usingOculusDepth);
+                return;
+            }
             source = input; world = mc.level; owner = input.ownershipToken(); emitters = input.activeFxEmitters();
             capturedWeight = Math.max(0, Math.min(1, weight));
+            capturedOculus = usingOculusDepth;
             readyFrame = BloomPostProcessor.currentFrameId();
+            if (!reportedSuccess) {
+                reportedSuccess = true;
+                LogUtils.getLogger().info("[FxHeldDepth] Active: {}x{} fmt=0x{} oculus={} range=[{},{}]",
+                        w, h, Integer.toHexString(internal), usingOculusDepth, depthRange[0], depthRange[1]);
+            }
         } catch (RuntimeException unsupported) {
             readyFrame = -1;
+            warnFail("capture exception: " + unsupported);
         } finally {
+            if (usingOculusDepth && oculusReadFbo != 0) {
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oculusReadFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, oculusAttachment,
+                        GL11.GL_TEXTURE_2D, 0, 0);
+            }
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oldRead);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, oldDraw);
             SurfaceGlState.safeBindTexture2D(oldTexture);
@@ -113,8 +257,9 @@ public final class FxHeldDepth {
     }
 
     private static boolean supported(int f) {
-        return f == GL14.GL_DEPTH_COMPONENT16 || f == GL14.GL_DEPTH_COMPONENT24 || f == GL14.GL_DEPTH_COMPONENT32
-                || f == GL30.GL_DEPTH_COMPONENT32F || f == GL30.GL_DEPTH24_STENCIL8 || f == GL30.GL_DEPTH32F_STENCIL8;
+        return f == GL11.GL_DEPTH_COMPONENT || f == GL14.GL_DEPTH_COMPONENT16 || f == GL14.GL_DEPTH_COMPONENT24
+                || f == GL14.GL_DEPTH_COMPONENT32 || f == GL30.GL_DEPTH_COMPONENT32F
+                || f == GL30.GL_DEPTH24_STENCIL8 || f == GL30.GL_DEPTH32F_STENCIL8;
     }
     private static void ensureTarget(int w, int h, int f) {
         if (fbo != 0 && width == w && height == h && format == f) return;
@@ -140,34 +285,98 @@ public final class FxHeldDepth {
     public static void prepare(FxParticleSource current, Matrix4f levelModelView, Matrix4f levelPose) {
         drawWeight = 0;
         Minecraft mc = Minecraft.getInstance();
-        // Sampler #6 is new to the Cascade shader: preserve the caller's binding explicitly.
+        // Preserve caller bindings on both sampler #3 (fx_source) and sampler #6 (fx_cascade).
         if (!savedSampler) {
             int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-            GL13.glActiveTexture(GL13.GL_TEXTURE6);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE3);
+            oldTexture3 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            oldSampler3 = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, 3);
+            oldLogical3 = RenderSystem.getShaderTexture(3);
+            GL33.glBindSampler(3, 0);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE6);
             oldTexture6 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             oldSampler6 = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, 6);
             oldLogical6 = RenderSystem.getShaderTexture(6);
-            GL13.glActiveTexture(active); savedSampler = true;
             GL33.glBindSampler(6, 0);
+            GlStateManager._activeTexture(active);
+            savedSampler = true;
         }
         if (readyFrame != BloomPostProcessor.currentFrameId() || current != source || world != mc.level
                 || owner != current.ownershipToken() || emitters != current.activeFxEmitters()
                 || width != mc.getWindow().getWidth() || height != mc.getWindow().getHeight()) return;
+        if (current.copyFxHeldHandTransform(handClipScratch, heldToWorldScratch)) {
+            worldFromLocalScratch.set(levelModelView).mul(levelPose).mul(heldToWorldScratch);
+            if (Math.abs(worldFromLocalScratch.determinant()) > 1e-12f) {
+                worldFromLocalScratch.invert();
+                fxToHand.set(handClipScratch).mul(worldFromLocalScratch);
+                if (fxToHand.isFinite()) {
+                    boolean compressedProj = Math.abs(handClipScratch.m22()) < 0.25f;
+                    if (capturedOculus && !compressedProj) {
+                        drawWeight = 0;
+                        handDepthMin = 0.0f;
+                        handDepthMax = 1.0f;
+                        warnFail("projection/depth compression mismatch: oculus=true m22=" + handClipScratch.m22());
+                        return;
+                    }
+                    drawWeight = capturedWeight;
+                    boolean compressedHand = capturedOculus && compressedProj;
+                    handDepthMin = compressedHand ? 0.435f : 0.0f;
+                    handDepthMax = compressedHand ? 0.565f : 0.99999f;
+                    if (!reportedPrepare && drawWeight > 0) {
+                        reportedPrepare = true;
+                        LogUtils.getLogger().info("[FxHeldDepth] Prepared: exact=true drawWeight={} m22={} m32={} minHandDepth={} maxHandDepth={} oculus={}",
+                                drawWeight, handClipScratch.m22(), handClipScratch.m32(), handDepthMin, handDepthMax, capturedOculus);
+                    }
+                    return;
+                }
+            }
+        }
         inverseWorld.set(levelModelView).mul(levelPose).invert();
         fxToHand.set(handFromWorld).mul(inverseWorld);
-        if (fxToHand.isFinite()) drawWeight = capturedWeight;
+        if (fxToHand.isFinite()) {
+            boolean compressedProj = Math.abs(handFromWorld.m22()) < 0.25f;
+            if (capturedOculus && !compressedProj) {
+                drawWeight = 0;
+                handDepthMin = 0.0f;
+                handDepthMax = 1.0f;
+                warnFail("projection/depth compression mismatch (fallback): oculus=true m22=" + handFromWorld.m22());
+                return;
+            }
+            drawWeight = capturedWeight;
+            boolean compressedHand = capturedOculus && compressedProj;
+            handDepthMin = compressedHand ? 0.435f : 0.0f;
+            handDepthMax = compressedHand ? 0.565f : 0.99999f;
+            if (!reportedPrepare && drawWeight > 0) {
+                reportedPrepare = true;
+                LogUtils.getLogger().info("[FxHeldDepth] Prepared: exact=false drawWeight={} m22={} m32={} minHandDepth={} maxHandDepth={} oculus={}",
+                        drawWeight, handFromWorld.m22(), handFromWorld.m32(), handDepthMin, handDepthMax, capturedOculus);
+            }
+        }
     }
 
     static void uniforms(ShaderInstance shader, int fallbackDepth) {
-        shader.setSampler("FxHeldDepth", drawWeight > 0 ? texture : fallbackDepth);
+        int depthId = (drawWeight > 0 && texture > 0 && GL11.glIsTexture(texture)) ? texture : fallbackDepth;
+        if (depthId > 0 && GL11.glIsTexture(depthId)) {
+            shader.setSampler("FxHeldDepth", depthId);
+        }
         shader.safeGetUniform("FxHeldOcclusion").set(drawWeight);
         shader.safeGetUniform("FxToHandClip").set(fxToHand);
         shader.safeGetUniform("FxHandDepthRange").set((float)depthRange[0], (float)depthRange[1]);
+        var minDepthU = shader.getUniform("FxHandDepthMin");
+        if (minDepthU != null) minDepthU.set(handDepthMin);
+        var maxDepthU = shader.getUniform("FxHandDepthMax");
+        if (maxDepthU != null) maxDepthU.set(handDepthMax);
     }
     public static void endDraw() {
         drawWeight = 0;
+        handDepthMin = 0.0f;
+        handDepthMax = 1.0f;
         if (!savedSampler) return;
         int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GlStateManager._activeTexture(GL13.GL_TEXTURE3);
+        SurfaceGlState.safeBindTexture2DState(oldTexture3);
+        GL33.glBindSampler(3, (oldSampler3 > 0 && GL33.glIsSampler(oldSampler3)) ? oldSampler3 : 0);
+        RenderSystem.setShaderTexture(3, (oldLogical3 > 0 && GL11.glIsTexture(oldLogical3)) ? oldLogical3 : 0);
         GlStateManager._activeTexture(GL13.GL_TEXTURE6);
         SurfaceGlState.safeBindTexture2DState(oldTexture6);
         GL33.glBindSampler(6, (oldSampler6 > 0 && GL33.glIsSampler(oldSampler6)) ? oldSampler6 : 0);

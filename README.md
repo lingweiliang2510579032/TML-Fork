@@ -1,8 +1,10 @@
 # TML-Fork
 
-面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`0.1.35`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.0`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
-> **枪包制作教程与配套工具**：如果你想手工制作支持 TML-Fork 的网格枪包（模型对齐、`poly_mesh` 导出、皮肤、自发光、粒子、武器挂饰与可动玩偶及游戏内 3D 挂件编辑器、终结击杀特效、近战双形态与技能、蓄力弓以及超大枪包瘦身优化），请阅读 **[TML-Fork 枪包制作与配置指南](docs/GUNPACK_GUIDE.md)**，并可直接选用 **[`tools/` 通用制作与优化脚本](tools/README.md)**。
+> **Minecraft 1.21.1 NeoForge 版本**请切换至 [`1.21.1`](../../tree/1.21.1) 分支。
+>
+> **枪包制作教程与配套工具**：请阅读 **[TML-Fork 枪包制作与配置指南](docs/GUNPACK_GUIDE.md)**，并可直接选用 **[`tools/` 通用制作与优化脚本](tools/README.md)**。
 
 ## 环境兼容
 
@@ -10,15 +12,16 @@
 - **Forge**：`47.x`（推荐 `47.4.10` 或以上）
 - **TaCZ**：`1.1.7` ~ `1.2.0-hotfix`（推荐 `1.2.0-hotfix`）
 - **LRTactical**（可选）：`0.4.3` ~ `0.4.4`（用于近战/投掷物网格扩展）
-- 兼容 Oculus 光影、Embeddium 及 Accelerated Rendering
+- **可选模组兼容**：Oculus 光影、Embeddium、Accelerated Rendering、GeckoLib 4（资源过滤保护）、Brainlayers 拼豆模组（软兼容）
 
 ## 主要功能
 
-- **高精度网格与渲染优化**：支持骨骼级 `poly_mesh`（含可选平滑法线 `smooth_normals` 与权重蒙皮）、单 VBO 动态光照渲染、异步贴图与模型预热、原生 `.png`/`.jpg` 贴图加载以及 Oculus 光影兼容。
+- **高精度网格与渲染优化**：支持骨骼级 `poly_mesh`（含可选平滑法线 `smooth_normals` 与权重蒙皮）、单 VBO 动态光照渲染、异步贴图与模型预热、原生 `.png`/`.jpg` 贴图加载、自有枪包自适应贴图缩放配置、第三方枪包隔离保护以及 Oculus 光影兼容。
 - **材质与着色器扩展**：逐骨独立贴图与发光滚动层、星流叠加层、自发光呼吸层、光照上限压制、通用 PBR 表面材质（`surface_material`）、检视溶解效果（`dissolve`）、屏幕空间折射以及 Oculus 光影下的发光骨骼合批优化。
 - **数据驱动特效系统**：支持公告板粒子、光束、运动拖尾与 3D 网格粒子，内置生命周期曲线、序列帧、阻力/吸引子、皮肤与 NBT 过滤及按需 HDR 泛光后处理。
-- **外观改装与 3D 挂件系统**：武器多皮肤（含瞄具联动换皮、逐皮肤机瞄视角骨覆盖与第一人称骨骼偏移）、全武器物理摆动挂饰与可动玩偶（支持自动按骨骼层级追踪枪身动画骨骼防悬空、双面半透明挂件渲染、游戏内实时 3D 挂件编辑器、战术风格图鉴筛选及生存模式背包自动筛选）、3D 终结击杀特效（KillFX）与 HUD 击杀图标（KillIcon），均自动接入 TaCZ 改装界面与配件工作台页签。
-- **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制、数据驱动近战双形态按键切换（`tml_mode_switch`）与近战充能/范围技能（含墙面与地面空间撕裂 `void_rift` / 斩痕裂隙 `cleave_crater` 着地特效、`ground_impact_style` 刀痕样式与不透明深度发光 `glow.opaque`），以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
+- **外观改装、3D 挂件与拼豆兼容**：武器多皮肤（含瞄具联动换皮、逐皮肤机瞄视角骨覆盖与第一人称骨骼偏移）、全武器物理摆动挂饰与可动玩偶（自动按骨骼层级追踪枪身动画骨骼防悬空、双面半透明挂件渲染、游戏内实时 3D 挂件编辑器、战术风格图鉴筛选及生存模式背包筛选）、**Brainlayers 拼豆作品（`brainlayers:bead_artwork`）软兼容挂件渲染**（面剔除 3D 挤出网格、金属挂环居中、2-DOF 阻尼摆锤物理与光影兼容）、3D 终结击杀特效（KillFX）与 HUD 击杀图标（KillIcon）。
+- **兼容性与稳定性增强**：**GeckoLib 4 资源重载过滤器**（按包来源过滤 `tacz_resources` / `gunpack.meta.json` 内的 Bedrock 网格与动画文件，避免 GeckoLib 解析冲突）、上游冲突早期检测及可选 Mixin 门控。
+- **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制、第一人称 FOV 调节、数据驱动近战双形态按键切换（`tml_mode_switch`）与近战充能/范围技能（含墙面与地面空间撕裂 `void_rift` / 斩痕裂隙 `cleave_crater` 着地特效、`ground_impact_style` 刀痕样式与不透明深度发光 `glow.opaque`），以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
 
 ## 配套枪包制作与优化脚本
 

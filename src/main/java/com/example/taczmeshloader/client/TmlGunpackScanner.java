@@ -108,6 +108,10 @@ public final class TmlGunpackScanner {
         public final boolean modDependenciesSatisfied;
         public final Set<String> assetNamespaces;
         private final Set<String> zipAssetPaths;
+        public final boolean explicitTmlForkMarker;
+        public final boolean hasTmlAssetTree;
+        public final boolean hasTmlNativeDisplay;
+        public final boolean isTmlForkPack;
 
         public final Map<ResourceLocation, String> charmJsons;
         public final Map<ResourceLocation, String> killFxJsons;
@@ -124,6 +128,9 @@ public final class TmlGunpackScanner {
                 boolean modDependenciesSatisfied,
                 Set<String> assetNamespaces,
                 Set<String> zipAssetPaths,
+                boolean explicitTmlForkMarker,
+                boolean hasTmlAssetTree,
+                boolean hasTmlNativeDisplay,
                 Map<ResourceLocation, String> charmJsons,
                 Map<ResourceLocation, String> killFxJsons,
                 Map<ResourceLocation, String> killIconJsons,
@@ -141,6 +148,13 @@ public final class TmlGunpackScanner {
             this.modDependenciesSatisfied = modDependenciesSatisfied;
             this.assetNamespaces = Collections.unmodifiableSet(assetNamespaces);
             this.zipAssetPaths = zipAssetPaths;
+            this.explicitTmlForkMarker = explicitTmlForkMarker;
+            this.hasTmlAssetTree = hasTmlAssetTree;
+            this.hasTmlNativeDisplay = hasTmlNativeDisplay;
+            this.isTmlForkPack = explicitTmlForkMarker
+                    || hasTmlAssetTree
+                    || hasTmlNativeDisplay
+                    || !geoExtras.isEmpty();
             this.charmJsons = Collections.unmodifiableMap(charmJsons);
             this.killFxJsons = Collections.unmodifiableMap(killFxJsons);
             this.killIconJsons = Collections.unmodifiableMap(killIconJsons);
@@ -404,6 +418,9 @@ public final class TmlGunpackScanner {
                 acc.modDepsSatisfied,
                 acc.assetNamespaces,
                 acc.zipAssetPaths,
+                acc.explicitTmlForkMarker,
+                acc.hasTmlAssetTree,
+                acc.hasTmlNativeDisplay,
                 acc.charmJsons,
                 acc.killFxJsons,
                 acc.killIconJsons,
@@ -445,6 +462,7 @@ public final class TmlGunpackScanner {
                         }
                     }
                 }
+                recordTmlPathSignals(rawName, acc);
                 if (rawName.endsWith(".json") && isRelevantJsonPath(rawName)) {
                     relevantJsonEntries.add(ze);
                 }
@@ -496,6 +514,7 @@ public final class TmlGunpackScanner {
                     }
                 }
             }
+            recordTmlPathSignals(rel, acc);
             if (!rel.endsWith(".json") || !isRelevantJsonPath(rel)) continue;
             long size = Files.size(normFile);
             try (InputStream is = Files.newInputStream(normFile)) {
@@ -577,7 +596,16 @@ public final class TmlGunpackScanner {
             ResourceLocation dispId = buildStemId(ns, sub, prefix);
             if (dispId == null) return;
             String raw = readBoundedUtf8(is, MAX_JSON_BYTES);
-            if (raw != null) acc.displayJsons.put(dispId, raw);
+            if (raw != null) {
+                acc.displayJsons.put(dispId, raw);
+                JsonObject dispObj = parseLenientJsonObject(raw);
+                if (dispObj != null && dispObj.has("model_type") && dispObj.get("model_type").isJsonPrimitive()) {
+                    String modelType = dispObj.get("model_type").getAsString().trim();
+                    if ("nzm_native".equals(modelType) || "rig".equals(modelType)) {
+                        acc.hasTmlNativeDisplay = true;
+                    }
+                }
+            }
         } else if (!isAssets && (sub.startsWith("index/guns/") || sub.startsWith("index/melee/"))) {
             boolean melee = sub.startsWith("index/melee/");
             String prefix = melee ? "index/melee/" : "index/guns/";
@@ -613,6 +641,28 @@ public final class TmlGunpackScanner {
         return true;
     }
 
+    private static void recordTmlPathSignals(String relPath, PackBuildAcc acc) {
+        if (relPath.startsWith("assets/")) {
+            int slash = relPath.indexOf('/', "assets/".length());
+            if (slash <= "assets/".length()) return;
+            String sub = relPath.substring(slash + 1);
+            if ("tml_fork.json".equals(sub)) {
+                acc.explicitTmlForkMarker = true;
+            } else if (sub.startsWith("tml/")
+                    || sub.startsWith("tml_texture_preload/")
+                    || sub.startsWith("nzm_native/")) {
+                acc.hasTmlAssetTree = true;
+            }
+        } else if (relPath.startsWith("data/")) {
+            int slash = relPath.indexOf('/', "data/".length());
+            if (slash <= "data/".length()) return;
+            String sub = relPath.substring(slash + 1);
+            if (sub.startsWith("tml/")) {
+                acc.hasTmlAssetTree = true;
+            }
+        }
+    }
+
     private static void parsePackMeta(String metaRaw, PackBuildAcc acc) {
         JsonObject obj = parseLenientJsonObject(metaRaw);
         if (obj == null) {
@@ -623,6 +673,19 @@ public final class TmlGunpackScanner {
             String ns = obj.get("namespace").getAsString().trim();
             if (!ns.isEmpty()) {
                 acc.metaNamespace = ns;
+            }
+        }
+        if (obj.has("tml_fork")) {
+            JsonElement tf = obj.get("tml_fork");
+            if ((tf.isJsonPrimitive() && tf.getAsJsonPrimitive().isBoolean() && tf.getAsBoolean())
+                    || tf.isJsonObject()) {
+                acc.explicitTmlForkMarker = true;
+            }
+        }
+        if (obj.has("tml_pipeline") && obj.get("tml_pipeline").isJsonPrimitive()) {
+            String pipe = obj.get("tml_pipeline").getAsString().trim();
+            if ("tml-fork".equalsIgnoreCase(pipe) || "tml_fork".equalsIgnoreCase(pipe)) {
+                acc.explicitTmlForkMarker = true;
             }
         }
         if (obj.has("dependencies") && obj.get("dependencies").isJsonObject()) {
@@ -1357,6 +1420,9 @@ public final class TmlGunpackScanner {
         boolean modDepsSatisfied = true;
         final Set<String> assetNamespaces = new LinkedHashSet<>();
         final Set<String> zipAssetPaths = new HashSet<>();
+        boolean explicitTmlForkMarker = false;
+        boolean hasTmlAssetTree = false;
+        boolean hasTmlNativeDisplay = false;
         final Map<ResourceLocation, String> charmJsons = new LinkedHashMap<>();
         final Map<ResourceLocation, String> killFxJsons = new LinkedHashMap<>();
         final Map<ResourceLocation, String> killIconJsons = new LinkedHashMap<>();

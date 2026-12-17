@@ -8,12 +8,22 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class TmlClientConfig {
     public static final boolean DEFAULT_STARFLOW_ENABLED = true;
     public static final boolean DEFAULT_AIM_CYCLE = false;
+    public static final int MIN_KNIFE_MARK_DURATION_SECONDS = 0;
+    public static final int MAX_KNIFE_MARK_DURATION_SECONDS = 600;
+    public static final int DEFAULT_KNIFE_MARK_DURATION_SECONDS = 90;
+    public static final boolean DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED = true;
+    public static final int MIN_TEXTURE_MAX_RESOLUTION = 0;
+    public static final int MAX_TEXTURE_MAX_RESOLUTION = 4096;
+    public static final int DEFAULT_TEXTURE_MAX_RESOLUTION = 0;
 
     private TmlClientConfig() {}
 
     public static final ForgeConfigSpec SPEC;
     private static final ForgeConfigSpec.BooleanValue STARFLOW_ENABLED;
     private static final ForgeConfigSpec.BooleanValue AIM_CYCLE;
+    private static final ForgeConfigSpec.IntValue KNIFE_MARK_DURATION_SECONDS;
+    private static final ForgeConfigSpec.BooleanValue TEXTURE_QUALITY_SCALING_ENABLED;
+    private static final ForgeConfigSpec.IntValue TEXTURE_MAX_RESOLUTION;
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
@@ -31,6 +41,30 @@ public final class TmlClientConfig {
                         "Only active when TaCZ's hold_to_aim is false (toggle aiming).")
                 .push("aim");
         AIM_CYCLE = b.define("cycle_zoom_on_aim_key", DEFAULT_AIM_CYCLE);
+        b.pop();
+
+        b.comment("近战刀痕与技能表面裂痕在世界中的保留时间（单位：秒，默认 90 秒；0 = 关闭刀痕，范围 0~600，保存即生效）。",
+                        "Duration in seconds that melee knife marks and surface slash marks remain visible.",
+                        "0 disables knife marks; valid range 0..600, default 90, applies live.")
+                .push("knife_marks");
+        KNIFE_MARK_DURATION_SECONDS = b.defineInRange(
+                "duration_seconds",
+                DEFAULT_KNIFE_MARK_DURATION_SECONDS,
+                MIN_KNIFE_MARK_DURATION_SECONDS,
+                MAX_KNIFE_MARK_DURATION_SECONDS);
+        b.pop();
+
+        b.comment("仅针对 TML-Fork 自有枪包的自适应贴图分辨率缩放（绝不影响第三方/原版方块枪包）。",
+                        "max_resolution: 0 = 随画面品质自动 (流畅512 / 华丽+光影1024 / 极佳2048)；>=256 为强制上限。",
+                        "Adaptive texture resolution scaling for verified TML-Fork gunpacks only (never affects third-party packs).",
+                        "max_resolution: 0 = automatic from Graphics mode; >= 256 enforces an explicit cap.")
+                .push("texture_quality");
+        TEXTURE_QUALITY_SCALING_ENABLED = b.define("enabled", DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED);
+        TEXTURE_MAX_RESOLUTION = b.defineInRange(
+                "max_resolution",
+                DEFAULT_TEXTURE_MAX_RESOLUTION,
+                MIN_TEXTURE_MAX_RESOLUTION,
+                MAX_TEXTURE_MAX_RESOLUTION);
         b.pop();
 
         SPEC = b.build();
@@ -66,6 +100,66 @@ public final class TmlClientConfig {
         }
     }
 
+    public static int clampKnifeMarkDurationSeconds(int value) {
+        return Math.max(MIN_KNIFE_MARK_DURATION_SECONDS, Math.min(MAX_KNIFE_MARK_DURATION_SECONDS, value));
+    }
+
+    /** 近战刀痕与技能表面裂痕保留时长（秒）；0 表示关闭，配置尚未加载时回退默认值 90 秒。 */
+    public static int knifeMarkDurationSeconds() {
+        try {
+            return SPEC != null && SPEC.isLoaded()
+                    ? clampKnifeMarkDurationSeconds(KNIFE_MARK_DURATION_SECONDS.get())
+                    : DEFAULT_KNIFE_MARK_DURATION_SECONDS;
+        } catch (Throwable ignored) {
+            return DEFAULT_KNIFE_MARK_DURATION_SECONDS;
+        }
+    }
+
+    public static void setKnifeMarkDurationSeconds(int value) {
+        if (SPEC != null && SPEC.isLoaded()) {
+            KNIFE_MARK_DURATION_SECONDS.set(clampKnifeMarkDurationSeconds(value));
+        }
+    }
+
+    /** 是否启用 TML-Fork 自有枪包自适应贴图缩放（默认开；对第三方枪包恒不生效）。 */
+    public static boolean textureQualityScalingEnabled() {
+        try {
+            return SPEC != null && SPEC.isLoaded()
+                    ? TEXTURE_QUALITY_SCALING_ENABLED.get()
+                    : DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED;
+        } catch (Throwable ignored) {
+            return DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED;
+        }
+    }
+
+    public static void setTextureQualityScalingEnabled(boolean value) {
+        if (SPEC != null && SPEC.isLoaded()) {
+            TEXTURE_QUALITY_SCALING_ENABLED.set(value);
+        }
+    }
+
+    public static int clampTextureMaxResolution(int value) {
+        if (value <= 0) return 0;
+        return Math.max(256, Math.min(MAX_TEXTURE_MAX_RESOLUTION, value));
+    }
+
+    /** 贴图最大尺寸上限（0 = 随画面品质自动；>=256 为自定义上限）。 */
+    public static int textureMaxResolution() {
+        try {
+            return SPEC != null && SPEC.isLoaded()
+                    ? clampTextureMaxResolution(TEXTURE_MAX_RESOLUTION.get())
+                    : DEFAULT_TEXTURE_MAX_RESOLUTION;
+        } catch (Throwable ignored) {
+            return DEFAULT_TEXTURE_MAX_RESOLUTION;
+        }
+    }
+
+    public static void setTextureMaxResolution(int value) {
+        if (SPEC != null && SPEC.isLoaded()) {
+            TEXTURE_MAX_RESOLUTION.set(clampTextureMaxResolution(value));
+        }
+    }
+
     public static void save() {
         if (SPEC != null && SPEC.isLoaded()) {
             SPEC.save();
@@ -75,6 +169,9 @@ public final class TmlClientConfig {
     public static void resetDefaults() {
         setStarflowEnabled(DEFAULT_STARFLOW_ENABLED);
         setAimCycleZoomEnabled(DEFAULT_AIM_CYCLE);
+        setKnifeMarkDurationSeconds(DEFAULT_KNIFE_MARK_DURATION_SECONDS);
+        setTextureQualityScalingEnabled(DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED);
+        setTextureMaxResolution(DEFAULT_TEXTURE_MAX_RESOLUTION);
         save();
     }
 }

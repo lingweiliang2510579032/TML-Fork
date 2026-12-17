@@ -79,9 +79,12 @@ void main() {
         alpha = max(core * 0.94, rim * 0.36) * markColor.a;
         float highlight = smoothstep(0.04 * taper, 0.16 * taper + 0.02, p.y - bend) * rim * (1.0 - core * 0.8);
         color = mix(vec3(0.016, 0.014, 0.012), vec3(0.38, 0.35, 0.30), highlight);
-    } else if (markColor.b > 0.58 && markColor.b < 0.68) {
+    } else if ((markColor.b > 0.58 && markColor.b < 0.68) || (markColor.b > 0.76 && markColor.b < 0.84)) {
         // Style 160: Elongated Blue Shattered Void Rift along the sword cleave (self-emissive)
+        // Style 204: Pure Void Slash (center cosmic blue blade cut only, without Voronoi glass shards/cracks)
         emissive = true;
+        bool withShards = markColor.b < 0.72;
+        float yScale = withShards ? 1.0 : 1.8;
         float tSec = GameTime * 1200.0;
 
         vec3 dp1 = dFdx(viewPos);
@@ -108,24 +111,27 @@ void main() {
             }
         }
 
-        float edgeMask = (1.0 - smoothstep(0.84, 0.98, abs(p.x)))
-                       * (1.0 - smoothstep(0.76, 0.96, abs(p.y)));
+        float edgeMask = withShards
+                ? (1.0 - smoothstep(0.84, 0.98, abs(p.x))) * (1.0 - smoothstep(0.76, 0.96, abs(p.y)))
+                : (1.0 - smoothstep(0.84, 0.98, abs(p.x))) * (1.0 - smoothstep(0.84, 0.98, abs(p.y)));
         float taper = pow(max(0.0, 1.0 - p.x * p.x), 0.72);
         float spine = (markTri(p.x * 3.8 + seed * 0.13) * 0.048
-                     + markTri(p.x * 9.5 + seed * 0.27) * 0.020) * taper;
+                     + markTri(p.x * 9.5 + seed * 0.27) * 0.020) * taper * yScale;
         float yRel = p.y - spine;
         float jag = 0.018 * markTri(p.x * 16.0 - seed * 0.31)
                   + 0.010 * markTri(p.x * 31.0 + seed * 0.43);
-        float coreW = max(0.0, (0.165 + 0.045 * markTri(p.x * 6.5 - seed * 0.19) + jag) * taper);
+        float coreW = max(0.0, (0.165 + 0.045 * markTri(p.x * 6.5 - seed * 0.19) + jag) * taper * yScale);
         float d = abs(yRel);
-        float aa = max(fwidth(d), 0.008);
+        float aa = max(fwidth(d), 0.008 * yScale);
         float spanMask = smoothstep(0.01, 0.07, taper);
         float coreMask = (1.0 - smoothstep(coreW, coreW + aa, d)) * spanMask;
 
         // 3-depth parallax cosmic blue void interior
-        vec2 vUv0 = vec2(p.x * 2.1, yRel * 1.4) + parallax * 0.16;
-        vec2 vUv1 = vec2(p.x * 3.5, yRel * 2.2) + parallax * 0.32;
-        vec2 vUv2 = vec2(p.x * 5.2, yRel * 3.4) + parallax * 0.52;
+        float yTex = yRel / yScale;
+        vec2 parTex = vec2(parallax.x, parallax.y / yScale);
+        vec2 vUv0 = vec2(p.x * 2.1, yTex * 1.4) + parTex * 0.16;
+        vec2 vUv1 = vec2(p.x * 3.5, yTex * 2.2) + parTex * 0.32;
+        vec2 vUv2 = vec2(p.x * 5.2, yTex * 3.4) + parTex * 0.52;
         float nebA = voidNebula(vUv0, tSec);
         float nebB = voidNebula(vUv1 * 1.35 + vec2(3.1, -1.7), -tSec * 0.85);
         float nebFil = pow(clamp(nebA * 0.60 + nebB * 0.55, 0.0, 1.0), 1.65);
@@ -142,63 +148,72 @@ void main() {
         voidCol += cyanFilament * (nebFil * 0.48 + pow(ribWave, 3.0) * 0.24);
         voidCol += vec3(0.80, 0.97, 1.0) * min(stars, 1.3);
 
-        // Polygonal shattered space-glass Voronoi shards around both flanks of the long cleave
-        vec2 q = vec2(p.x * 5.4 + seed * 0.07, yRel * 2.75);
-        vec2 nCell = floor(q);
-        vec2 fCell = fract(q);
-        float f1 = 8.0;
-        float f2 = 8.0;
-        vec2 bestR = vec2(0.0);
-        float cellHash = 0.5;
-        for (int j = -1; j <= 1; j++) {
-            for (int i = -1; i <= 1; i++) {
-                vec2 g = vec2(float(i), float(j));
-                vec2 id = nCell + g;
-                vec2 o = hash22(id);
-                vec2 r = g + (0.14 + 0.72 * o) - fCell;
-                float dist2 = dot(r, r);
-                if (dist2 < f1) {
-                    f2 = f1;
-                    f1 = dist2;
-                    bestR = r;
-                    cellHash = o.x;
-                } else if (dist2 < f2) {
-                    f2 = dist2;
-                }
-            }
-        }
-        float edgeDist = sqrt(f2) - sqrt(f1);
-        float sideReach = (0.38 + 0.44 * cellHash) * pow(taper, 0.65);
-        float inGlass = (1.0 - smoothstep(sideReach * 0.78, sideReach + 0.16, d)) * (1.0 - coreMask * 0.92);
-
-        vec3 shardNorm = normalize(vec3((bestR.x) * 1.4, (bestR.y) * 1.4, 0.85));
-        float facetGlint = pow(max(0.0, dot(shardNorm, normalize(vec3(parallax * 0.65 + vec2(0.18, 0.24), 0.78)))), 4.0);
-        vec3 shardCol = mix(vec3(0.032, 0.14, 0.42), vec3(0.15, 0.56, 0.98), cellHash * 0.75 + 0.20)
-                      + vec3(0.55, 0.92, 1.0) * (facetGlint * 0.52);
-        float shardAlpha = inGlass * (0.30 + 0.34 * cellHash + 0.18 * facetGlint);
-
-        float crackW = 0.052 - 0.030 * clamp(d / max(0.22, taper), 0.0, 1.0);
-        float crackCore = 1.0 - smoothstep(crackW * 0.25, crackW, edgeDist);
-        float crackHalo = 1.0 - smoothstep(crackW * 0.6, crackW * 2.1, edgeDist);
-        float crackFalloff = (1.0 - smoothstep(sideReach * 0.65, sideReach + 0.26, d)) * (1.0 - coreMask * 0.90) * spanMask;
-        float crackMask = crackCore * crackFalloff;
-        float crackHaloMask = crackHalo * crackFalloff;
-
         // Luminous dimensional tear rim
         float rimDist = abs(d - coreW);
-        float tearRim = (1.0 - smoothstep(0.0, 0.038 * taper + aa, rimDist)) * spanMask;
-        float outerHalo = (1.0 - smoothstep(0.0, 0.14 * taper + aa * 2.0, max(0.0, d - coreW))) * spanMask;
+        float tearRim = (1.0 - smoothstep(0.0, 0.038 * taper * yScale + aa, rimDist)) * spanMask;
+        float outerHalo = (1.0 - smoothstep(0.0, 0.14 * taper * yScale + aa * 2.0, max(0.0, d - coreW))) * spanMask;
         float pulse = 0.88 + 0.12 * sin(tSec * 3.1 + p.x * 4.5);
 
-        vec3 outCol = shardCol * shardAlpha;
-        outCol = mix(outCol, vec3(0.12, 0.62, 1.0), clamp(outerHalo * 0.55 + crackHaloMask * 0.50, 0.0, 0.85));
-        outCol = mix(outCol, voidCol, coreMask);
-        outCol += vec3(0.22, 0.78, 1.0) * (crackMask * 0.82 * pulse);
-        outCol = mix(outCol, vec3(0.84, 0.98, 1.0), clamp(tearRim * 0.92 + crackCore * crackFalloff * 0.42, 0.0, 1.0));
+        if (withShards) {
+            // Polygonal shattered space-glass Voronoi shards around both flanks of the long cleave
+            vec2 q = vec2(p.x * 5.4 + seed * 0.07, yRel * 2.75);
+            vec2 nCell = floor(q);
+            vec2 fCell = fract(q);
+            float f1 = 8.0;
+            float f2 = 8.0;
+            vec2 bestR = vec2(0.0);
+            float cellHash = 0.5;
+            for (int j = -1; j <= 1; j++) {
+                for (int i = -1; i <= 1; i++) {
+                    vec2 g = vec2(float(i), float(j));
+                    vec2 id = nCell + g;
+                    vec2 o = hash22(id);
+                    vec2 r = g + (0.14 + 0.72 * o) - fCell;
+                    float dist2 = dot(r, r);
+                    if (dist2 < f1) {
+                        f2 = f1;
+                        f1 = dist2;
+                        bestR = r;
+                        cellHash = o.x;
+                    } else if (dist2 < f2) {
+                        f2 = dist2;
+                    }
+                }
+            }
+            float edgeDist = sqrt(f2) - sqrt(f1);
+            float sideReach = (0.38 + 0.44 * cellHash) * pow(taper, 0.65);
+            float inGlass = (1.0 - smoothstep(sideReach * 0.78, sideReach + 0.16, d)) * (1.0 - coreMask * 0.92);
 
-        color = clamp(outCol, 0.0, 1.0);
-        alpha = clamp(max(coreMask * 0.96, max(tearRim * 0.98, max(crackMask * 0.92, max(crackHaloMask * 0.42, max(shardAlpha, outerHalo * 0.46))))) * edgeMask * markColor.a, 0.0, 1.0);
-    } else if (markColor.b > 0.69 && markColor.b < 0.83) {
+            vec3 shardNorm = normalize(vec3((bestR.x) * 1.4, (bestR.y) * 1.4, 0.85));
+            float facetGlint = pow(max(0.0, dot(shardNorm, normalize(vec3(parallax * 0.65 + vec2(0.18, 0.24), 0.78)))), 4.0);
+            vec3 shardCol = mix(vec3(0.032, 0.14, 0.42), vec3(0.15, 0.56, 0.98), cellHash * 0.75 + 0.20)
+                          + vec3(0.55, 0.92, 1.0) * (facetGlint * 0.52);
+            float shardAlpha = inGlass * (0.30 + 0.34 * cellHash + 0.18 * facetGlint);
+
+            float crackW = 0.052 - 0.030 * clamp(d / max(0.22, taper), 0.0, 1.0);
+            float crackCore = 1.0 - smoothstep(crackW * 0.25, crackW, edgeDist);
+            float crackHalo = 1.0 - smoothstep(crackW * 0.6, crackW * 2.1, edgeDist);
+            float crackFalloff = (1.0 - smoothstep(sideReach * 0.65, sideReach + 0.26, d)) * (1.0 - coreMask * 0.90) * spanMask;
+            float crackMask = crackCore * crackFalloff;
+            float crackHaloMask = crackHalo * crackFalloff;
+
+            vec3 outCol = shardCol * shardAlpha;
+            outCol = mix(outCol, vec3(0.12, 0.62, 1.0), clamp(outerHalo * 0.55 + crackHaloMask * 0.50, 0.0, 0.85));
+            outCol = mix(outCol, voidCol, coreMask);
+            outCol += vec3(0.22, 0.78, 1.0) * (crackMask * 0.82 * pulse);
+            outCol = mix(outCol, vec3(0.84, 0.98, 1.0), clamp(tearRim * 0.92 + crackCore * crackFalloff * 0.42, 0.0, 1.0));
+
+            color = clamp(outCol, 0.0, 1.0);
+            alpha = clamp(max(coreMask * 0.96, max(tearRim * 0.98, max(crackMask * 0.92, max(crackHaloMask * 0.42, max(shardAlpha, outerHalo * 0.46))))) * edgeMask * markColor.a, 0.0, 1.0);
+        } else {
+            vec3 outCol = vec3(0.14, 0.68, 1.0) * pulse;
+            outCol = mix(outCol, voidCol, coreMask);
+            outCol = mix(outCol, vec3(0.86, 0.98, 1.0), clamp(tearRim * 0.94, 0.0, 1.0));
+
+            color = clamp(outCol, 0.0, 1.0);
+            alpha = clamp(max(coreMask * 0.96, max(tearRim * 0.98, outerHalo * 0.50)) * edgeMask * markColor.a, 0.0, 1.0);
+        }
+    } else if (markColor.b > 0.685 && markColor.b < 0.745) {
         // Style 180: Unified jagged ground impact shatter crater (rays + Y-forks + rock-plate fractures + central pit)
         float radial = length(p);
         float ang = atan(p.y, p.x);

@@ -58,22 +58,24 @@ public final class TmlTextureQuality {
     }
 
     public static void registerNamespace(String namespace) {
-        if (namespace != null && !namespace.isBlank()
-                && !namespace.equals("minecraft")
-                && !namespace.equals("realms")
-                && !namespace.equals("forge")
-                && !namespace.equals("tacz")) {
+        if (TmlPackOwnership.isOwnedNamespace(namespace)) {
             MANAGED_NAMESPACES.add(namespace);
         }
     }
 
     public static void clearTracking() {
         TRACKED.clear();
+        MANAGED_NAMESPACES.clear();
         lastObservedCap = maxDimension();
     }
 
     public static int maxDimension() {
         if (EXPLICIT_CAP != null) return EXPLICIT_CAP;
+        if (!com.example.taczmeshloader.config.TmlClientConfig.textureQualityScalingEnabled()) {
+            return Integer.MAX_VALUE;
+        }
+        int configured = com.example.taczmeshloader.config.TmlClientConfig.textureMaxResolution();
+        if (configured >= 256) return configured;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.options == null) return 1024;
         GraphicsStatus status = mc.options.graphicsMode().get();
@@ -137,10 +139,7 @@ public final class TmlTextureQuality {
     }
 
     public static boolean isManagedTexture(ResourceLocation loc) {
-        if (loc == null) return false;
-        String ns = loc.getNamespace();
-        if ("minecraft".equals(ns) || "realms".equals(ns) || "forge".equals(ns)) return false;
-        if ("tacz".equals(ns) && !MANAGED_NAMESPACES.contains(ns)) return false;
+        if (loc == null || !TmlPackOwnership.isOwnedTexture(loc)) return false;
         String path = loc.getPath().toLowerCase(Locale.ROOT);
         if (!TmlNativeImageIO.hasImageExtension(path)) return false;
         if (isNativeOrFxExcludedPath(path) || isUiOrIconExcludedPath(path)) return false;
@@ -155,19 +154,16 @@ public final class TmlTextureQuality {
                 || path.startsWith("optifine/") || path.startsWith("shaders/")) {
             return false;
         }
-        if (MANAGED_NAMESPACES.contains(ns)) return true;
-        return path.startsWith("textures/gun/")
-                || path.startsWith("textures/melee/")
-                || path.startsWith("textures/throwable/")
-                || path.startsWith("gun/");
+        return true;
     }
 
     public static boolean shouldScale(ResourceLocation loc) {
-        return isManagedTexture(loc);
+        return com.example.taczmeshloader.config.TmlClientConfig.textureQualityScalingEnabled()
+                && isManagedTexture(loc);
     }
 
     public static void markExplicitInTextureManager(ResourceLocation loc) {
-        if (loc == null) return;
+        if (loc == null || !TmlPackOwnership.isOwnedTexture(loc)) return;
         String path = loc.getPath().toLowerCase(Locale.ROOT);
         if (isNativeOrFxExcludedPath(path) || isUiOrIconExcludedPath(path)
                 || PROTECTED_TEXTURES.contains(loc) || isShadowGpuProtected(loc)) {
@@ -181,15 +177,18 @@ public final class TmlTextureQuality {
         });
     }
 
-    private static boolean isNormalMap(ResourceLocation loc) {
+    static boolean isNormalMap(ResourceLocation loc) {
+        if (loc == null) return false;
         String path = loc.getPath().toLowerCase(Locale.ROOT);
-        return path.endsWith("_n.png") || path.contains("_n_") || path.contains("_normal");
+        return path.endsWith("_n.png")
+                || (path.contains("/surface/") && (path.endsWith("_normal.png") || path.endsWith("_n_source.png")));
     }
 
     public static NativeImage scaleIfNeeded(ResourceLocation loc, NativeImage src) {
-        if (src == null || !isManagedTexture(loc)) return src;
+        if (src == null || !shouldScale(loc)) return src;
         int w = src.getWidth(), h = src.getHeight();
         int cap = maxDimension();
+        if (cap == Integer.MAX_VALUE) return src;
         boolean isPbrSidecar = loc.getPath().toLowerCase(Locale.ROOT).endsWith("_n.png")
                 || loc.getPath().toLowerCase(Locale.ROOT).endsWith("_s.png");
         TRACKED.compute(loc, (k, prev) -> {

@@ -94,7 +94,9 @@ public final class CharmEditorSession {
         ResourceLocation nextWeaponId = SkinWeapon.id(gunStack);
         String nextSkin = readSkinId(gunStack);
         String nextMount = def != null ? def.mountType() : CharmDefinition.MOUNT_PENDANT;
-        ResourceLocation nextCharm = def != null ? def.id() : null;
+        ResourceLocation nextCharm = def != null
+                ? def.id()
+                : (BrainlayersCharmCompat.hasGunExternalCharm(gunStack) ? BrainlayersCharmCompat.SENTINEL_CHARM_ID : null);
 
         CharmTransform baseline;
         if (initialTransform != null) {

@@ -61,7 +61,7 @@ public final class UpdateGunCharmTransformC2SPacket {
                 ResourceLocation weaponId = SkinWeapon.id(weaponStack);
                 if (weaponStack.isEmpty() || weaponId == null) return;
 
-                if (CharmLogic.readGunCharmId(weaponStack) == null) {
+                if (!CharmLogic.hasGunCharm(weaponStack)) {
                     return;
                 }
 

@@ -170,6 +170,7 @@ public final class FxParticles {
         final Vector3f sampleOffset = new Vector3f();
         VertexConsumer consumer;
         Matrix4f matrix;
+        float bloomAlphaScale = 1f;
 
         Ribbon(GunConfig.FxEmitter em, double start) {
             this.start = start + em.delay;
@@ -274,7 +275,7 @@ public final class FxParticles {
             } else {
                 a *= eval1(p.em.alphaScaleCurveEval, p.em.alphaScaleCurve, t, 1f, p.seed);
             }
-            a *= (float) endFade * p.alphaMult;
+            a *= (float) endFade * p.alphaMult * bloomAlphaScale;
             if (p.em.material.isEmpty()) {
                 r = clamp01(r);
                 g = clamp01(g);
@@ -1457,6 +1458,11 @@ public final class FxParticles {
         traceMelee("level", model);
     }
 
+    /** True when FxParticles has captured world depth and awaits its renderAfterHand() call this frame. */
+    public static boolean hasPendingAfterHand() {
+        return afterHandReady;
+    }
+
     /** Called after GameRenderer.renderLevel returns, including Oculus's tail callbacks. */
     public static void renderAfterHand() {
         diagDrawCalls++;
@@ -1502,6 +1508,7 @@ public final class FxParticles {
                 traceMelee("draw-reject", model);
                 return;
             }
+            OculusStateGuard.ensureUnlockedForComposite();
             if (model instanceof TaczPolyMeshGunModel) FxPreHandDepth.request(model, true, false);
             if (!FxPreHandDepth.repair(model, FxSceneCapture.depthTexture(),
                     mc.getWindow().getWidth(), mc.getWindow().getHeight())) {
@@ -1510,7 +1517,6 @@ public final class FxParticles {
             prepared = System.nanoTime();
             MultiBufferSource.BufferSource worldBuffers = mc.renderBuffers().bufferSource();
             if (!MeshyBuffers.endOculusBatch(worldBuffers)) worldBuffers.endBatch();
-            OculusStateGuard.ensureUnlockedForComposite();
             MultiBufferSource.BufferSource buffers = FX_BUFFERS;
             flushed = System.nanoTime();
             if (!FxSceneCapture.beginAfterHand()) return;
@@ -1568,7 +1574,7 @@ public final class FxParticles {
                 for (int pass = needsDistortion && sceneReady ? 1 : 0; pass >= 0; pass--) {
                     if (pass == 1 && !FxSceneCapture.beginDistortion()) continue;
                     FxCascadeShader.setPass(pass);
-                    submissionNs += executeDrawPass(buffers, mat, camPos, time, fovScale, pass, sceneReady, false);
+                    submissionNs += executeDrawPass(buffers, mat, camPos, time, fovScale, pass, sceneReady, false, 1f);
                     if (pass == 1) {
                         FxSceneCapture.compositeDistortion();
                         FxSceneCapture.bindParticleTarget();
@@ -1583,7 +1589,7 @@ public final class FxParticles {
                     if (emissive != null) {
                         try {
                             FxCascadeShader.setPass(0);
-                            submissionNs += executeDrawPass(buffers, mat, camPos, time, fovScale, 0, sceneReady, true);
+                            submissionNs += executeDrawPass(buffers, mat, camPos, time, fovScale, 0, sceneReady, true, maxBloom);
                         } finally {
                             BloomPostProcessor.endEmissivePass(sceneDrawFbo, winW, winH, maxBloom);
                         }
@@ -1974,7 +1980,7 @@ public final class FxParticles {
 
     private static long executeDrawPass(MultiBufferSource.BufferSource buffers, Matrix4f mat,
                                         Vec3 camPos, double time, float fovScale,
-                                        int pass, boolean sceneReady, boolean bloomOnly) {
+                                        int pass, boolean sceneReady, boolean bloomOnly, float bloomNorm) {
         long submissionNs = 0L;
         RenderType lastType = null;
         float lastDepthFade = Float.NaN;
@@ -1985,7 +1991,12 @@ public final class FxParticles {
 
         for (int i = 0; i < DRAW_QUEUE.size(); i++) {
             DrawEntry entry = DRAW_QUEUE.get(i);
-            if (bloomOnly && entry.bloomIntensity <= 0f) continue;
+            float bloomScale = 1f;
+            if (bloomOnly) {
+                if (entry.bloomIntensity <= 0f || bloomNorm <= 0f) continue;
+                bloomScale = Math.max(0f, Math.min(1f, entry.bloomIntensity / bloomNorm));
+                if (bloomScale <= 0.001f) continue;
+            }
 
             if (entry.ribbon != null) {
                 Ribbon r = entry.ribbon;
@@ -2004,10 +2015,15 @@ public final class FxParticles {
                 applyOptionalUniforms(rp, entry.depthFade, entry.subBlend);
                 r.consumer = buffers.getBuffer(entry.renderType);
                 r.matrix = mat;
-                ribbonVertsLeft -= r.history.emit(time, camPos.x, camPos.y, camPos.z,
-                        RIGHT.x, RIGHT.y, RIGHT.z, ribbonVertsLeft, r);
-                r.consumer = null;
-                r.matrix = null;
+                r.bloomAlphaScale = bloomOnly ? bloomScale : 1f;
+                try {
+                    ribbonVertsLeft -= r.history.emit(time, camPos.x, camPos.y, camPos.z,
+                            RIGHT.x, RIGHT.y, RIGHT.z, ribbonVertsLeft, r);
+                } finally {
+                    r.bloomAlphaScale = 1f;
+                    r.consumer = null;
+                    r.matrix = null;
+                }
                 lastType = entry.renderType;
                 lastDepthFade = entry.depthFade;
                 lastSubBlend = entry.subBlend;
@@ -2057,15 +2073,16 @@ public final class FxParticles {
             lastDepthFade = entry.depthFade;
             lastSubBlend = entry.subBlend;
 
-            float effR = bloomOnly ? entry.r * Math.min(1f, entry.bloomIntensity * 2.5f) : entry.r;
-            float effG = bloomOnly ? entry.g * Math.min(1f, entry.bloomIntensity * 2.5f) : entry.g;
-            float effB = bloomOnly ? entry.b * Math.min(1f, entry.bloomIntensity * 2.5f) : entry.b;
+            float effR = entry.r;
+            float effG = entry.g;
+            float effB = entry.b;
+            float effA = bloomOnly ? entry.a * bloomScale : entry.a;
 
             if (p.em.mesh != null) {
-                emitMesh(vc, mat, entry.ex, entry.ey, entry.ez, p, entry.relAge, effR, effG, effB, entry.a);
+                emitMesh(vc, mat, entry.ex, entry.ey, entry.ez, p, entry.relAge, effR, effG, effB, effA);
             } else if (p.beam) {
                 emitBeam(vc, mat, camPos, entry.ex, entry.ey, entry.ez, p, entry.half, fovScale,
-                        effR, effG, effB, entry.a);
+                        effR, effG, effB, effA);
             } else {
                 Vector3f right = RIGHT, up = UP;
                 if (p.em.axisLock != 0) {
@@ -2087,7 +2104,7 @@ public final class FxParticles {
                         up = STREAK_UP;
                     }
                 }
-                emitQuad(vc, mat, entry.ex, entry.ey, entry.ez, p, right, up, entry.half, effR, effG, effB, entry.a);
+                emitQuad(vc, mat, entry.ex, entry.ey, entry.ez, p, right, up, entry.half, effR, effG, effB, effA);
             }
         }
         FxSourceCoordinates.finish();

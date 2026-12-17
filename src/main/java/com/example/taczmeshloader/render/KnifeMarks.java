@@ -69,6 +69,10 @@ public final class KnifeMarks {
     private static String lastContact = "none";
     private KnifeMarks() {}
 
+    private static int configuredLifeTicks() {
+        return Math.max(0, com.example.taczmeshloader.config.TmlClientConfig.knifeMarkDurationSeconds()) * 20;
+    }
+
     private record Mark(BlockPos pos, BlockState state, long born, float[] vertices, int seed, int shade, int style) {}
     private record ProfileEntry(Object model, KnifeMarkProfiles.Profile profile) {}
     private record Face(int axis, int sign, double plane, double u, double v,
@@ -221,13 +225,17 @@ public final class KnifeMarks {
     /**
      * Stamps surface impact marks on any colliding terrain face (ground, wall, or ceiling).
      * When impactStyle is {@code "void_rift"}, renders an elongated blue shattered spatial rift
-     * aligned with the sword cleave on either horizontal floors or vertical walls.
+     * aligned with the sword cleave on either horizontal floors or vertical walls;
+     * when impactStyle is {@code "void_slash"}, renders only the central blue cosmic blade slash
+     * without outer Voronoi glass shards or cracks.
      */
     public static void emitSurfaceImpact(double sx, double sy, double sz, int surfaceFaceId, float yawRad,
                                          float radius, int radialCount,
                                          float slashLength, float slashWidth, String impactStyle) {
         if (!enabled || surfaceFaceId < 0 || surfaceFaceId >= 6) return;
-        if (!"void_rift".equalsIgnoreCase(impactStyle)) {
+        boolean isVoidRift = "void_rift".equalsIgnoreCase(impactStyle);
+        boolean isVoidSlash = "void_slash".equalsIgnoreCase(impactStyle);
+        if (!isVoidRift && !isVoidSlash) {
             if (surfaceFaceId == Direction.UP.get3DDataValue()) {
                 emitGroundShatter(sx, sy, sz, yawRad, radius, radialCount,
                         slashLength, slashWidth, "radial_ring".equalsIgnoreCase(impactStyle));
@@ -258,13 +266,15 @@ public final class KnifeMarks {
             offU = 0.0;
             offV = -0.15;
         }
-        createSurfaceMark(mc, hit, localAngle, slashLength, slashWidth, offU, offV, 160, 255);
+        int styleCode = isVoidSlash ? 204 : 160;
+        createSurfaceMark(mc, hit, localAngle, slashLength, slashWidth, offU, offV, styleCode, 255);
     }
 
     private static boolean createSurfaceMark(Minecraft mc, BlockHitResult hit, double localAngle,
                                              double length, double width,
                                              double offsetU, double offsetV,
                                              int style, int shadeOverride) {
+        if (configuredLifeTicks() <= 0) return false;
         resetWorld(mc.level);
         BlockPos pos = hit.getBlockPos();
         if (!mc.level.hasChunkAt(pos)) return false;
@@ -346,6 +356,7 @@ public final class KnifeMarks {
 
     private static boolean create(Minecraft mc, BlockHitResult hit, boolean heavy, int style, double angle,
                                   double length, double width, double offsetX, double offsetY) {
+        if (configuredLifeTicks() <= 0) return false;
         resetWorld(mc.level);
         BlockPos pos = hit.getBlockPos();
         if (!mc.level.hasChunkAt(pos)) return false;
@@ -419,17 +430,23 @@ public final class KnifeMarks {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         resetWorld(mc.level);
+        int lifeTicks = configuredLifeTicks();
+        if (lifeTicks <= 0) {
+            MARKS.clear();
+            return;
+        }
         if (mc.level == null || MARKS.isEmpty() || mc.isPaused()) return;
         long now = mc.level.getGameTime();
         for (int i = MARKS.size() - 1; i >= 0; i--) {
             Mark mark = MARKS.get(i);
-            if (now < mark.born || now - mark.born >= LIFE_TICKS || !mc.level.hasChunkAt(mark.pos)
+            if (now < mark.born || now - mark.born >= lifeTicks || !mc.level.hasChunkAt(mark.pos)
                     || mc.level.getBlockState(mark.pos) != mark.state) MARKS.remove(i);
         }
     }
 
     @SubscribeEvent public static void render(RenderLevelStageEvent event) {
-        if (!enabled || MARKS.isEmpty() || shader == null) return;
+        int lifeTicks = configuredLifeTicks();
+        if (!enabled || lifeTicks <= 0 || MARKS.isEmpty() || shader == null) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != world || mc.player == null) return;
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
@@ -444,13 +461,14 @@ public final class KnifeMarks {
                 || viewFrame != BloomPostProcessor.currentFrameId()) return;
         Vec3 camera = event.getCamera().getPosition();
         long now = mc.level.getGameTime();
+        float fadeTicks = Math.max(1.0f, Math.min((float) FADE_TICKS, lifeTicks * 0.25f));
         BUFFER.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR_TEX);
         int count = 0;
         for (int i = 0; i < MARKS.size(); i++) {
             Mark mark = MARKS.get(i);
             double x = mark.pos.getX() - camera.x, y = mark.pos.getY() - camera.y, z = mark.pos.getZ() - camera.z;
             if (x * x + y * y + z * z > DRAW_DISTANCE_SQUARED || !mc.level.hasChunkAt(mark.pos)) continue;
-            int alpha = (int) (255 * Math.min(1, (LIFE_TICKS - (now - mark.born) - event.getPartialTick()) / FADE_TICKS));
+            int alpha = (int) (255 * Math.min(1.0f, (lifeTicks - (now - mark.born) - event.getPartialTick()) / fadeTicks));
             if (alpha <= 0) continue;
             float[] vertices = mark.vertices;
             for (int j = 0; j < vertices.length; j += 5) {
@@ -490,7 +508,8 @@ public final class KnifeMarks {
                 .then(Commands.literal("clear").executes(c -> { MARKS.clear(); return 1; }))
                 .then(Commands.literal("stats").executes(c -> {
                     c.getSource().sendSuccess(() -> Component.literal("Knife marks active=" + MARKS.size()
-                            + " observed=" + observed + " created=" + created + " lastContact=" + lastContact), false); return 1;
+                            + " observed=" + observed + " created=" + created + " lastContact=" + lastContact
+                            + " durationSec=" + com.example.taczmeshloader.config.TmlClientConfig.knifeMarkDurationSeconds()), false); return 1;
                 }))
                 .then(Commands.literal("stress").executes(c -> {
                     Minecraft mc = Minecraft.getInstance();

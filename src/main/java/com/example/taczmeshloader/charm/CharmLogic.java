@@ -119,11 +119,16 @@ public final class CharmLogic {
         gunStack.getOrCreateTag().putString(TAG_GUN_CHARM_ID, charmId.toString());
     }
 
+    public static boolean hasGunCharm(@Nullable ItemStack gunStack) {
+        return rawGunCharmId(gunStack) != null || BrainlayersCharmCompat.hasGunExternalCharm(gunStack);
+    }
+
     public static void clearGunCharmId(ItemStack gunStack) {
         if (gunStack == null || gunStack.isEmpty()) return;
         CompoundTag tag = gunStack.getTag();
         if (tag == null) return;
         tag.remove(TAG_GUN_CHARM_ID);
+        tag.remove(BrainlayersCharmCompat.TAG_GUN_CHARM_ITEM);
         tag.remove(CharmTransform.TAG_GUN_CHARM_TRANSFORM);
         if (tag.isEmpty()) {
             gunStack.setTag(null);
@@ -227,7 +232,8 @@ public final class CharmLogic {
         }
 
         ResourceLocation oldCharmId = readGunCharmId(gunStack);
-        if (targetCharmId.equals(oldCharmId)) {
+        ItemStack oldExternal = BrainlayersCharmCompat.readGunCharmItem(gunStack);
+        if (oldExternal.isEmpty() && targetCharmId.equals(oldCharmId)) {
             return Result.SUCCESS;
         }
 
@@ -236,12 +242,17 @@ public final class CharmLogic {
             if (!creativeMode) {
                 return Result.NO_CHARM_ITEM;
             }
-            if (oldCharmId != null) {
+            if (!oldExternal.isEmpty()) {
+                if (!containsSameItemSameTags(inv, oldExternal)) {
+                    tryAddToInventory(inv, oldExternal.copy());
+                }
+            } else if (oldCharmId != null) {
                 ItemStack oldStack = createCharmStack(charmItem, oldCharmId, 1);
                 if (!containsCharm(inv, charmItem, oldCharmId)) {
                     tryAddToInventory(inv, oldStack);
                 }
             }
+            BrainlayersCharmCompat.writeGunCharmItem(gunStack, null);
             writeGunCharmId(gunStack, targetCharmId);
             inv.setStack(gunSlot, gunStack);
             return Result.SUCCESS;
@@ -256,8 +267,10 @@ public final class CharmLogic {
             inv.setStack(srcSlot, shrunk);
         }
 
-        if (oldCharmId != null) {
-            ItemStack oldStack = createCharmStack(charmItem, oldCharmId, 1);
+        ItemStack oldStack = !oldExternal.isEmpty()
+                ? oldExternal.copy()
+                : (oldCharmId != null ? createCharmStack(charmItem, oldCharmId, 1) : ItemStack.EMPTY);
+        if (!oldStack.isEmpty()) {
             if (!tryAddToInventory(inv, oldStack)) {
                 if (!creativeMode) {
                     inv.setStack(srcSlot, origSrc);
@@ -266,7 +279,75 @@ public final class CharmLogic {
             }
         }
 
+        BrainlayersCharmCompat.writeGunCharmItem(gunStack, null);
         writeGunCharmId(gunStack, targetCharmId);
+        inv.setStack(gunSlot, gunStack);
+        return Result.SUCCESS;
+    }
+
+    /**
+     * Atomically installs or swaps an external charm item (such as Brainlayers' {@code brainlayers:bead_artwork})
+     * from {@code sourceInvSlot} onto {@code gunSlot}, preserving any previously equipped TML or external charm.
+     */
+    public static Result installExternalItemOrSwap(
+            SlotInventory inv,
+            int gunSlot,
+            Item charmItem,
+            int sourceInvSlot,
+            boolean creativeMode
+    ) {
+        if (inv == null || charmItem == null || gunSlot < 0 || gunSlot >= inv.size()) {
+            return Result.INVALID_GUN;
+        }
+        if (sourceInvSlot < 0 || sourceInvSlot >= inv.size() || sourceInvSlot == gunSlot) {
+            return Result.NO_CHARM_ITEM;
+        }
+        ItemStack gunStack = inv.getStack(gunSlot);
+        if (gunStack == null || gunStack.isEmpty()) {
+            return Result.INVALID_GUN;
+        }
+        ItemStack srcStack = inv.getStack(sourceInvSlot);
+        if (srcStack == null || srcStack.isEmpty() || !BrainlayersCharmCompat.isBeadArtwork(srcStack)) {
+            return Result.UNKNOWN_CHARM;
+        }
+
+        ItemStack singleSrc = srcStack.copy();
+        singleSrc.setCount(1);
+
+        ResourceLocation oldCharmId = readGunCharmId(gunStack);
+        ItemStack oldExternal = BrainlayersCharmCompat.readGunCharmItem(gunStack);
+        if (!oldExternal.isEmpty() && ItemStack.isSameItemSameTags(oldExternal, singleSrc)) {
+            return Result.SUCCESS;
+        }
+
+        ItemStack origSrc = srcStack.copy();
+        if (!creativeMode) {
+            if (origSrc.getCount() <= 1) {
+                inv.setStack(sourceInvSlot, ItemStack.EMPTY);
+            } else {
+                ItemStack shrunk = origSrc.copy();
+                shrunk.setCount(origSrc.getCount() - 1);
+                inv.setStack(sourceInvSlot, shrunk);
+            }
+        }
+
+        ItemStack oldStack = !oldExternal.isEmpty()
+                ? oldExternal.copy()
+                : (oldCharmId != null ? createCharmStack(charmItem, oldCharmId, 1) : ItemStack.EMPTY);
+        if (!oldStack.isEmpty()) {
+            if (!creativeMode) {
+                if (!tryAddToInventory(inv, oldStack)) {
+                    inv.setStack(sourceInvSlot, origSrc);
+                    return Result.INVENTORY_FULL;
+                }
+            } else if (!containsSameItemSameTags(inv, oldStack)) {
+                tryAddToInventory(inv, oldStack);
+            }
+        }
+
+        CompoundTag tag = gunStack.getOrCreateTag();
+        tag.remove(TAG_GUN_CHARM_ID);
+        BrainlayersCharmCompat.writeGunCharmItem(gunStack, singleSrc);
         inv.setStack(gunSlot, gunStack);
         return Result.SUCCESS;
     }
@@ -286,16 +367,19 @@ public final class CharmLogic {
         }
 
         ResourceLocation oldCharmId = readGunCharmId(gunStack);
-        if (oldCharmId == null) {
+        ItemStack oldExternal = BrainlayersCharmCompat.readGunCharmItem(gunStack);
+        if (oldCharmId == null && oldExternal.isEmpty()) {
             return Result.NO_EQUIPPED_CHARM;
         }
 
-        ItemStack oldStack = createCharmStack(charmItem, oldCharmId, 1);
+        ItemStack oldStack = !oldExternal.isEmpty()
+                ? oldExternal.copy()
+                : createCharmStack(charmItem, oldCharmId, 1);
         if (!creativeMode) {
             if (!tryAddToInventory(inv, oldStack)) {
                 return Result.INVENTORY_FULL;
             }
-        } else if (!containsCharm(inv, charmItem, oldCharmId)) {
+        } else if (!containsSameItemSameTags(inv, oldStack)) {
             tryAddToInventory(inv, oldStack);
         }
 
@@ -378,5 +462,15 @@ public final class CharmLogic {
 
     private static boolean containsCharm(SlotInventory inv, Item charmItem, ResourceLocation charmId) {
         return findCharmSlot(inv, charmItem, charmId, -1) >= 0;
+    }
+
+    private static boolean containsSameItemSameTags(SlotInventory inv, ItemStack target) {
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack s = inv.getStack(i);
+            if (s != null && !s.isEmpty() && ItemStack.isSameItemSameTags(s, target)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

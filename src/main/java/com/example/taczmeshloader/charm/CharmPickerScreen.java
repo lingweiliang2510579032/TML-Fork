@@ -40,7 +40,13 @@ public final class CharmPickerScreen extends Screen {
     private static final int TILE_SIZE = 34;
     private static final int TILE_GAP = 4;
 
-    private record Entry(CharmDefinition def, boolean compatible, int invCount) {}
+    private record Entry(
+            @Nullable CharmDefinition def,
+            boolean compatible,
+            int invCount,
+            int externalSlot,
+            ItemStack externalStack
+    ) {}
 
     @Nullable
     private final Screen parent;
@@ -252,8 +258,16 @@ public final class CharmPickerScreen extends Screen {
         ItemStack gun = inv.getItem(gunSlot);
         ResourceLocation eq = WeaponCharmItem.gunCharmId(gun);
         h = 31 * h + (eq != null ? eq.hashCode() : 0);
+        net.minecraft.nbt.CompoundTag extTag = BrainlayersCharmCompat.readGunCharmItemTag(gun);
+        h = 31 * h + (extTag != null ? extTag.hashCode() : 0);
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack st = inv.items.get(i);
+            if (BrainlayersCharmCompat.isBeadArtwork(st)) {
+                h = 31 * h + i;
+                h = 31 * h + st.getCount();
+                h = 31 * h + (st.getTag() != null ? st.getTag().hashCode() : 0);
+                continue;
+            }
             if (!(st.getItem() instanceof WeaponCharmItem)) continue;
             ResourceLocation cid = WeaponCharmItem.charmId(st);
             h = 31 * h + i;
@@ -287,10 +301,13 @@ public final class CharmPickerScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         ItemStack gun = mc.player != null ? mc.player.getInventory().getItem(gunSlot) : ItemStack.EMPTY;
         ResourceLocation equippedId = WeaponCharmItem.gunCharmId(gun);
-        updateFooterState(equippedId);
+        ItemStack equippedExternal = BrainlayersCharmCompat.readGunCharmItem(gun);
+        updateFooterState(equippedId, !equippedExternal.isEmpty());
 
         Component eqRight = null;
-        if (equippedId != null) {
+        if (!equippedExternal.isEmpty()) {
+            eqRight = Component.translatable("taczmeshloader.charm_picker.equipped", equippedExternal.getHoverName());
+        } else if (equippedId != null) {
             CharmDefinition eqDef = CharmCatalog.get(equippedId);
             Component eqName = eqDef != null
                     ? Component.translatable(eqDef.displayNameKey())
@@ -321,7 +338,10 @@ public final class CharmPickerScreen extends Screen {
                 int tx = gridLeft + col * (TILE_SIZE + TILE_GAP);
                 int ty = gridTop + row * (TILE_SIZE + TILE_GAP);
                 boolean hovered = mouseX >= tx && mouseX < tx + TILE_SIZE && mouseY >= ty && mouseY < ty + TILE_SIZE;
-                boolean equipped = equippedId != null && equippedId.equals(entry.def.id());
+                boolean isExternal = entry.def == null && !entry.externalStack.isEmpty();
+                boolean equipped = isExternal
+                        ? (!equippedExternal.isEmpty() && ItemStack.isSameItemSameTags(equippedExternal, entry.externalStack))
+                        : (equippedId != null && entry.def != null && equippedId.equals(entry.def.id()));
                 boolean creative = mc.player != null && mc.player.getAbilities().instabuild;
                 boolean usable = entry.compatible && (creative || entry.invCount > 0);
 
@@ -334,22 +354,30 @@ public final class CharmPickerScreen extends Screen {
                 g.fill(tx + inset, ty + inset, tx + TILE_SIZE - inset, ty + TILE_SIZE - inset, bg);
                 g.renderOutline(tx + inset, ty + inset, TILE_SIZE - inset * 2, TILE_SIZE - inset * 2, border);
 
-                ResourceLocation iconTex = WeaponCharmItem.ClientRender.resolveClientIconTexture(entry.def.id());
-                RenderSystem.enableBlend();
-                if (!usable) {
-                    RenderSystem.setShaderColor(0.45f, 0.45f, 0.45f, 0.72f);
+                if (isExternal) {
+                    g.renderItem(entry.externalStack, tx + (TILE_SIZE - 16) / 2, ty + (TILE_SIZE - 16) / 2);
+                    g.fill(tx + 2, ty + 2, tx + 11, ty + 11, 0xCC1C1C1C);
+                    g.renderOutline(tx + 2, ty + 2, 9, 9, CharmUiStyle.BORDER_GOLD_DIM);
+                    g.drawString(this.font, Component.translatable("taczmeshloader.charm_picker.badge_bead"), tx + 3, ty + 3, CharmUiStyle.TEXT_GOLD, false);
+                } else {
+                    ResourceLocation iconTex = WeaponCharmItem.ClientRender.resolveClientIconTexture(entry.def.id());
+                    RenderSystem.enableBlend();
+                    if (!usable) {
+                        RenderSystem.setShaderColor(0.45f, 0.45f, 0.45f, 0.72f);
+                    }
+                    g.blit(iconTex, tx + 3, ty + 3, 0, 0, TILE_SIZE - 6, TILE_SIZE - 6, TILE_SIZE - 6, TILE_SIZE - 6);
+                    RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+                    RenderSystem.disableBlend();
+
+                    if (entry.def.isDoll()) {
+                        g.fill(tx + 2, ty + 2, tx + 11, ty + 11, 0xCC1C1C1C);
+                        g.renderOutline(tx + 2, ty + 2, 9, 9, CharmUiStyle.BORDER_GOLD_DIM);
+                        g.drawString(this.font, "偶", tx + 3, ty + 3, CharmUiStyle.TEXT_GOLD, false);
+                    }
                 }
-                g.blit(iconTex, tx + 3, ty + 3, 0, 0, TILE_SIZE - 6, TILE_SIZE - 6, TILE_SIZE - 6, TILE_SIZE - 6);
-                RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
-                RenderSystem.disableBlend();
 
                 if (equipped) {
                     g.fill(tx + TILE_SIZE - 5, ty + 2, tx + TILE_SIZE - 2, ty + 5, CharmUiStyle.BORDER_GOLD);
-                }
-                if (entry.def.isDoll()) {
-                    g.fill(tx + 2, ty + 2, tx + 11, ty + 11, 0xCC1C1C1C);
-                    g.renderOutline(tx + 2, ty + 2, 9, 9, CharmUiStyle.BORDER_GOLD_DIM);
-                    g.drawString(this.font, "偶", tx + 3, ty + 3, CharmUiStyle.TEXT_GOLD, false);
                 }
                 if (entry.invCount > 0) {
                     String cnt = "x" + entry.invCount;
@@ -424,6 +452,14 @@ public final class CharmPickerScreen extends Screen {
             mc.player.displayClientMessage(Component.translatable("message.taczmeshloader.charm.missing_item"), true);
             return;
         }
+        if (entry.def == null && entry.externalSlot >= 0) {
+            Minecraft mc2 = Minecraft.getInstance();
+            if (mc2.player == null) return;
+            ItemStack gun = mc2.player.getInventory().getItem(gunSlot);
+            CharmTransform preset = CharmPresetStore.getPreset(SkinWeapon.id(gun), readSkinId(gun), CharmDefinition.MOUNT_PENDANT);
+            GunSkinNetwork.CHANNEL.sendToServer(new ManageGunCharmC2SPacket(gunSlot, "", preset, entry.externalSlot));
+            return;
+        }
         sendEquip(entry.def.id().toString());
     }
 
@@ -470,6 +506,15 @@ public final class CharmPickerScreen extends Screen {
             }
         }
         Set<String> seen = new LinkedHashSet<>();
+        if (mc.player != null) {
+            Inventory inv = mc.player.getInventory();
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (BrainlayersCharmCompat.isBeadArtwork(inv.items.get(i))) {
+                    seen.add(BrainlayersCharmCompat.CATEGORY_ID);
+                    break;
+                }
+            }
+        }
         for (CharmDefinition def : CharmCatalog.all()) {
             if (ownedIds != null && !ownedIds.contains(def.id())) {
                 continue;
@@ -531,16 +576,31 @@ public final class CharmPickerScreen extends Screen {
             }
 
             boolean ok = CharmLogic.isCompatible(def, weaponId, weaponType, weaponTags);
-            Entry entry = new Entry(def, ok, count);
+            Entry entry = new Entry(def, ok, count, -1, ItemStack.EMPTY);
             if (ok) {
                 compatibleFirst.add(entry);
             } else {
                 incompatibleAfter.add(entry);
             }
         }
+        if (mountFilter != 2 && (activeCat.isEmpty() || BrainlayersCharmCompat.CATEGORY_ID.equalsIgnoreCase(activeCat))) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack st = inv.items.get(i);
+                if (!BrainlayersCharmCompat.isBeadArtwork(st)) continue;
+                if (!q.isEmpty() && !matchesExternalQuery(st, q)) continue;
+                compatibleFirst.add(new Entry(null, true, Math.max(1, st.getCount()), i, st.copy()));
+            }
+        }
         filtered.addAll(compatibleFirst);
         filtered.addAll(incompatibleAfter);
         updateFooterState();
+    }
+
+    private boolean matchesExternalQuery(ItemStack stack, String q) {
+        if (BrainlayersCharmCompat.CATEGORY_ID.contains(q) || "拼豆".contains(q) || "bead".contains(q)) return true;
+        if (stack.getHoverName().getString().toLowerCase(Locale.ROOT).contains(q)) return true;
+        return BrainlayersCharmCompat.BEAD_ARTWORK_ITEM_ID != null
+                && BrainlayersCharmCompat.BEAD_ARTWORK_ITEM_ID.toString().toLowerCase(Locale.ROOT).contains(q);
     }
 
     private boolean matchesQuery(CharmDefinition def, String q) {
@@ -556,6 +616,25 @@ public final class CharmPickerScreen extends Screen {
 
     private void renderEntryTooltip(GuiGraphics g, Entry entry, int mouseX, int mouseY, Minecraft mc) {
         List<Component> lines = new ArrayList<>();
+        if (entry.def == null && !entry.externalStack.isEmpty()) {
+            lines.add(entry.externalStack.getHoverName().copy().withStyle(ChatFormatting.WHITE));
+            lines.add(Component.translatable(
+                    "taczmeshloader.tooltip.charm.category",
+                    Component.translatable("taczmeshloader.charm.mount_type.pendant"),
+                    BrainlayersCharmCompat.CATEGORY_ID.toUpperCase(Locale.ROOT)
+            ).withStyle(ChatFormatting.GOLD));
+            String dims = BrainlayersCharmCompat.describeDimensions(entry.externalStack);
+            if (dims != null) {
+                lines.add(Component.translatable("taczmeshloader.tooltip.charm.bead_size", dims)
+                        .withStyle(ChatFormatting.AQUA));
+            }
+            lines.add(Component.translatable("taczmeshloader.charm_picker.click_equip").withStyle(ChatFormatting.GREEN));
+            if (BrainlayersCharmCompat.BEAD_ARTWORK_ITEM_ID != null) {
+                lines.add(Component.literal(BrainlayersCharmCompat.BEAD_ARTWORK_ITEM_ID.toString()).withStyle(ChatFormatting.DARK_GRAY));
+            }
+            g.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+            return;
+        }
         lines.add(Component.translatable(entry.def.displayNameKey()).withStyle(ChatFormatting.WHITE));
         String typeKey = entry.def.isDoll()
                 ? "taczmeshloader.charm.mount_type.doll"
@@ -581,14 +660,14 @@ public final class CharmPickerScreen extends Screen {
     private void updateFooterState() {
         Minecraft mc = Minecraft.getInstance();
         ItemStack gun = mc.player != null ? mc.player.getInventory().getItem(gunSlot) : ItemStack.EMPTY;
-        updateFooterState(WeaponCharmItem.gunCharmId(gun));
+        updateFooterState(WeaponCharmItem.gunCharmId(gun), BrainlayersCharmCompat.hasGunExternalCharm(gun));
     }
 
-    private void updateFooterState(@Nullable ResourceLocation equippedId) {
+    private void updateFooterState(@Nullable ResourceLocation equippedId, boolean hasExternal) {
         int maxP = maxPage();
         if (prevPageBtn != null) prevPageBtn.active = page > 0;
         if (nextPageBtn != null) nextPageBtn.active = page < maxP;
-        boolean has = equippedId != null;
+        boolean has = equippedId != null || hasExternal;
         if (unequipBtn != null) unequipBtn.active = has;
         if (openEditorBtn != null) {
             openEditorBtn.active = has;

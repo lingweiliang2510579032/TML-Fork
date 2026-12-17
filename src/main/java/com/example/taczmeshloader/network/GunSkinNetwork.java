@@ -10,7 +10,7 @@ public final class GunSkinNetwork {
 
     private GunSkinNetwork() {}
 
-    private static final String VERSION = "6";
+    private static final String VERSION = "7";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(TacZMeshLoaderMod.MOD_ID, "main"),
             () -> VERSION, VERSION::equals, VERSION::equals);
@@ -49,6 +49,8 @@ public final class GunSkinNetwork {
         id += 2;
         com.example.taczmeshloader.lrtactical.MeleeSkillNetwork.register(CHANNEL, id);
         id += 2;
+        com.example.taczmeshloader.gunext.GunExtNetwork.register(CHANNEL, id);
+        id += 4;
         com.example.taczmeshloader.scorpion.ScorpionNetwork.register();
     }
 }

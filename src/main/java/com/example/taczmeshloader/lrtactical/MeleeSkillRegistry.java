@@ -17,6 +17,51 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class MeleeSkillRegistry {
 
     public static final String JSON_KEY = "tml_melee_skill";
+    public static final String WHIRLWIND_JSON_KEY = "tml_melee_whirlwind";
+
+    public static final class WhirlwindSpec {
+        public final int delayTicks;
+        public final int cooldownTicks;
+        public final float speed;
+        public final int lifeTicks;
+        public final float hitRadius;
+        public final float damage;
+        public final float knockback;
+        public final int hitIntervalTicks;
+        public final float lifestealRatio;
+        public final float maxHealPerHit;
+        public final float visualRadius;
+        public final float[] color;
+        public final float[] coreColor;
+        @Nullable public final ResourceLocation sound;
+        @Nullable public final ResourceLocation burstTexture;
+        @Nullable public final ResourceLocation lightningTexture;
+
+        public WhirlwindSpec(int delayTicks, int cooldownTicks, float speed, int lifeTicks,
+                             float hitRadius, float damage, float knockback, int hitIntervalTicks,
+                             float lifestealRatio, float maxHealPerHit, float visualRadius,
+                             float[] color, float[] coreColor,
+                             @Nullable ResourceLocation sound,
+                             @Nullable ResourceLocation burstTexture,
+                             @Nullable ResourceLocation lightningTexture) {
+            this.delayTicks = Math.max(0, Math.min(40, delayTicks));
+            this.cooldownTicks = Math.max(4, cooldownTicks);
+            this.speed = Math.max(0.15f, Math.min(3.0f, speed));
+            this.lifeTicks = Math.max(6, Math.min(120, lifeTicks));
+            this.hitRadius = Math.max(0.5f, Math.min(6.0f, hitRadius));
+            this.damage = Math.max(0.5f, damage);
+            this.knockback = Math.max(0.0f, knockback);
+            this.hitIntervalTicks = Math.max(2, Math.min(40, hitIntervalTicks));
+            this.lifestealRatio = Math.max(0.0f, Math.min(1.0f, lifestealRatio));
+            this.maxHealPerHit = Math.max(0.0f, maxHealPerHit);
+            this.visualRadius = Math.max(0.35f, Math.min(4.0f, visualRadius));
+            this.color = color;
+            this.coreColor = coreColor;
+            this.sound = sound;
+            this.burstTexture = burstTexture;
+            this.lightningTexture = lightningTexture;
+        }
+    }
 
     public static final class HudSpec {
         public final ResourceLocation texture;
@@ -155,15 +200,40 @@ public final class MeleeSkillRegistry {
     }
 
     private static final Map<ResourceLocation, SkillSpec> SPECS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, WhirlwindSpec> WHIRLWINDS = new ConcurrentHashMap<>();
 
     private MeleeSkillRegistry() {}
 
     public static void clear() {
         SPECS.clear();
+        WHIRLWINDS.clear();
     }
 
     public static void parseAndRegister(@Nullable ResourceLocation id, @Nullable JsonObject root) {
         if (id == null || root == null) return;
+        if (root.has(WHIRLWIND_JSON_KEY) && root.get(WHIRLWIND_JSON_KEY).isJsonObject()) {
+            JsonObject w = root.getAsJsonObject(WHIRLWIND_JSON_KEY);
+            WHIRLWINDS.put(id, new WhirlwindSpec(
+                    optInt(w, "delay_ticks", 10),
+                    optInt(w, "cooldown_ticks", 26),
+                    optFloat(w, "speed", 0.90f),
+                    optInt(w, "life_ticks", 36),
+                    optFloat(w, "hit_radius", 2.0f),
+                    optFloat(w, "damage", 16.0f),
+                    optFloat(w, "knockback", 0.55f),
+                    optInt(w, "hit_interval_ticks", 6),
+                    optFloat(w, "lifesteal_ratio", 0.12f),
+                    optFloat(w, "max_heal_per_hit", 2.5f),
+                    optFloat(w, "visual_radius", 0.95f),
+                    optFloatArr(w, "color", 3, new float[]{0.22f, 0.92f, 1.0f}),
+                    optFloatArr(w, "core_color", 3, new float[]{0.85f, 0.98f, 1.0f}),
+                    optResource(w, "sound"),
+                    normalizeTexture(optResource(w, "burst_texture")),
+                    normalizeTexture(optResource(w, "lightning_texture"))
+            ));
+        } else {
+            WHIRLWINDS.remove(id);
+        }
         if (!root.has(JSON_KEY) || !root.get(JSON_KEY).isJsonObject()) {
             SPECS.remove(id);
             return;
@@ -253,6 +323,11 @@ public final class MeleeSkillRegistry {
     @Nullable
     public static SkillSpec get(@Nullable ResourceLocation id) {
         return id == null ? null : SPECS.get(id);
+    }
+
+    @Nullable
+    public static WhirlwindSpec getWhirlwind(@Nullable ResourceLocation id) {
+        return id == null ? null : WHIRLWINDS.get(id);
     }
 
     @Nullable

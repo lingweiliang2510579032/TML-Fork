@@ -65,6 +65,51 @@ public final class MeleeSkillNetwork {
         }
     }
 
+    public static void sendWhirlwindNearby(ServerLevel level, ServerPlayer attacker, ResourceLocation weaponId,
+                                            Vec3 origin, Vec3 velPerTick, MeleeSkillRegistry.WhirlwindSpec spec) {
+        if (channel == null || level == null || attacker == null || weaponId == null || spec == null) return;
+        float yawRad = (float) Math.atan2(-velPerTick.x, velPerTick.z);
+        SkillBurstS2CPacket pkt = new SkillBurstS2CPacket(
+                attacker.getId(), weaponId, origin.x, origin.y, origin.z,
+                velPerTick.x, velPerTick.y, velPerTick.z, -1,
+                yawRad,
+                spec.visualRadius,
+                spec.color[0], spec.color[1], spec.color[2],
+                spec.coreColor[0], spec.coreColor[1], spec.coreColor[2],
+                spec.lifeTicks,
+                0f, 0, 0f, 0.2f,
+                "whirlwind_proj",
+                0, false
+        );
+        for (ServerPlayer viewer : level.players()) {
+            if (viewer == attacker || viewer.distanceToSqr(origin.x, origin.y, origin.z) <= 64.0 * 64.0) {
+                channel.send(PacketDistributor.PLAYER.with(() -> viewer), pkt);
+            }
+        }
+    }
+
+    public static void sendWhirlwindImpactNearby(ServerLevel level, ServerPlayer attacker, ResourceLocation weaponId,
+                                                  Vec3 pos, MeleeSkillRegistry.WhirlwindSpec spec) {
+        if (channel == null || level == null || attacker == null || weaponId == null || spec == null) return;
+        SkillBurstS2CPacket pkt = new SkillBurstS2CPacket(
+                attacker.getId(), weaponId, pos.x, pos.y, pos.z,
+                pos.x, pos.y, pos.z, -1,
+                0f,
+                spec.hitRadius * 1.15f,
+                spec.color[0], spec.color[1], spec.color[2],
+                spec.coreColor[0], spec.coreColor[1], spec.coreColor[2],
+                10,
+                0f, 0, 0f, 0.2f,
+                "radial_ring",
+                0, false
+        );
+        for (ServerPlayer viewer : level.players()) {
+            if (viewer == attacker || viewer.distanceToSqr(pos.x, pos.y, pos.z) <= 64.0 * 64.0) {
+                channel.send(PacketDistributor.PLAYER.with(() -> viewer), pkt);
+            }
+        }
+    }
+
     public static final class EnergySyncS2CPacket {
         public final ResourceLocation weaponId;
         public final float energy;

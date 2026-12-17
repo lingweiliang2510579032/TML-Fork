@@ -46,6 +46,8 @@ public final class OculusStateGuard {
     private static final Class<?> SHADER_RENDERING_PIPELINE_CLASS;
     private static final MethodHandle SHOULD_OVERRIDE_SHADERS;
     private static final MethodHandle ARE_SHADOWS_BEING_RENDERED;
+    private static final Object HAND_RENDERER_INSTANCE;
+    private static final MethodHandle HAND_RENDERER_IS_ACTIVE;
 
     private static final BlendMode CACHE_RESET_OPAQUE = new BlendMode();
     private static final BlendMode CACHE_RESET_VANILLA_ALPHA =
@@ -60,12 +62,22 @@ public final class OculusStateGuard {
         MethodHandle isBlendLocked = null, restoreBlend = null;
         MethodHandle getPm = null, getPipe = null, getVer = null, shouldOverride = null;
         MethodHandle areShadows = null;
+        Object handRendererInst = null;
+        MethodHandle handRendererActive = null;
         Class<?> srpClass = null;
         MethodHandles.Lookup lookup = MethodHandles.publicLookup();
         try {
             Class<?> srsClass = findIrisClass("shadows.ShadowRenderingState");
             areShadows = lookup.findStatic(srsClass, "areShadowsCurrentlyBeingRendered", MethodType.methodType(boolean.class));
         } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> hrClass = findIrisClass("pathways.HandRenderer");
+            handRendererInst = hrClass.getField("INSTANCE").get(null);
+            handRendererActive = lookup.findVirtual(hrClass, "isActive", MethodType.methodType(boolean.class));
+        } catch (Throwable ignored) {
+            handRendererInst = null;
+            handRendererActive = null;
         }
         try {
             Class<?> dcClass = findIrisClass("gl.blending.DepthColorStorage");
@@ -99,6 +111,8 @@ public final class OculusStateGuard {
         SHADER_RENDERING_PIPELINE_CLASS = srpClass;
         SHOULD_OVERRIDE_SHADERS = shouldOverride;
         ARE_SHADOWS_BEING_RENDERED = areShadows;
+        HAND_RENDERER_INSTANCE = handRendererInst;
+        HAND_RENDERER_IS_ACTIVE = handRendererActive;
     }
 
     private OculusStateGuard() {}
@@ -136,6 +150,17 @@ public final class OculusStateGuard {
             return (boolean) SHOULD_OVERRIDE_SHADERS.invoke(pipe);
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** True only while Oculus's HandRenderer is actively executing its compressed-depth hand pass. */
+    public static boolean isOculusHandPass() {
+        if (!shouldOverrideShaders()) return false;
+        if (HAND_RENDERER_INSTANCE == null || HAND_RENDERER_IS_ACTIVE == null) return true;
+        try {
+            return (boolean) HAND_RENDERER_IS_ACTIVE.invoke(HAND_RENDERER_INSTANCE);
+        } catch (Throwable t) {
+            return true;
         }
     }
 
@@ -255,6 +280,7 @@ public final class OculusStateGuard {
      */
     public static void beforePresent() {
         if (!RenderSystem.isOnRenderThread()) return;
+        if (!IRIS_PRESENT) return;
         checkPipelineTransition();
         unlockLeakedLocksWhenShadersOff();
         // Ensure draw buffer 0 RGBA write mask is open at both GlStateManager and hardware indexed-buffer levels

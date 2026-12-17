@@ -16,6 +16,10 @@ public class TmlMixinConfigPlugin implements IMixinConfigPlugin {
 
     @Override
     public void onLoad(String mixinPackage) {
+        try {
+            com.example.taczmeshloader.util.TmlUpstreamConflictDetector.checkEarlyInMixinPlugin();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -28,6 +32,13 @@ public class TmlMixinConfigPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".lrtactical.")) {
             boolean apply = modPresent("lrtactical")
                     && (targetClassName.startsWith("net.minecraft.") || targetExists(targetClassName));
+            if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
+                org.apache.logging.log4j.LogManager.getLogger("TML-Mixin").info("[TML-Mixin] {} -> {} : {}", mixinClassName, targetClassName, apply ? "apply" : "skip");
+            }
+            return apply;
+        }
+        if (mixinClassName.contains(".geckolib.")) {
+            boolean apply = modPresent("geckolib") && targetExists(targetClassName);
             if (com.example.taczmeshloader.util.TmlDebug.ENABLED) {
                 org.apache.logging.log4j.LogManager.getLogger("TML-Mixin").info("[TML-Mixin] {} -> {} : {}", mixinClassName, targetClassName, apply ? "apply" : "skip");
             }

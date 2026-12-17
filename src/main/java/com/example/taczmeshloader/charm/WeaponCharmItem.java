@@ -53,7 +53,19 @@ public class WeaponCharmItem extends Item {
     }
 
     public static boolean hasGunCharm(@Nullable ItemStack gunStack) {
-        return CharmLogic.rawGunCharmId(gunStack) != null;
+        return CharmLogic.hasGunCharm(gunStack);
+    }
+
+    public static ItemStack equippedDisplayStack(@Nullable ItemStack gunStack) {
+        if (gunStack == null || gunStack.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack ext = BrainlayersCharmCompat.readGunCharmItem(gunStack);
+        if (!ext.isEmpty()) {
+            return ext;
+        }
+        ResourceLocation charmId = gunCharmId(gunStack);
+        return charmId == null ? ItemStack.EMPTY : create(charmId);
     }
 
     public static ItemStack create(ResourceLocation charmId) {

@@ -236,6 +236,9 @@ public final class FxSceneCapture {
     /** Zero means unavailable; never substitute an invented depth value. */
     public static int depthTexture() { return active ? sceneDepth : 0; }
 
+    /** True while a world depth capture for this frame is active. */
+    public static boolean isActive() { return active; }
+
     /**
      * Refresh color after the hand, retaining the immutable world depth captured before it.
      */
@@ -447,6 +450,18 @@ public final class FxSceneCapture {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, oldDraw);
             setEnabled(GL11.GL_SCISSOR_TEST, scissor);
         }
+    }
+
+    /** Presents the color target while keeping the captured world depth intact for subsequent passes this frame. */
+    public static void presentColorKeepDepth() {
+        if (!active || !afterHandTarget) return;
+        presentColor();
+        setEnabled(GL11.GL_STENCIL_TEST, afterHandStencil);
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceReadFbo);
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sourceDrawFbo);
+        GL11.glViewport(sourceViewport[0], sourceViewport[1], sourceViewport[2], sourceViewport[3]);
+        afterHandTarget = false;
+        colorReady = false;
     }
 
     /** Safe in a finally block even when no distortion pass was submitted. */

@@ -602,6 +602,8 @@ public final class BloomPostProcessor {
 
     private static int inspectDepthFormat(int sourceFbo, int width, int height) {
         int oldRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int oldTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int oldRb = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
         try {
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFbo);
             int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_READ_FRAMEBUFFER,
@@ -633,6 +635,8 @@ public final class BloomPostProcessor {
                 default -> 0;
             };
         } finally {
+            SurfaceGlState.safeBindTexture2D(oldTex);
+            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, oldRb);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oldRead);
         }
     }

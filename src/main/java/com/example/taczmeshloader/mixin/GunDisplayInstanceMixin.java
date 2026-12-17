@@ -68,9 +68,11 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
         if (this.gunModel instanceof TaczPolyMeshGunModel polyModel) {
             polyModel.loadPolyMesh(geoPath);
             polyModel.setSourceGeo(geoPath);   // 归属校验用：记住自己是谁的模型
-            // 登记"展示 id → geo 路径"：客户端读不到 data/ 下的 index 文件，
-            // 所以皮肤表只能靠这条在载入时记下来的映射反查。
-            com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+            if (com.example.taczmeshloader.client.TmlPackOwnership.isOwnedNamespace(geoPath.getNamespace())) {
+                // 登记"展示 id → geo 路径"：客户端读不到 data/ 下的 index 文件，
+                // 所以皮肤表只能靠这条在载入时记下来的映射反查。
+                com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+            }
             return;
         }
         if (this.gunModel == null || this.gunModel.getClass() != BedrockGunModel.class) return;
@@ -83,7 +85,9 @@ public class GunDisplayInstanceMixin implements com.example.taczmeshloader.clien
         autoPoly.loadPolyMesh(geoPath);
         if (!autoPoly.hasPolyMesh()) return;
         autoPoly.setSourceGeo(geoPath);
-        com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+        if (com.example.taczmeshloader.client.TmlPackOwnership.isOwnedNamespace(geoPath.getNamespace())) {
+            com.example.taczmeshloader.client.GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
+        }
         this.gunModel = autoPoly;
     }
 

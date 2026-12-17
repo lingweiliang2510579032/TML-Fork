@@ -2,6 +2,13 @@
 uniform sampler2D Sampler0;
 uniform sampler2D Sampler1;
 uniform sampler2D Sampler2;
+uniform sampler2D FxHeldDepth;
+uniform mat4 FxToHandClip;
+uniform vec2 FxHandDepthRange;
+uniform float FxHandDepthMin;
+uniform float FxHandDepthMax;
+uniform float FxHeldOcclusion;
+uniform float FxGunOcclusion;
 uniform int MaterialOperation;
 uniform float TextureScale;
 uniform float TexturePower;
@@ -9,6 +16,7 @@ uniform int TextureSrgb;
 uniform int LdrOutput;
 in vec4 sourceColor;
 in vec2 texCoord;
+in vec3 vViewPos;
 in vec4 vClipPos;
 in vec3 vViewNormal;
 in float vBevel;
@@ -167,6 +175,22 @@ void main() {
                     ? pow(cleanRgb, vec3(TexturePower)) * TextureScale
                     : cleanRgb;
             outColor = vec4(shapedRgb * sourceColor.rgb, cleanA * sourceColor.a);
+        }
+    }
+    if (FxGunOcclusion > 0.0 && FxHeldOcclusion > 0.0) {
+        vec4 handClip = FxToHandClip * vec4(vViewPos, 1.0);
+        if (handClip.w > 0.0) {
+            vec3 ndc = handClip.xyz / handClip.w;
+            vec2 handUV = ndc.xy * 0.5 + 0.5;
+            if (all(greaterThanEqual(handUV, vec2(0.0))) && all(lessThanEqual(handUV, vec2(1.0)))
+                    && ndc.z >= -1.0 && ndc.z <= 1.0) {
+                float particleDepth = mix(FxHandDepthRange.x, FxHandDepthRange.y, ndc.z * 0.5 + 0.5);
+                float surfaceDepth = texture(FxHeldDepth, handUV).r;
+                if (surfaceDepth >= FxHandDepthMin && surfaceDepth < FxHandDepthMax && particleDepth > surfaceDepth + 0.000015) {
+                    outColor.a *= 1.0 - FxHeldOcclusion;
+                    if (outColor.a <= 0.001) discard;
+                }
+            }
         }
     }
     if (LdrOutput != 0) {

@@ -6,7 +6,7 @@ mixinConfigs="taczmeshloader.mixins.json"
 
 [[mods]]
 modId="taczmeshloader"
-version="0.1.35"
+version="${mod_version}"
 displayName="TML-Fork"
 authors="VellEagle（原作者）、雨夜（TML-Fork）"
 displayURL="https://github.com/lingweiliang2510579032/TML-Fork"
@@ -33,6 +33,10 @@ https://github.com/lingweiliang2510579032/TML-Fork
 在原版Meshy网格加载基础上，扩展了皮肤系统、
 数据驱动粒子/光束/网格特效、泛光与材质渲染、
 终结特效与击杀图标、双持原生动画、全武器挂饰/玩偶与游戏内 3D 挂件编辑器、数据驱动近战形态切换与技能支持。
+
+【原版兼容与冲突说明】
+本分支为原版 TacZ Mesh Loader 的非官方改版，保留并集成了原版基础加载功能；
+与原版 taczmeshloader 不可同时安装，请按需二选一使用（保留其中一个即可）。
 
 '''
 

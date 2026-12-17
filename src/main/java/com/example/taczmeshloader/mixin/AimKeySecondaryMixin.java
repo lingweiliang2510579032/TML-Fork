@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.mixin;
 
 import com.example.taczmeshloader.client.SecondaryFireClient;
+import com.example.taczmeshloader.gunext.GunExtConfig;
 import com.example.taczmeshloader.network.SecondaryFirePolicy;
 import com.tacz.guns.client.input.AimKey;
 import com.tacz.guns.util.InputExtraCheck;
@@ -20,8 +21,9 @@ public abstract class AimKeySecondaryMixin {
     private static void tml$secondaryPressLegacy(InputEvent.MouseButton.Post event,CallbackInfo ci) {
         if(!InputExtraCheck.isInGame() || !AimKey.AIM_KEY.matchesMouse(event.getButton())) return;
         var player=Minecraft.getInstance().player;
-        if(player==null || player.isSpectator() || !SecondaryFirePolicy.disableAds(player.getMainHandItem())) return;
-        if(event.getAction()==GLFW.GLFW_PRESS && SecondaryFirePolicy.count(player.getMainHandItem())>0)
+        var stack = player.getMainHandItem();
+        if(player==null || player.isSpectator() || !(SecondaryFirePolicy.disableAds(stack) || GunExtConfig.shouldDisableAds(stack))) return;
+        if(event.getAction()==GLFW.GLFW_PRESS && SecondaryFirePolicy.count(stack)>0)
             SecondaryFireClient.press(player);
         ci.cancel();
     }
@@ -31,8 +33,9 @@ public abstract class AimKeySecondaryMixin {
     private static void tml$secondaryPress(CallbackInfoReturnable<Boolean> cir) {
         if(!InputExtraCheck.isInGame()) return;
         var player=Minecraft.getInstance().player;
-        if(player==null || player.isSpectator() || !SecondaryFirePolicy.disableAds(player.getMainHandItem())) return;
-        if(SecondaryFirePolicy.count(player.getMainHandItem())>0)
+        var stack = player.getMainHandItem();
+        if(player==null || player.isSpectator() || !(SecondaryFirePolicy.disableAds(stack) || GunExtConfig.shouldDisableAds(stack))) return;
+        if(SecondaryFirePolicy.count(stack)>0)
             SecondaryFireClient.press(player);
         cir.setReturnValue(false);
     }

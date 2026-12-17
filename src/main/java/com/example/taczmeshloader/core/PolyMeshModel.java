@@ -68,6 +68,9 @@ public class PolyMeshModel {
 
     /** geo bone に "inspect_hide": true と書かれた骨名集合（検視アニメ中のみメッシュ非表示） */
     private final Set<String> inspectHideBones = new HashSet<>();
+    /** geo bone に "first_person_only": true / "third_person_only": true と書かれた視点別表示骨集合 */
+    private final Set<String> firstPersonOnlyBones = new HashSet<>();
+    private final Set<String> thirdPersonOnlyBones = new HashSet<>();
     /**
      * geo bone に "starflow": true と書かれた骨名集合。
      * これらの骨のメッシュは通常パスに加えて「星流オーバーレイパス」
@@ -228,7 +231,14 @@ public class PolyMeshModel {
         return socketPoseProvider.copyCapturedPose(bone, destination);
     }
 
+    private boolean socketCaptureEnabled = true;
+
+    public void setSocketCaptureEnabled(boolean enabled) {
+        this.socketCaptureEnabled = enabled;
+    }
+
     private void captureBonePose(IPolyMeshBone bone, PoseStack ps) {
+        if (!socketCaptureEnabled) return;
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
             if (TmlDebug.ENABLED && CAP_DBG.getAndDecrement() > 0) {
@@ -382,6 +392,14 @@ public class PolyMeshModel {
             if (boneObj.has("inspect_hide") && boneObj.get("inspect_hide").isJsonPrimitive()
                     && boneObj.get("inspect_hide").getAsBoolean()) {
                 inspectHideBones.add(name);
+            }
+            if (boneObj.has("first_person_only") && boneObj.get("first_person_only").isJsonPrimitive()
+                    && boneObj.get("first_person_only").getAsBoolean()) {
+                firstPersonOnlyBones.add(name);
+            }
+            if (boneObj.has("third_person_only") && boneObj.get("third_person_only").isJsonPrimitive()
+                    && boneObj.get("third_person_only").getAsBoolean()) {
+                thirdPersonOnlyBones.add(name);
             }
             // "texture": "ns:path"（该骨网格改用该贴图）；
             //            也可以是 {"皮肤id": "ns:path", "default": "ns:path"}（逐皮肤换贴图，如发光件两皮不同）
@@ -595,7 +613,9 @@ public class PolyMeshModel {
     public void renderCutoutOnly(PoseStack ps, MultiBufferSource buf,
                                  ResourceLocation tex, int light, int overlay, boolean useVBO) {
         syncCapturePathFromProvider();
-        socketPoseProvider.beginFrame();
+        if (socketCaptureEnabled) {
+            socketPoseProvider.beginFrame();
+        }
         poseCache.beginPosePass();
         lastCutoutDirectVbo = false;
         light = applyLightLimit(light);
@@ -1357,6 +1377,7 @@ public class PolyMeshModel {
     public boolean hasBoneOverrides() { return !boneTextures.isEmpty() || !boneTextureSkins.isEmpty(); }
     public boolean hasSkinFilteredBones() { return !boneSkins.isEmpty(); }
     public boolean hasNbtFilteredBones() { return !boneNbtRules.isEmpty(); }
+    public boolean hasPerspectiveFilteredBones() { return !firstPersonOnlyBones.isEmpty() || !thirdPersonOnlyBones.isEmpty(); }
 
     public java.util.Set<String> collectHiddenBones(String activeSkinId, net.minecraft.world.item.ItemStack stack) {
         java.util.Set<String> baseHidden = collectSkinHidden(activeSkinId);
@@ -1373,6 +1394,16 @@ public class PolyMeshModel {
         return combined == null ? baseHidden : combined;
     }
 
+    public java.util.Set<String> collectHiddenBones(String activeSkinId, net.minecraft.world.item.ItemStack stack, boolean firstPerson) {
+        java.util.Set<String> base = collectHiddenBones(activeSkinId, stack);
+        java.util.Set<String> extra = firstPerson ? thirdPersonOnlyBones : firstPersonOnlyBones;
+        if (extra.isEmpty()) return base;
+        if (base.isEmpty()) return extra;
+        java.util.Set<String> combined = new java.util.HashSet<>(base);
+        combined.addAll(extra);
+        return combined;
+    }
+
     /**
      * 当前皮肤下需要隐藏的骨（geo "skins" 白名单里不含该皮肤 id 的替换件）。
      * activeSkinId 为空 = 基础皮肤：只保留没写 "skins" 的骨 + 白名单里含 "" 的骨。
@@ -1380,8 +1411,17 @@ public class PolyMeshModel {
     public java.util.Set<String> collectSkinHidden(String activeSkinId) {
         if (boneSkins.isEmpty()) return java.util.Collections.emptySet();
         String id = activeSkinId == null ? "" : activeSkinId;
-        // 皮肤表没读到 / 皮肤 id 未知时不要按 skins 白名单隐藏任何东西（否则 base+xinghe 两套替换件会一起消失）
-        if (id.isEmpty()) return java.util.Collections.emptySet();
+        if (id.isEmpty()) {
+            boolean hasBase = false;
+            for (java.util.Set<String> allow : boneSkins.values()) {
+                if (allow.contains("base")) {
+                    hasBase = true;
+                    break;
+                }
+            }
+            if (!hasBase) return java.util.Collections.emptySet();
+            id = "base";
+        }
         Set<String> cached = skinHiddenCache.get(id);
         if (cached != null) return cached;
         java.util.Set<String> hidden = new java.util.HashSet<>();
@@ -1609,6 +1649,43 @@ public class PolyMeshModel {
                 int id = ids[i];
                 if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
                 if (dissolve ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+                PolyMesh[] meshes = poseCache.meshes(id);
+                if (meshes == null) continue;
+                Matrix4f mat = poseCache.worldPose(id);
+                for (int m = 0; m < meshes.length; m++) {
+                    batch.draw(meshes[m], mat, 15728880, r, g, b, a);
+                }
+            }
+        } finally {
+            renderType.clearRenderState();
+        }
+        return true;
+    }
+
+    /**
+     * Batched GPU VBO pass for the model's emissive subset, preserving the active
+     * RenderType shader/blend state across Oculus shader packs.
+     */
+    public boolean renderEmissiveSubsetVbo(PoseStack ps, RenderType renderType,
+                                           java.util.Set<String> bones,
+                                           float r, float g, float b, float a) {
+        if (forceImmediate || bones == null || bones.isEmpty()) return false;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        if (!allVboUploaded) {
+            ensureAllUploaded(15728880);
+        }
+        if (!allVboUploaded) return false;
+        int[] ids = poseCache.meshBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        renderType.setupRenderState();
+        try (PolyMesh.BatchDrawSession batch = PolyMesh.BatchDrawSession.begin()) {
+            for (int i = 0; i < ids.length; i++) {
+                int id = ids[i];
+                if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)) continue;
+                String name = poseCache.name(id);
+                if (!bones.contains(name)) continue;
+                if (dissolve ? isInspectHidden(name) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
                 PolyMesh[] meshes = poseCache.meshes(id);
                 if (meshes == null) continue;
                 Matrix4f mat = poseCache.worldPose(id);

@@ -72,26 +72,29 @@ public final class CharmEditorScreen extends Screen {
         }
         ItemStack gun = mc.player.getInventory().getItem(gunSlot);
         ResourceLocation charmId = WeaponCharmItem.gunCharmId(gun);
-        CharmDefinition def = CharmCatalog.get(charmId);
-        if (gun.isEmpty() || def == null) {
+        CharmDefinition def = charmId != null ? CharmCatalog.get(charmId) : null;
+        boolean isExternal = def == null && BrainlayersCharmCompat.hasGunExternalCharm(gun);
+        ResourceLocation effectiveCharmId = isExternal ? BrainlayersCharmCompat.SENTINEL_CHARM_ID : charmId;
+        if (gun.isEmpty() || (def == null && !isExternal) || effectiveCharmId == null) {
             onClose();
             return;
         }
 
-        if (!CharmEditorSession.isActive() || CharmEditorSession.getGunSlot() != gunSlot || !charmId.equals(CharmEditorSession.getCharmId())) {
+        if (!CharmEditorSession.isActive() || CharmEditorSession.getGunSlot() != gunSlot || !effectiveCharmId.equals(CharmEditorSession.getCharmId())) {
             CharmSocketConfig cfg = CharmSocketConfig.forStack(gun);
             String activeSkin = readSkinId(gun);
+            String mountType = def != null ? def.mountType() : CharmDefinition.MOUNT_PENDANT;
             CharmSocketConfig.ResolvedSocket defaultSock = CharmSocketConfig.resolveEffectiveSocket(
                     cfg,
                     CharmEditorSession.getAvailableBones(),
                     CharmEditorSession.getAvailableBoneParents(),
                     activeSkin,
-                    def.mountType(),
+                    mountType,
                     null
             );
             CharmTransform initial = CharmTransform.readFromGun(gun);
             if (initial == null) {
-                initial = CharmPresetStore.getPreset(SkinWeapon.id(gun), activeSkin, def.mountType());
+                initial = CharmPresetStore.getPreset(SkinWeapon.id(gun), activeSkin, mountType);
             }
             CharmEditorSession.begin(gunSlot, gun, def, defaultSock, initial);
         }
@@ -294,7 +297,17 @@ public final class CharmEditorScreen extends Screen {
         CharmUiStyle.drawPanel(g, panelLeft, panelTop, PANEL_WIDTH, panelBottom - panelTop);
 
         CharmDefinition def = CharmCatalog.get(CharmEditorSession.getCharmId());
-        Component header = def != null ? Component.translatable(def.displayNameKey()) : this.title;
+        Component header;
+        if (def != null) {
+            header = Component.translatable(def.displayNameKey());
+        } else if (BrainlayersCharmCompat.SENTINEL_CHARM_ID.equals(CharmEditorSession.getCharmId())
+                && Minecraft.getInstance().player != null) {
+            ItemStack ext = BrainlayersCharmCompat.readGunCharmItem(
+                    Minecraft.getInstance().player.getInventory().getItem(gunSlot));
+            header = !ext.isEmpty() ? ext.getHoverName() : this.title;
+        } else {
+            header = this.title;
+        }
         String mountKey = (def != null && def.isDoll())
                 ? "taczmeshloader.charm.mount_type.doll"
                 : "taczmeshloader.charm.mount_type.pendant";

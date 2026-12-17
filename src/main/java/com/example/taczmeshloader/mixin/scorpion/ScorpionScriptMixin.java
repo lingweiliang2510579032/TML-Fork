@@ -1,23 +1,21 @@
 package com.example.taczmeshloader.mixin.scorpion;
 import com.example.taczmeshloader.scorpion.ScorpionScope;
 import com.example.taczmeshloader.scorpion.ScorpionItems;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.tacz.guns.api.entity.IGunOperator;
-import com.tacz.guns.api.event.common.GunFireEvent;
 import com.tacz.guns.entity.EntityKineticBullet;
 import com.tacz.guns.item.ModernKineticGunScriptAPI;
 import com.tacz.guns.resource.pojo.data.gun.ExtraDamage;
-import com.tacz.guns.util.CycleTaskHelper;
-import net.minecraftforge.eventbus.api.Event;
-import net.minecraftforge.eventbus.api.IEventBus;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.LinkedList;
 import java.util.function.BooleanSupplier;
-@Mixin(value = ModernKineticGunScriptAPI.class, remap = false)
+@Mixin(value = ModernKineticGunScriptAPI.class, priority = 900, remap = false)
 public abstract class ScorpionScriptMixin {
     @Inject(method = "shootOnce", at = @At("HEAD"), cancellable = true)
     private void tml$damage(boolean consume, CallbackInfo ci) {
@@ -31,9 +29,13 @@ public abstract class ScorpionScriptMixin {
         var api = (ModernKineticGunScriptAPI) (Object) this;
         return ScorpionScope.spec(api.getItemStack()) == null ? original : IGunOperator.fromLivingEntity(api.getShooter()).consumesAmmoOrNot();
     }
-    @Redirect(method = "shootOnce", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/CycleTaskHelper;addCycleTask(Ljava/util/function/BooleanSupplier;JI)V"))
-    private void tml$callbackScope(BooleanSupplier task, long period, int cycles) {
-        CycleTaskHelper.addCycleTask(ScorpionScope.capture(task), period, cycles);
+    @ModifyArg(
+            method = "shootOnce",
+            at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/CycleTaskHelper;addCycleTask(Ljava/util/function/BooleanSupplier;JI)V"),
+            index = 0
+    )
+    private BooleanSupplier tml$callbackScope(BooleanSupplier task) {
+        return ScorpionScope.capture(task);
     }
     @Redirect(method = "lambda$shootOnce$2", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/entity/EntityKineticBullet;applyShotgunDamageSpread(I)V"))
     private void tml$perPelletDamage(EntityKineticBullet bullet, int pellets) {
@@ -62,10 +64,12 @@ public abstract class ScorpionScriptMixin {
         }
         bullet.applyShotgunDamageSpread(spec != null ? 1 : pellets);
     }
-    @Redirect(method = "lambda$shootOnce$2", at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z"))
-    private boolean tml$finalCancellation(IEventBus bus, Event event) {
-        boolean cancelled = bus.post(event);
-        if (event instanceof GunFireEvent) ScorpionScope.nativeFireEvent(cancelled);
+    @ModifyExpressionValue(
+            method = "lambda$shootOnce$2",
+            at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z", ordinal = 0)
+    )
+    private boolean tml$finalCancellation(boolean cancelled) {
+        ScorpionScope.nativeFireEvent(cancelled);
         return cancelled;
     }
 }

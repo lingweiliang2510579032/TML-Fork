@@ -36,7 +36,7 @@ public final class FxCascadeShader {
                         || (value >= 200 && value <= 218)
                         || (value >= 300 && value <= 314)
                         || (value >= 500 && value <= 514)
-                        || value == 520 || value == 521) {
+                        || (value >= 520 && value <= 524)) {
                     return value;
                 }
                 return -1;

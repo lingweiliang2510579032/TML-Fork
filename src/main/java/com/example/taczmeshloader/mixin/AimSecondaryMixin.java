@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.gunext.GunExtConfig;
 import com.example.taczmeshloader.network.SecondaryFirePolicy;
 import com.tacz.guns.client.gameplay.LocalPlayerAim;
 import com.tacz.guns.client.gameplay.LocalPlayerDataHolder;
@@ -16,7 +17,8 @@ public abstract class AimSecondaryMixin {
     @Shadow @Final private LocalPlayer player;
     @Inject(method={"aim","tickAimingProgress"},at=@At("HEAD"),cancellable=true,require=1)
     private void tml$disableAds(CallbackInfo ci) {
-        if(!SecondaryFirePolicy.disableAds(player.getMainHandItem())) return;
+        var stack = player.getMainHandItem();
+        if(!(SecondaryFirePolicy.disableAds(stack) || GunExtConfig.shouldDisableAds(stack))) return;
         boolean old=data.clientIsAiming;
         data.clientIsAiming=false; data.clientAimingProgress=0;
         LocalPlayerDataHolder.oldAimingProgress=0;

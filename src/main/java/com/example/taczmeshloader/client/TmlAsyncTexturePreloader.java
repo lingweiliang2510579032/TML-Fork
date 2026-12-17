@@ -157,7 +157,7 @@ public final class TmlAsyncTexturePreloader {
         List<WarmEntry> todo = new ArrayList<>(textures.size());
         for (var entry : textures.entrySet()) {
             ResourceLocation loc = entry.getKey();
-            if (loc == null) continue;
+            if (loc == null || !TmlPackOwnership.isOwnedTexture(loc)) continue;
             boolean pbr = Boolean.TRUE.equals(entry.getValue());
             TmlTextureQuality.markExplicitInTextureManager(loc);
             if (UPLOADED.contains(loc) && (!pbr || UPLOADED_PBR.contains(loc))) {
@@ -177,7 +177,7 @@ public final class TmlAsyncTexturePreloader {
         List<WarmEntry> todo = new ArrayList<>(textures.size());
         for (var entry : textures.entrySet()) {
             ResourceLocation loc = entry.getKey();
-            if (loc == null) continue;
+            if (loc == null || !TmlPackOwnership.isOwnedTexture(loc)) continue;
             boolean pbr = Boolean.TRUE.equals(entry.getValue());
             TmlTextureQuality.markExplicitInTextureManager(loc);
             if (UPLOADED.contains(loc) && (!pbr || UPLOADED_PBR.contains(loc))) {
@@ -195,7 +195,7 @@ public final class TmlAsyncTexturePreloader {
     }
 
     public static void enqueueDecodeOnly(ResourceManager rm, ResourceLocation loc) {
-        if (rm == null || loc == null) return;
+        if (rm == null || loc == null || !TmlPackOwnership.isOwnedTexture(loc)) return;
         int gen = GENERATION.get();
         CompletableFuture.runAsync(() -> decodeOneIfNeeded(rm, loc, gen), PRIORITY_EXECUTOR);
     }
@@ -205,8 +205,11 @@ public final class TmlAsyncTexturePreloader {
         int gen = GENERATION.get();
         List<WarmEntry> todo = new ArrayList<>(locs.size());
         for (ResourceLocation loc : locs) {
-            if (loc != null) todo.add(new WarmEntry(loc, true, true, true));
+            if (loc != null && TmlPackOwnership.isOwnedTexture(loc)) {
+                todo.add(new WarmEntry(loc, true, true, true));
+            }
         }
+        if (todo.isEmpty()) return;
         CompletableFuture.runAsync(() -> decodeBatchPriority(rm, todo, gen), PRIORITY_EXECUTOR);
     }
 
@@ -381,7 +384,8 @@ public final class TmlAsyncTexturePreloader {
 
                 if (entry.reloadExisting()) {
                     AbstractTexture existing = tm.getTexture(loc, null);
-                    if (existing instanceof SimpleTexture simple) {
+                    if (existing != null && existing.getClass() == SimpleTexture.class) {
+                        SimpleTexture simple = (SimpleTexture) existing;
                         simple.bind();
                         int minFilter = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
                         int wrapS = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S);

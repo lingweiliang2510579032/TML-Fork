@@ -142,8 +142,7 @@ public class GunCharmSlot extends Button implements IComponentTooltip {
 
     private ItemStack equippedStack() {
         ItemStack gun = inventory.getItem(gunSlot);
-        ResourceLocation charmId = WeaponCharmItem.gunCharmId(gun);
-        return charmId == null ? ItemStack.EMPTY : WeaponCharmItem.create(charmId);
+        return WeaponCharmItem.equippedDisplayStack(gun);
     }
 
     /** Inventory picker entry widget shown beneath {@link GunCharmSlot} when open. */

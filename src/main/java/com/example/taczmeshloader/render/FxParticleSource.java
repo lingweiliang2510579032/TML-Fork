@@ -18,6 +18,8 @@ public interface FxParticleSource {
     boolean fxBoneWorldOffset(String bone, float x, float y, float z, boolean boneSpace,
                               Minecraft mc, float fovScale, Matrix4f scratch, Vector3f result);
     boolean fxBoneWorldPose(String bone, Minecraft mc, float fovScale, Matrix4f result);
+    /** Copies exact (handProjection * handView) and heldToWorld matrices for zero-error held depth reprojection. */
+    default boolean copyFxHeldHandTransform(Matrix4f outHandClipFromLocal, Matrix4f outHeldToWorld) { return false; }
     default boolean validLocalOwner(Minecraft mc) { return false; }
     default Object ownershipToken() { return this; }
     default boolean deferEmissionUntilHand() { return false; }

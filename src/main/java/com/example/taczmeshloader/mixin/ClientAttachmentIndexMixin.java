@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.client.TmlPackOwnership;
 import com.example.taczmeshloader.client.TmlTextureQuality;
 import com.example.taczmeshloader.tacz.TaczPolyMeshAttachmentModel;
 import com.google.gson.JsonArray;
@@ -84,10 +85,11 @@ public class ClientAttachmentIndexMixin {
             // loadModelsIfNecessary() -> checkTextureAndModel() -> 本回调，形成无限递归，
             // 导致进入世界时卡死在“加入世界中”。这里直接读字段，不触发懒加载。
             ResourceLocation tex = meshyloader$readModelTexture(index);
-            if (tex != null) {
+            if (tex != null && TmlPackOwnership.isOwnedTexture(tex)) {
                 TmlTextureQuality.protectTexture(tex);
             }
-            if (display.getSlotTextureLocation() != null) {
+            if (display.getSlotTextureLocation() != null
+                    && TmlPackOwnership.isOwnedTexture(display.getSlotTextureLocation())) {
                 TmlTextureQuality.protectTexture(display.getSlotTextureLocation());
             }
         }
@@ -152,7 +154,9 @@ public class ClientAttachmentIndexMixin {
             return;
         }
         if (currentLod == null) return;
-        if (display != null && (display.isScope() || display.isSight()) && currentLod.getRight() != null) {
+        if (display != null && (display.isScope() || display.isSight())
+                && currentLod.getRight() != null
+                && TmlPackOwnership.isOwnedTexture(currentLod.getRight())) {
             TmlTextureQuality.protectTexture(currentLod.getRight());
         }
 

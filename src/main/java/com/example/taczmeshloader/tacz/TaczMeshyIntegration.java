@@ -60,11 +60,15 @@ public class TaczMeshyIntegration {
         event.enqueueWork(com.example.taczmeshloader.compat.ar.ARCompat::init);
         // ModernFix 互換（mixin.perf.clear_mixin_classinfo 対策）
         event.enqueueWork(TaczMeshyIntegration::preloadLateMixinTargets);
+        event.enqueueWork(TaczMeshyIntegration::logRenderCompatEnvironment);
     }
 
     private static void preloadLateMixinTargets() {
         final String[] targets = {
                 "com.tacz.guns.client.model.BedrockAttachmentModel",
+                "com.tacz.guns.client.model.BedrockGunModel",
+                "com.tacz.guns.client.resource.GunDisplayInstance",
+                "com.tacz.guns.client.resource.index.ClientAttachmentIndex",
         };
         for (String name : targets) {
             try {
@@ -77,6 +81,28 @@ public class TaczMeshyIntegration {
                 org.apache.logging.log4j.LogManager.getLogger("MeshyLoader")
                         .warn("[TacZMeshLoader] Failed to preload mixin target: {}", name, t);
             }
+        }
+    }
+
+    private static void logRenderCompatEnvironment() {
+        try {
+            var mods = net.minecraftforge.fml.ModList.get();
+            if (mods == null) return;
+            final String[] watch = {
+                    "oculus", "embeddium", "immediatelyfast", "acceleratedrendering",
+                    "modernfix", "entity_texture_features", "geckolib", "lrtactical", "tacz_optimization"
+            };
+            StringBuilder present = new StringBuilder();
+            for (String id : watch) {
+                if (mods.isLoaded(id)) {
+                    if (present.length() > 0) present.append(", ");
+                    present.append(id);
+                }
+            }
+            org.apache.logging.log4j.LogManager.getLogger("MeshyLoader").info(
+                    "[TML Compat] Client render environment detected: [{}]",
+                    present.length() == 0 ? "vanilla" : present.toString());
+        } catch (Throwable ignored) {
         }
     }
 }

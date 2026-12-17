@@ -29,6 +29,7 @@ public class FxAfterHandRenderMixin {
         MeleeSurfaceRenderer.present();
         GunSurfacePass.presentOpaque();
         NativeLatePass.present();
+        com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer.renderAfterHand();
         FxParticles.renderAfterHand();
         GunSurfacePass.present();
     }

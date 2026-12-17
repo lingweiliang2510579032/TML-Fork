@@ -72,6 +72,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     // =========================================================================
     private volatile float INSPECT_HIDE_T0 = -1f;
     private volatile float INSPECT_HIDE_T1 = -1f;
+    private volatile boolean hideFirstPersonArms = false;
+    private volatile float firstPersonFov = 0f;
     private volatile boolean FX_ENABLED = false;
     private volatile float FX_JET_T0 = 2.4f;
     private volatile float FX_JET_T1 = 6.1f;
@@ -215,16 +217,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private final Matrix4f fxHeldToWorld = new Matrix4f();
     private final Matrix4f fxProjectionScratch = new Matrix4f();
     private long fxHandProjectionFrame = -1L;
+    private boolean fxHandProjectionOculus = false;
     private long fxMatchedProjectionFrame = -1L;
     private boolean fxMatchedProjection = false;
 
-    private void captureFxHandProjection(Matrix4f preRenderProjection, Matrix4f preRenderModelView) {
+    private void captureFxHandProjection(Matrix4f preRenderProjection, Matrix4f preRenderModelView, boolean oculusHandPass) {
         fxHandProjection.set(preRenderProjection);
         fxHandView.identity();
         if (polyMeshModel != null && !polyMeshModel.wasCutoutDirectVbo()) {
             fxHandView.set(preRenderModelView);
         }
         fxHandProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        fxHandProjectionOculus = oculusHandPass;
         fxMatchedProjection = false;
         fxMatchedProjectionFrame = -1L;
     }
@@ -245,6 +249,28 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             fxMatchedProjectionFrame = frame;
         }
         return fxMatchedProjection;
+    }
+
+    @Override
+    public boolean copyFxHeldHandTransform(Matrix4f outHandClipFromLocal, Matrix4f outHeldToWorld) {
+        if (!prepareFxHeldProjection()) return false;
+        outHandClipFromLocal.set(fxHandProjection).mul(fxHandView);
+        outHeldToWorld.set(fxHeldToWorld);
+        return outHandClipFromLocal.isFinite() && outHeldToWorld.isFinite();
+    }
+
+    @Override
+    public boolean validLocalOwner(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.level == null || !mc.player.isAlive()
+                || mc.getCameraEntity() != mc.player || !mc.options.getCameraType().isFirstPerson()
+                || this.sourceGeo == null || !this.hasFxParticles()) {
+            return false;
+        }
+        ItemStack held = mc.player.getMainHandItem();
+        if (held.isEmpty() || !ItemStack.isSameItem(this.lastSkinStack, held)) {
+            return false;
+        }
+        return com.example.taczmeshloader.client.GunSkinCatalog.modelBelongsTo(this.sourceGeo, held);
     }
 
     /**
@@ -407,6 +433,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader");
 
     private void resetGunConfig() {
+        hideFirstPersonArms = false;
+        firstPersonFov = 0f;
         INSPECT_HIDE_T0 = -1f;
         INSPECT_HIDE_T1 = -1f;
         FX_ENABLED = false;
@@ -429,7 +457,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         SHOT_FX_MUZZLE_BONE = "";
         fxEmitters = java.util.List.of();
         fxCaptureBonesCache = null;
+        fxDeferUntilHand = false;
+        fxBridgeSource = null;
         fxHandProjectionFrame = -1L;
+        fxHandProjectionOculus = false;
         fxMatchedProjectionFrame = -1L;
         fxMatchedProjection = false;
         skinsById.clear();
@@ -465,6 +496,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             INSPECT_HIDE_T0 = -1f;
             INSPECT_HIDE_T1 = -1f;
         }
+        hideFirstPersonArms = cfg.hideFirstPersonArms;
+        firstPersonFov = cfg.firstPersonFov;
         FX_ENABLED = cfg.fxEnabled;
         FX_JET_T0 = cfg.jetFrom;
         FX_JET_T1 = cfg.jetTo;
@@ -520,6 +553,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             com.tacz.guns.client.resource.pojo.model.BedrockModelPOJO pojo,
             com.tacz.guns.client.resource.pojo.model.BedrockVersion version) {
         super(pojo, version);
+    }
+
+    @Override
+    public boolean getRenderHand() {
+        return !this.hideFirstPersonArms && super.getRenderHand();
+    }
+
+    public float getFirstPersonFov() {
+        return this.firstPersonFov;
     }
 
     @Override
@@ -579,11 +621,17 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         if (!gui) mc.gameRenderer.lightTexture().turnOnLightLayer();
         final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
-        final boolean captureHandProj = transformType != null && transformType.firstPerson() && !gui && !shadowPass;
+        final boolean oculusHandPass = com.example.taczmeshloader.render.OculusStateGuard.isOculusHandPass();
+        final long curFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        final boolean alreadyCapturedOculus = (curFrame > 0L && fxHandProjectionFrame == curFrame && fxHandProjectionOculus);
+        final boolean captureHandProj = transformType != null && transformType.firstPerson()
+                && !gui && !shadowPass
+                && (!alreadyCapturedOculus || oculusHandPass);
         if (captureHandProj) {
             fxPreRenderProjection.set(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix());
             fxPreRenderModelView.set(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix());
         }
+        polyMeshModel.setSocketCaptureEnabled(captureHandProj);
         final int standaloneStageTok = outerStagePushed ? -1
                 : GpuStageTimer.push(shadowPass ? GpuStageTimer.Stage.SHADOW : GpuStageTimer.Stage.POLY_GUN);
         try {
@@ -591,7 +639,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             if (hasScope && !gui) renderPolyMeshWithStencil(poseStack, buffers, lastSkinTex, light, overlay, true);
             else renderPolyMeshNormal(poseStack, buffers, lastSkinTex, light, overlay, !gui);
             if (captureHandProj) {
-                captureFxHandProjection(fxPreRenderProjection, fxPreRenderModelView);
+                captureFxHandProjection(fxPreRenderProjection, fxPreRenderModelView, oculusHandPass);
+                if (hasFxParticles()) {
+                    activeFxEmitters();
+                    if (deferEmissionUntilHand()) {
+                        com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
+                    }
+                }
             }
             if (surface) com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, lastSkinTex, light, stack);
             if (transformType.firstPerson() && com.example.taczmeshloader.charm.CharmEditorSession.isActive()) {
@@ -603,6 +657,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             com.example.taczmeshloader.render.MeshPerf.frameDone(
                     System.nanoTime() - start, mc.getFps(), transformType.firstPerson(), activeSkinId(stack));
         } finally {
+            polyMeshModel.setSocketCaptureEnabled(true);
             GpuStageTimer.pop(standaloneStageTok);
             if (surface) com.example.taczmeshloader.render.GunSurfacePass.end(polyMeshModel);
             if (!gui) mc.gameRenderer.lightTexture().turnOffLightLayer();
@@ -644,10 +699,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             ResourceLocation sk = parseTexFile(skin.texture);   // geo 里的 id → 资源路径
             if (sk != null) useTex = sk;
         }
-        // ---- 替换件：geo 里写了 "skins" 或 "nbt_match" 的骨只在匹配条件下出现
-        if (polyMeshModel != null && (polyMeshModel.hasSkinFilteredBones() || polyMeshModel.hasNbtFilteredBones())) {
+        boolean firstPerson = transformType.firstPerson();
+        // ---- 替换件：geo 里写了 "skins" / "nbt_match" / 视角限定 的骨只在匹配条件下出现
+        if (polyMeshModel != null && (polyMeshModel.hasSkinFilteredBones()
+                || polyMeshModel.hasNbtFilteredBones()
+                || polyMeshModel.hasPerspectiveFilteredBones())) {
             String skinId = activeSkinId(stack);
-            java.util.Set<String> hidden = polyMeshModel.collectHiddenBones(skinId, stack);
+            java.util.Set<String> hidden = polyMeshModel.collectHiddenBones(skinId, stack, firstPerson);
             polyMeshModel.setSkinHiddenBones(hidden);
             if (TmlDebug.ENABLED && !skinId.equals(lastSkinLogged)) {
                 lastSkinLogged = skinId;
@@ -657,7 +715,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
 
         this.lastSkinTex = useTex;
-        boolean firstPerson = transformType.firstPerson();
         com.example.taczmeshloader.render.MeshPerf.setFirstPerson(firstPerson);   // 计时只算第一人称那一遍
 
         // 检视动画(inspect/inspect_empty)进度(秒)；非第一人称恒 -1
@@ -679,41 +736,50 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // 三个条件缺一不可；第三人称/GUI/其它动作 inspectT 恒 -1 → 永不触发。
         // 打开 FX 骨捕捉：本帧 poly 网格真正绘制各锚骨时会把骨矩阵快照下来，
         // 渲染完成后再据此撒粒，保证粒子与可见模型严格同点。
-        if (polyMeshModel != null) {
-            if (FX_ENABLED && firstPerson && inspectT >= 0f) {
+        final boolean isGuiLike = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
+        final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
+        final boolean isTrueFp = firstPerson && !isGuiLike && !shadowPass;
+        final long renderFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        final boolean blockedSecondary = com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack()
+                && renderFrame > 0L
+                && fxHandProjectionFrame == renderFrame
+                && fxHandProjectionOculus
+                && !com.example.taczmeshloader.render.OculusStateGuard.isOculusHandPass();
+        if (isTrueFp && !blockedSecondary && polyMeshModel != null) {
+            if (FX_ENABLED && inspectT >= 0f) {
                 polyMeshModel.getSocketPoseProvider().registerCaptureBones("inspect_fx", java.util.Arrays.asList(
                         FX_JET_L_BONE, FX_JET_R_BONE,
                         FX_MISSILE_R_BONE, FX_MISSILE_L_BONE));
             } else {
                 polyMeshModel.getSocketPoseProvider().unregisterConsumer("inspect_fx");
             }
-        }
-        // 开火特效：登记"本机第一人称正在渲染的这把枪"并把枪口骨纳入渲染瞬间捕获，
-        // 开火时（render/ShotFxHandler、render/FxParticles）即可拿到与画面严格同点的枪口矩阵。
-        // ★ 登记条件是「shot_fx **或** fx.emitters 存在」，不能只看 shot_fx ——
-        //   2026-09-13 实测：某把枪只配 fx.emitters（无 shot_fx）时登记被跳过，
-        //   开火瞬间 lastLocalFirstPersonModel=null ⇒ 粒子全部 abort（日志实证 12 条 abort）。
-        boolean wantShotFx = SHOT_FX_ENABLED && !SHOT_FX_MUZZLE_BONE.isEmpty();
-        boolean wantParticles = hasFxParticles();
-        if (firstPerson && polyMeshModel != null && (wantShotFx || wantParticles)) {
-            LAST_LOCAL_FP_MODEL = this;
-            // ★ 骨集合只在配置变化时重建并缓存：这段每帧都跑，逐帧 new 集合是白白烧 CPU
-            //   （切枪/连续开火时的卡顿来源之一）。
-            if (fxCaptureBonesCache == null) {
-                java.util.LinkedHashSet<String> bones = new java.util.LinkedHashSet<>();
-                if (wantShotFx) bones.add(SHOT_FX_MUZZLE_BONE);
-                for (GunConfig.FxEmitter em : fxEmitters) {
-                    if (em.bone != null && !em.bone.isEmpty()) bones.add(em.bone);
+            // 开火特效：登记"本机第一人称正在渲染的这把枪"并把枪口骨纳入渲染瞬间捕获，
+            // 开火时（render/ShotFxHandler、render/FxParticles）即可拿到与画面严格同点的枪口矩阵。
+            // ★ 登记条件是「shot_fx **或** fx.emitters 存在」，不能只看 shot_fx ——
+            //   2026-09-13 实测：某把枪只配 fx.emitters（无 shot_fx）时登记被跳过，
+            //   开火瞬间 lastLocalFirstPersonModel=null ⇒ 粒子全部 abort（日志实证 12 条 abort）。
+            boolean wantShotFx = SHOT_FX_ENABLED && !SHOT_FX_MUZZLE_BONE.isEmpty();
+            boolean wantParticles = hasFxParticles();
+            if (wantShotFx || wantParticles) {
+                LAST_LOCAL_FP_MODEL = this;
+                // ★ 骨集合只在配置变化时重建并缓存：这段每帧都跑，逐帧 new 集合是白白烧 CPU
+                //   （切枪/连续开火时的卡顿来源之一）。
+                if (fxCaptureBonesCache == null) {
+                    java.util.LinkedHashSet<String> bones = new java.util.LinkedHashSet<>();
+                    if (wantShotFx) bones.add(SHOT_FX_MUZZLE_BONE);
+                    for (GunConfig.FxEmitter em : fxEmitters) {
+                        if (em.bone != null && !em.bone.isEmpty()) bones.add(em.bone);
+                    }
+                    fxCaptureBonesCache = bones.isEmpty() ? java.util.List.of() : java.util.List.copyOf(bones);
                 }
-                fxCaptureBonesCache = bones.isEmpty() ? java.util.List.of() : java.util.List.copyOf(bones);
-            }
-            if (!fxCaptureBonesCache.isEmpty()) {
-                polyMeshModel.getSocketPoseProvider().registerCaptureBones("gun_fx", fxCaptureBonesCache);
+                if (!fxCaptureBonesCache.isEmpty()) {
+                    polyMeshModel.getSocketPoseProvider().registerCaptureBones("gun_fx", fxCaptureBonesCache);
+                } else {
+                    polyMeshModel.getSocketPoseProvider().unregisterConsumer("gun_fx");
+                }
             } else {
                 polyMeshModel.getSocketPoseProvider().unregisterConsumer("gun_fx");
             }
-        } else if (polyMeshModel != null) {
-            polyMeshModel.getSocketPoseProvider().unregisterConsumer("gun_fx");
         }
 
         int safeLight = light;
@@ -724,7 +790,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // その場合は VBO を無効化する。「メニューが開いているか」ではなく、実際に
         // GUI 描画（Screen#render()）が実行されている「瞬間」だけを検出する
         // （ワールド内の無関係な描画への影響を避けるため）。
-        final boolean isGuiLike = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
         final boolean useVBO = !isGuiLike;
 
         Minecraft mc2 = Minecraft.getInstance();
@@ -767,7 +832,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 && transformType != ItemDisplayContext.FIRST_PERSON_RIGHT_HAND) {
             applyStaticScales();
         }
-        final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
         final int outerStageTok = GpuStageTimer.push(
                 shadowPass ? GpuStageTimer.Stage.SHADOW : GpuStageTimer.Stage.POLY_GUN);
         final boolean prevOuterPushed = this.outerStagePushed;
@@ -804,12 +868,57 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                     }
                 }
             }
+            BedrockPart spinPart = null;
+            float savedSpinX = 0f, savedSpinY = 0f, savedSpinZ = 0f;
+            float savedQx = 0f, savedQy = 0f, savedQz = 0f, savedQw = 1f;
+            boolean savedSpinQuat = false;
+            if (firstPerson) {
+                var spinSpec = com.example.taczmeshloader.gunext.client.GunExtClient.activeSpinSpec(stack);
+                if (spinSpec != null && !spinSpec.spinBone.isEmpty()) {
+                    ModelRendererWrapper sw = this.modelMap.get(spinSpec.spinBone);
+                    if (sw != null && sw.getModelRenderer() != null) {
+                        float deltaRad = com.example.taczmeshloader.gunext.client.GunExtClient.getSpinAngleRad();
+                        if (Math.abs(deltaRad) > 1e-5f) {
+                            spinPart = sw.getModelRenderer();
+                            savedSpinX = spinPart.xRot;
+                            savedSpinY = spinPart.yRot;
+                            savedSpinZ = spinPart.zRot;
+                            if (spinSpec.spinAxisVec != null) {
+                                savedQx = spinPart.additionalQuaternion.x;
+                                savedQy = spinPart.additionalQuaternion.y;
+                                savedQz = spinPart.additionalQuaternion.z;
+                                savedQw = spinPart.additionalQuaternion.w;
+                                savedSpinQuat = true;
+                                spinPart.additionalQuaternion.rotateAxis(
+                                        deltaRad,
+                                        spinSpec.spinAxisVec[0],
+                                        spinSpec.spinAxisVec[1],
+                                        spinSpec.spinAxisVec[2]);
+                            } else if ("x".equals(spinSpec.spinAxis)) {
+                                spinPart.xRot += deltaRad;
+                            } else if ("y".equals(spinSpec.spinAxis)) {
+                                spinPart.yRot += deltaRad;
+                            } else {
+                                spinPart.zRot += deltaRad;
+                            }
+                        }
+                    }
+                }
+            }
             try {
                 super.render(poseStack, stack, transformType, renderType, light, overlay);
                 if (polyPassPending) {
                     renderMeshBeforeStencilClear(poseStack, stack, transformType, light, overlay);
                 }
             } finally {
+                if (spinPart != null) {
+                    if (savedSpinQuat) {
+                        spinPart.additionalQuaternion.set(savedQx, savedQy, savedQz, savedQw);
+                    }
+                    spinPart.xRot = savedSpinX;
+                    spinPart.yRot = savedSpinY;
+                    spinPart.zRot = savedSpinZ;
+                }
                 if (offsetParts != null) {
                     for (int i = 0; i < offsetCount; i++) {
                         BedrockPart part = offsetParts[i];
@@ -1156,6 +1265,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         com.example.taczmeshloader.render.MeshPerf.add(com.example.taczmeshloader.render.MeshPerf.BONE, System.nanoTime() - tBone0);
 
+        // Additive emissive / starflow / linefx overlays never cast shadows — skip completely during Oculus shadow pass.
+        if (inShadow) return;
+
         final boolean skipDistOverlays = com.example.taczmeshloader.render.ExternalGunItemVboRenderer
                 .shouldSkipCostlyOverlays(poseStack, currentRenderContext);
         if (!skipDistOverlays) {
@@ -1285,20 +1397,11 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
             } else if (!emissiveBodyBones.isEmpty()) {
                 boolean useVbo = !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
-                        && !com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack()
-                        && !polyMeshModel.hasSmoothMeshes();
-                if (useVbo) {
-                    float[] savedColor = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
-                    rt.setupRenderState();
-                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(tr, tg, tb, alpha);
-                    try {
-                        polyMeshModel.renderSurfaceSubsetVbo(poseStack, emissiveBodyBones, 15728880);
-                    } finally {
-                        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(
-                                savedColor[0], savedColor[1], savedColor[2], savedColor[3]);
-                        rt.clearRenderState();
-                    }
-                } else {
+                        && !polyMeshModel.forceImmediate
+                        && (!polyMeshModel.hasSmoothMeshes() || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
+                boolean renderedViaVbo = useVbo && polyMeshModel.renderEmissiveSubsetVbo(
+                        poseStack, rt, emissiveBodyBones, tr, tg, tb, alpha);
+                if (!renderedViaVbo) {
                     emissiveTintVc.retarget(bufferSource.getBuffer(rt), tr, tg, tb, alpha);
                     try {
                         polyMeshModel.renderSurfaceSubsetConsumer(poseStack, emissiveBodyBones, emissiveTintVc, 15728880);
@@ -1384,6 +1487,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 && (!polyMeshModel.hasSmoothMeshes() || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack())
                 && !polyMeshModel.hasActiveDissolveThisFrame()
                 && currentInspectFadeAlpha >= 1.0f;
+        final boolean inShadow = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
         for (int i = 0; i < plan.size(); i++) {
             BoneTextureBatchPlan<ResourceLocation>.Group group = plan.group(i);
             ResourceLocation tex = group.texture;
@@ -1392,6 +1496,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             float[] gt = group.tint;
             String mode = (boneTexturePlanModes != null && i < boneTexturePlanModes.length)
                     ? boneTexturePlanModes[i] : "opaque";
+            if (inShadow && glow && !"opaque".equals(mode)) continue;
             final RenderType rt;
             final int useLight;
             final float r, g, b, a;
@@ -1574,8 +1679,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             if (TmlDebug.ENABLED) {
                 MESH_LOG.info("[MeshyLoader] Loaded poly_mesh from: {}", modelLocation);
             }
-            applyGunConfig(com.example.taczmeshloader.tacz.GunConfig.fromGeo(rawJson));
-            parseExtendedMaterialConfig(rawJson);
+            try {
+                applyGunConfig(com.example.taczmeshloader.tacz.GunConfig.fromGeo(rawJson));
+            } catch (Exception cfgErr) {
+                MESH_LOG.error("[MeshyDebug][loadPolyMesh] applyGunConfig failed for {}: {}",
+                        modelLocation, cfgErr.toString(), cfgErr);
+            }
+            try {
+                parseExtendedMaterialConfig(rawJson);
+            } catch (Exception matErr) {
+                MESH_LOG.error("[MeshyDebug][loadPolyMesh] parseExtendedMaterialConfig failed for {}: {}",
+                        modelLocation, matErr.toString(), matErr);
+            }
         } catch (Exception e) {
             MESH_LOG.error("[MeshyDebug][loadPolyMesh] FAILED: location={}", modelLocation, e);
         }
@@ -1919,6 +2034,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private String fxBridgeSkin;
     private String fxBridgeNbtSig;
     private com.tacz.guns.api.client.animation.ObjectAnimationRunner[] fxBridgeRunners;
+    private volatile boolean fxDeferUntilHand = false;
 
     private static boolean fxNbtMatches(GunConfig.FxEmitter emitter, ItemStack stack) {
         if (emitter.nbtKey == null || emitter.nbtKey.isEmpty()) return true;
@@ -1952,23 +2068,35 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 || !java.util.Objects.equals(fxBridgeSkin, skin)
                 || !java.util.Objects.equals(fxBridgeNbtSig, nbtSig)) {
             ArrayList<GunConfig.FxEmitter> selected = new ArrayList<>();
+            boolean hasHeld = false;
             if (!stack.isEmpty() && fxEmitters != null) {
                 for (GunConfig.FxEmitter emitter : fxEmitters) {
                     if (emitter.enabled
                             && (emitter.skins.isEmpty() || emitter.skins.contains(skin))
                             && fxNbtMatches(emitter, stack)) {
                         selected.add(emitter);
+                        if ("held".equals(emitter.trigger)) {
+                            hasHeld = true;
+                        }
                     }
                 }
             }
+            fxDeferUntilHand = hasHeld;
             fxBridgeSource = fxEmitters;
             fxBridgeStack = stack;
             fxBridgeSkin = skin;
             fxBridgeNbtSig = nbtSig;
-            fxBridgeSelected = java.util.Collections.unmodifiableList(selected);
-            if (fxBridgeRunners != null) java.util.Arrays.fill(fxBridgeRunners, null);
+            if (fxBridgeSelected == null || !fxBridgeSelected.equals(selected)) {
+                fxBridgeSelected = java.util.Collections.unmodifiableList(selected);
+                if (fxBridgeRunners != null) java.util.Arrays.fill(fxBridgeRunners, null);
+            }
         }
         return fxBridgeSelected == null ? List.of() : fxBridgeSelected;
+    }
+
+    @Override
+    public boolean deferEmissionUntilHand() {
+        return fxDeferUntilHand;
     }
 
     public void sampleAnimations() {
@@ -2010,7 +2138,11 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     public static void register() {
         com.tacz.guns.api.client.other.GunModelTypeManager.registerModelType(
                 "mesh", TaczPolyMeshGunModel::new);
-        MESH_LOG.info("[TacZMeshLoader] Registered TacZ model type: meshy");
+        com.tacz.guns.api.client.other.GunModelTypeManager.registerModelType(
+                "meshy", TaczPolyMeshGunModel::new);
+        com.tacz.guns.api.client.other.GunModelTypeManager.registerModelType(
+                "poly_mesh", TaczPolyMeshGunModel::new);
+        MESH_LOG.info("[TacZMeshLoader] Registered TacZ model types: mesh, meshy, poly_mesh");
     }
 
     // =========================================================================

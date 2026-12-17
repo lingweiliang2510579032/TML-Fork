@@ -10,6 +10,8 @@ uniform sampler2D FxSceneDepth;
 uniform sampler2D FxHeldDepth;
 uniform mat4 FxToHandClip;
 uniform vec2 FxHandDepthRange;
+uniform float FxHandDepthMin;
+uniform float FxHandDepthMax;
 uniform float FxHeldOcclusion;
 uniform float FxGunOcclusion;
 uniform mat4 ProjMat;
@@ -4736,6 +4738,77 @@ void knifeMaterial314(float sourceDepthUE,float destinationDepthUE,float facing,
  emissive=n46; opacity=(n78).x; distortion=vec2(0.0,0.0);
 }
 
+void sourceMaterial522(float sourceDepthUE, float destinationDepthUE, float facing,
+                       out vec3 emissive, out float opacity, out vec2 distortion) {
+    vec2 e0 = 0.5 / vec2(textureSize(Sampler0, 0));
+    vec2 e1 = 0.5 / vec2(textureSize(Sampler1, 0));
+    float shape = clamp(texture(Sampler0, clamp(localUV, e0, 1.0 - e0)).r, 0.0, 1.0);
+    float maskX = clamp(texture(Sampler1, clamp(localUV, e1, 1.0 - e1)).r, 0.0, 1.0);
+    float vSoft = smoothstep(0.0, 0.16, localUV.y) * smoothstep(1.0, 0.84, localUV.y);
+    float tailSoft = smoothstep(1.0, 0.52, localUV.x) * smoothstep(0.0, 0.05, localUV.x);
+    float envelope = shape * maskX * vSoft * tailSoft;
+
+    float t = FxTime + particleSeed * 7.31;
+    vec2 uvWarp = fract(localUV * vec2(1.0, 1.0) + t * vec2(-0.15, -0.04));
+    float warpH = texture(Sampler3, uvWarp).r - 0.5;
+    vec2 uvCaustic = fract(localUV * vec2(1.15, 0.95)
+            + vec2(warpH * 0.16, warpH * 0.12)
+            + t * vec2(-0.92, 0.28));
+    float caustic = pow(max(texture(Sampler2, uvCaustic).b, 0.0), 1.25);
+
+    vec2 uvNoise = fract(localUV * vec2(1.45, 1.05) + t * vec2(-0.62, 0.10));
+    float noise = texture(Sampler4, uvNoise).r;
+
+    float wisps = caustic * (0.40 + 1.15 * noise);
+    float edgeFade = smoothstep(0.08, 0.44, facing);
+    float energy = envelope * (0.14 + 1.75 * wisps);
+    emissive = sourceColor.rgb * energy;
+    opacity = clamp(sourceColor.a * envelope * (0.24 + 1.45 * wisps) * edgeFade, 0.0, 1.0);
+    distortion = vec2(0.0);
+}
+
+void sourceMaterial523(float sourceDepthUE, float destinationDepthUE, float facing,
+                       out vec3 emissive, out float opacity, out vec2 distortion) {
+    float radial = pow(clamp(localUV.y, 0.0, 1.0), 2.5);
+    float axial = smoothstep(0.0, 0.18, localUV.x) * smoothstep(1.0, 0.72, localUV.x);
+    float envelope = radial * axial;
+
+    float t = FxTime + particleSeed * 5.17;
+    vec2 uvWarp = fract(vec2(localUV.x * 1.1 + t * 0.42, localUV.y));
+    float warp = (texture(Sampler1, uvWarp).r - 0.5) * 0.11;
+    vec2 uvFlow = fract(vec2(localUV.x * 1.45 + t * 1.15 + warp, localUV.y * 0.85 + warp * 0.5));
+    float flow = pow(max(texture(Sampler0, uvFlow).b, 0.0), 1.2);
+    vec2 uvStreak = fract(vec2(localUV.x + t * 1.65, localUV.y));
+    float streak = texture(Sampler2, uvStreak).r;
+
+    float edgeFade = smoothstep(0.06, 0.38, facing);
+    float energy = envelope * (0.24 + 1.05 * flow + 0.50 * streak);
+    emissive = sourceColor.rgb * energy;
+    opacity = clamp(sourceColor.a * energy * edgeFade, 0.0, 1.0);
+    distortion = vec2(0.0);
+}
+
+void sourceMaterial524(float sourceDepthUE, float destinationDepthUE, float facing,
+                       out vec3 emissive, out float opacity, out vec2 distortion) {
+    vec2 e2 = 0.5 / vec2(textureSize(Sampler2, 0));
+    float maskX = clamp(texture(Sampler2, clamp(localUV, e2, 1.0 - e2)).r, 0.0, 1.0);
+    float vCenter = pow(clamp(1.0 - abs(localUV.y - 0.5) * 2.0, 0.0, 1.0), 2.3);
+    float uFade = smoothstep(0.0, 0.14, localUV.x) * smoothstep(1.0, 0.22, localUV.x);
+    float envelope = maskX * vCenter * uFade;
+
+    float t = FxTime + particleSeed * 3.89;
+    vec2 uvFluid = fract(vec2(localUV.x * 1.25 - t * 1.35, localUV.y));
+    float fluid = texture(Sampler0, uvFluid).r;
+    vec2 uvCaustic = fract(vec2(localUV.x * 1.10 - t * 0.85, localUV.y + t * 0.16));
+    float caustic = pow(max(texture(Sampler1, uvCaustic).b, 0.0), 1.2);
+
+    float edgeFade = smoothstep(0.08, 0.42, facing);
+    float energy = envelope * (0.24 + 1.15 * fluid + 0.65 * caustic);
+    emissive = sourceColor.rgb * energy;
+    opacity = clamp(sourceColor.a * envelope * (0.30 + 1.05 * fluid + 0.55 * caustic) * edgeFade, 0.0, 1.0);
+    distortion = vec2(0.0);
+}
+
 void main() {
     float sourceDepthUE = linearDepth(gl_FragCoord.z) / SourceUnit;
     float destinationDepthUE = linearDepth(texture(FxSceneDepth, gl_FragCoord.xy / FxViewport).r) / SourceUnit;
@@ -4852,6 +4925,9 @@ else if (MaterialOperation == 310) knifeMaterial310(sourceDepthUE,destinationDep
 else if (MaterialOperation == 311) knifeMaterial311(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
     if (MaterialOperation == 520) knifeMaterial112(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
     if (MaterialOperation == 521) knifeMaterial203(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
+    if (MaterialOperation == 522) sourceMaterial522(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
+    if (MaterialOperation == 523) sourceMaterial523(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
+    if (MaterialOperation == 524) sourceMaterial524(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
 else if (MaterialOperation == 312) knifeMaterial312(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
 else if (MaterialOperation == 313) knifeMaterial313(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
 else if (MaterialOperation == 314) knifeMaterial314(sourceDepthUE,destinationDepthUE,facing,emissive,opacity,sourceDistortion);
@@ -4867,7 +4943,10 @@ else if (MaterialOperation == 314) knifeMaterial314(sourceDepthUE,destinationDep
                     && ndc.z >= -1.0 && ndc.z <= 1.0) {
                 float particleDepth = mix(FxHandDepthRange.x, FxHandDepthRange.y, ndc.z*0.5+0.5);
                 float surfaceDepth = texture(FxHeldDepth, handUV).r;
-                if (particleDepth > surfaceDepth + 0.000001) opacity *= 1.0-FxHeldOcclusion;
+                if (surfaceDepth >= FxHandDepthMin && surfaceDepth < FxHandDepthMax && particleDepth > surfaceDepth + 0.000015) {
+                    opacity *= 1.0 - FxHeldOcclusion;
+                    if (opacity <= 0.001) discard;
+                }
             }
         }
     }
@@ -4912,7 +4991,7 @@ else if (MaterialOperation == 314) knifeMaterial314(sourceDepthUE,destinationDep
 // FX is drawn after Oculus final composite. Bound fragment RGB before normalized
 // framebuffer source-color clamping, preserving hue and the original alpha.
 // This explicit LDR adaptation is not the UE tone curve.
-    if (MaterialPass == 0 && (MaterialOperation == 520 || MaterialOperation == 521)) {
+    if (MaterialPass == 0 && (MaterialOperation >= 520 && MaterialOperation <= 524)) {
         float reloadAlpha = clamp(opacity, 0.0, 1.0);
         if (reloadAlpha <= 0.0) {
             emissive = vec3(0.0);

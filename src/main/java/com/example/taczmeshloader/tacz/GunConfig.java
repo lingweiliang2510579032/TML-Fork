@@ -31,7 +31,9 @@ import java.util.Map;
  */
 public class GunConfig {
 
-    // ---- mesh path: inspect-hide window ----
+    // ---- mesh path: inspect-hide window & first-person FOV ----
+    public boolean hideFirstPersonArms = false;
+    public float firstPersonFov = 0f;
     public boolean hasInspectHide = false;
     public float inspectHideFrom = -1f;
     public float inspectHideTo = -1f;
@@ -442,6 +444,15 @@ public class GunConfig {
 
     public static GunConfig parse(JsonObject root) {
         GunConfig cfg = new GunConfig();
+        if (root.has("hide_first_person_arms") && root.get("hide_first_person_arms").isJsonPrimitive()) {
+            cfg.hideFirstPersonArms = root.get("hide_first_person_arms").getAsBoolean();
+        }
+        if (root.has("first_person_fov") && root.get("first_person_fov").isJsonPrimitive()) {
+            float fov = root.get("first_person_fov").getAsFloat();
+            if (Float.isFinite(fov) && fov >= 20f && fov <= 90f) {
+                cfg.firstPersonFov = fov;
+            }
+        }
         if (root.has("independent_animation")) cfg.independentAnimation =
                 com.example.taczmeshloader.render.FxIndependentAnimation.parse(root.getAsJsonObject("independent_animation"));
         // mesh path

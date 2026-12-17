@@ -11,6 +11,7 @@ uniform mat4 ProjMat;
 uniform int MaterialOperation;
 out vec4 sourceColor;
 out vec2 texCoord;
+out vec3 vViewPos;
 out vec4 vClipPos;
 out vec3 vViewNormal;
 out float vBevel;
@@ -21,7 +22,9 @@ flat out float frameMix;
 flat out float meshAge;
 flat out float meshSeed;
 void main() {
-    gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
+    vec4 viewPos = ModelViewMat * vec4(Position, 1.0);
+    gl_Position = ProjMat * viewPos;
+    vViewPos = viewPos.xyz;
     vClipPos = gl_Position;
     vec3 vn = mat3(ModelViewMat) * Normal;
     vViewNormal = dot(vn, vn) > 1e-8 ? normalize(vn) : vec3(0.0, 0.0, 1.0);

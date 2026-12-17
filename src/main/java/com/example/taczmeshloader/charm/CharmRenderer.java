@@ -183,6 +183,8 @@ public final class CharmRenderer {
             STATE_CACHE.clear();
         }
         BEDROCK_PARENT_CACHE.clear();
+        BrainlayersCharmCompat.clearCaches();
+        BrainlayersBeadClient.clearCaches();
         anchorSet = false;
     }
 
@@ -201,8 +203,12 @@ public final class CharmRenderer {
             int overlay
     ) {
         String rawCharmId = WeaponCharmItem.rawGunCharmId(gunStack);
+        BrainlayersCharmCompat.BeadGrid externalGrid = null;
         if (rawCharmId == null) {
-            return;
+            externalGrid = resolveExternalBeadGrid(gunStack);
+            if (externalGrid == null) {
+                return;
+            }
         }
         if (gunPolyModel == null || poseStack == null || buffers == null || ctx == ItemDisplayContext.GUI) {
             return;
@@ -211,11 +217,12 @@ public final class CharmRenderer {
             return;
         }
 
-        ResourceLocation charmId = ResourceLocation.tryParse(rawCharmId);
-        CharmDefinition def = CharmCatalog.get(charmId);
-        if (def == null) {
+        ResourceLocation charmId = rawCharmId != null ? ResourceLocation.tryParse(rawCharmId) : BrainlayersCharmCompat.SENTINEL_CHARM_ID;
+        CharmDefinition def = rawCharmId != null ? CharmCatalog.get(charmId) : null;
+        if (rawCharmId != null && def == null) {
             return;
         }
+        String mountType = def != null ? def.mountType() : CharmDefinition.MOUNT_PENDANT;
 
         CharmSocketConfig socketCfg = CharmSocketConfig.forStack(gunStack);
         if (socketCfg != null && socketCfg.isDisabled()) {
@@ -224,14 +231,14 @@ public final class CharmRenderer {
 
         List<String> availableBones = gunPolyModel.getAllBoneNames();
         Map<String, String> parentMap = gunPolyModel.getBoneParentMap();
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.reportAvailableBones(gunPolyModel, availableBones, parentMap);
         }
 
         String activeSkinId = readActiveSkinId(gunStack);
-        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, def.mountType());
+        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, mountType);
         CharmSocketConfig.ResolvedSocket sock = CharmSocketConfig.resolveEffectiveSocket(
-                socketCfg, availableBones, parentMap, activeSkinId, def.mountType(), effectiveTransform);
+                socketCfg, availableBones, parentMap, activeSkinId, mountType, effectiveTransform);
         if (sock == null) {
             return;
         }
@@ -243,11 +250,15 @@ public final class CharmRenderer {
             return;
         }
 
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.setActiveResolvedBone(sock.bone());
         }
 
-        renderCharmCore(gunModel, gunStack, def, charmId, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        if (def != null) {
+            renderCharmCore(gunModel, gunStack, def, charmId, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        } else if (externalGrid != null) {
+            renderExternalBeadCore(gunStack, externalGrid, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        }
     }
 
     /**
@@ -263,8 +274,12 @@ public final class CharmRenderer {
             int overlay
     ) {
         String rawCharmId = WeaponCharmItem.rawGunCharmId(gunStack);
+        BrainlayersCharmCompat.BeadGrid externalGrid = null;
         if (rawCharmId == null) {
-            return;
+            externalGrid = resolveExternalBeadGrid(gunStack);
+            if (externalGrid == null) {
+                return;
+            }
         }
         if (gunModel == null || gunPoseStack == null || ctx == ItemDisplayContext.GUI) {
             return;
@@ -280,11 +295,12 @@ public final class CharmRenderer {
             return;
         }
 
-        ResourceLocation charmId = ResourceLocation.tryParse(rawCharmId);
-        CharmDefinition def = CharmCatalog.get(charmId);
-        if (def == null) {
+        ResourceLocation charmId = rawCharmId != null ? ResourceLocation.tryParse(rawCharmId) : BrainlayersCharmCompat.SENTINEL_CHARM_ID;
+        CharmDefinition def = rawCharmId != null ? CharmCatalog.get(charmId) : null;
+        if (rawCharmId != null && def == null) {
             return;
         }
+        String mountType = def != null ? def.mountType() : CharmDefinition.MOUNT_PENDANT;
 
         CharmSocketConfig socketCfg = CharmSocketConfig.forStack(gunStack);
         if (socketCfg != null && socketCfg.isDisabled()) {
@@ -293,14 +309,14 @@ public final class CharmRenderer {
 
         Set<String> availableBones = gunModel.getIndexBones().keySet();
         Map<String, String> parentMap = getBedrockParentMap(gunModel);
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.reportAvailableBones(gunModel, availableBones, parentMap);
         }
 
         String activeSkinId = readActiveSkinId(gunStack);
-        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, def.mountType());
+        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, mountType);
         CharmSocketConfig.ResolvedSocket sock = CharmSocketConfig.resolveEffectiveSocket(
-                socketCfg, availableBones, parentMap, activeSkinId, def.mountType(), effectiveTransform);
+                socketCfg, availableBones, parentMap, activeSkinId, mountType, effectiveTransform);
         if (sock == null) {
             return;
         }
@@ -331,11 +347,15 @@ public final class CharmRenderer {
             chain.clear();
         }
 
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.setActiveResolvedBone(sock.bone());
         }
 
-        renderCharmCore(null, gunStack, def, charmId, sock, effectiveTransform, socketMat, bufSrc, ctx, light, overlay, scratch);
+        if (def != null) {
+            renderCharmCore(null, gunStack, def, charmId, sock, effectiveTransform, socketMat, bufSrc, ctx, light, overlay, scratch);
+        } else if (externalGrid != null) {
+            renderExternalBeadCore(gunStack, externalGrid, sock, effectiveTransform, socketMat, bufSrc, ctx, light, overlay, scratch);
+        }
     }
 
     /**
@@ -353,8 +373,12 @@ public final class CharmRenderer {
             int overlay
     ) {
         String rawCharmId = WeaponCharmItem.rawGunCharmId(gunStack);
+        BrainlayersCharmCompat.BeadGrid externalGrid = null;
         if (rawCharmId == null) {
-            return;
+            externalGrid = resolveExternalBeadGrid(gunStack);
+            if (externalGrid == null) {
+                return;
+            }
         }
         if (skinModel == null || poseStack == null || buffers == null || ctx == ItemDisplayContext.GUI) {
             return;
@@ -362,23 +386,24 @@ public final class CharmRenderer {
         if (com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow() || isOutOfThirdPersonLod(poseStack, ctx)) {
             return;
         }
-        ResourceLocation charmId = ResourceLocation.tryParse(rawCharmId);
-        CharmDefinition def = CharmCatalog.get(charmId);
-        if (def == null) {
+        ResourceLocation charmId = rawCharmId != null ? ResourceLocation.tryParse(rawCharmId) : BrainlayersCharmCompat.SENTINEL_CHARM_ID;
+        CharmDefinition def = rawCharmId != null ? CharmCatalog.get(charmId) : null;
+        if (rawCharmId != null && def == null) {
             return;
         }
+        String mountType = def != null ? def.mountType() : CharmDefinition.MOUNT_PENDANT;
         CharmSocketConfig socketCfg = CharmSocketConfig.forStack(gunStack);
         if (socketCfg != null && socketCfg.isDisabled()) {
             return;
         }
         List<String> availableBones = skinModel.getBoneNames();
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.reportAvailableBones(skinModel, availableBones);
         }
         String activeSkinId = readActiveSkinId(gunStack);
-        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, def.mountType());
+        CharmTransform effectiveTransform = CharmEditorSession.effectiveTransformForRender(gunStack, mountType);
         CharmSocketConfig.ResolvedSocket sock = CharmSocketConfig.resolveEffectiveSocket(
-                socketCfg, availableBones, activeSkinId, def.mountType(), effectiveTransform);
+                socketCfg, availableBones, activeSkinId, mountType, effectiveTransform);
         if (sock == null) {
             return;
         }
@@ -389,10 +414,14 @@ public final class CharmRenderer {
         }
         Matrix4f socketMat = scratch.socketMat;
         poseStack.last().pose().mul(boneLocal, socketMat);
-        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+        if (CharmEditorSession.isActive() && ctx.firstPerson() && CharmEditorSession.isEditingGun(gunStack, mountType)) {
             CharmEditorSession.setActiveResolvedBone(sock.bone());
         }
-        renderCharmCore(gunModel, gunStack, def, charmId, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        if (def != null) {
+            renderCharmCore(gunModel, gunStack, def, charmId, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        } else if (externalGrid != null) {
+            renderExternalBeadCore(gunStack, externalGrid, sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+        }
     }
 
     /**
@@ -419,6 +448,169 @@ public final class CharmRenderer {
         }
         RenderScratch scratch = SCRATCH.get();
         renderCharmCore(gunModel, gunStack, def, def.id(), sock, effectiveTransform, socketMat, buffers, ctx, light, overlay, scratch);
+    }
+
+    @Nullable
+    private static BrainlayersCharmCompat.BeadGrid resolveExternalBeadGrid(ItemStack gunStack) {
+        return BrainlayersCharmCompat.resolveEquippedBeadGridCached(gunStack);
+    }
+
+    private static void renderExternalBeadCore(
+            ItemStack gunStack,
+            BrainlayersCharmCompat.BeadGrid grid,
+            CharmSocketConfig.ResolvedSocket sock,
+            @Nullable CharmTransform effectiveTransform,
+            Matrix4f socketMat,
+            MultiBufferSource.BufferSource buffers,
+            ItemDisplayContext ctx,
+            int light,
+            int overlay,
+            RenderScratch scratch
+    ) {
+        Minecraft mc = Minecraft.getInstance();
+        boolean hideInAds = effectiveTransform != null && effectiveTransform.hideInAds();
+        if (hideInAds && ctx.firstPerson() && !CharmEditorSession.isActive() && mc.player != null) {
+            try {
+                float aiming = IClientPlayerGunOperator.fromLocalPlayer(mc.player)
+                        .getClientAimingProgress(mc.getFrameTime());
+                if (aiming > ADS_HIDE_THRESHOLD) {
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        int stageTok = com.example.taczmeshloader.render.GpuStageTimer.push(
+                com.example.taczmeshloader.render.GpuStageTimer.Stage.CHARM);
+        try {
+            PoseStack charmPose = scratch.charmPose;
+            resetPoseStackToIdentity(charmPose);
+            applySocketTransform(charmPose, socketMat, sock, 1.0f, scratch);
+
+            boolean showGizmo = CharmEditorSession.isActive()
+                    && CharmEditorSession.isShowGizmo()
+                    && ctx.firstPerson()
+                    && CharmEditorSession.isEditingGun(gunStack, CharmDefinition.MOUNT_PENDANT);
+            if (showGizmo) {
+                renderEditorGizmo(socketMat, sock, buffers, scratch);
+            }
+
+            long nowNs = System.nanoTime();
+            LivingEntity matchedEntity = resolveEntityForContext(mc, ctx, gunStack, socketMat);
+            int entityId = resolveEntityKey(matchedEntity, ctx, gunStack);
+            StateEntry entry = getOrCreateStateEntry(
+                    entityId, ctx, gunStack.getItem().hashCode(),
+                    BrainlayersCharmCompat.SENTINEL_CHARM_ID, null, nowNs, scratch);
+
+            byte physMode = effectiveTransform != null ? effectiveTransform.physicsMode() : CharmTransform.PHYS_AUTO;
+            applyBeadPendulum(mc, ctx, charmPose, physMode, entry, nowNs, scratch);
+
+            BrainlayersBeadClient.render(grid, charmPose, buffers, light, overlay);
+        } finally {
+            com.example.taczmeshloader.render.GpuStageTimer.pop(stageTok);
+        }
+    }
+
+    private static void applyBeadPendulum(
+            Minecraft mc,
+            ItemDisplayContext ctx,
+            PoseStack charmPose,
+            byte physMode,
+            StateEntry entry,
+            long nowNs,
+            RenderScratch scratch
+    ) {
+        if (physMode == CharmTransform.PHYS_RIGID || ctx == ItemDisplayContext.GUI) {
+            entry.beadAngleX = 0f;
+            entry.beadAngleZ = 0f;
+            entry.beadVelX = 0f;
+            entry.beadVelZ = 0f;
+            entry.beadHasPrev = false;
+            return;
+        }
+        float dt = entry.beadHasPrev
+                ? Math.min(0.05f, Math.max(0.0001f, (nowNs - entry.lastRenderNs) * 1e-9f))
+                : 0.016f;
+        entry.lastRenderNs = nowNs;
+
+        float stiffness = 42.0f;
+        float damping = 6.5f;
+        float maxDeg = 28.0f;
+        float gain = 14.0f;
+        if (physMode == CharmTransform.PHYS_TIGHT) {
+            stiffness = 78.0f;
+            damping = 9.5f;
+            maxDeg = 14.0f;
+            gain = 8.5f;
+        } else if (physMode == CharmTransform.PHYS_LOOSE) {
+            stiffness = 26.0f;
+            damping = 4.6f;
+            maxDeg = 38.0f;
+            gain = 20.0f;
+        }
+
+        Matrix4f m = scratch.springMat.set(charmPose.last().pose());
+        float curX = m.m30();
+        float curY = m.m31();
+        float curZ = m.m32();
+        if (ctx != ItemDisplayContext.GUI && mc.gameRenderer != null) {
+            Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
+            if (ctx.firstPerson()) {
+                scratch.camRotMat.rotation(mc.gameRenderer.getMainCamera().rotation());
+                scratch.camRotMat.mul(m, m);
+                curX = m.m30();
+                curY = m.m31();
+                curZ = m.m32();
+            }
+            curX += (float) camPos.x;
+            curY += (float) camPos.y;
+            curZ += (float) camPos.z;
+        }
+
+        float accelX = 0f;
+        float accelZ = 0f;
+        if (entry.beadHasPrev) {
+            float dx = curX - entry.beadPrevCamX;
+            float dz = curZ - entry.beadPrevCamZ;
+            if (dx * dx + dz * dz < 4.0f) {
+                accelZ = Math.max(-60f, Math.min(60f, (dx / dt) * gain));
+                accelX = Math.max(-60f, Math.min(60f, -(dz / dt) * gain));
+            } else {
+                entry.beadAngleX = 0f;
+                entry.beadAngleZ = 0f;
+                entry.beadVelX = 0f;
+                entry.beadVelZ = 0f;
+            }
+        }
+        entry.beadPrevCamX = curX;
+        entry.beadPrevCamY = curY;
+        entry.beadPrevCamZ = curZ;
+        entry.beadHasPrev = true;
+
+        long impSeq = CharmEditorSession.getImpulseSeq();
+        if (impSeq != entry.lastImpulseSeq) {
+            entry.lastImpulseSeq = impSeq;
+            entry.beadVelZ += 4.2f;
+            entry.beadVelX += 2.6f;
+        }
+
+        float forceX = -stiffness * entry.beadAngleX - damping * entry.beadVelX + accelX;
+        float forceZ = -stiffness * entry.beadAngleZ - damping * entry.beadVelZ + accelZ;
+        entry.beadVelX += forceX * dt;
+        entry.beadVelZ += forceZ * dt;
+        entry.beadAngleX += entry.beadVelX * dt;
+        entry.beadAngleZ += entry.beadVelZ * dt;
+
+        float maxRad = (float) Math.toRadians(maxDeg);
+        entry.beadAngleX = Math.max(-maxRad, Math.min(maxRad, entry.beadAngleX));
+        entry.beadAngleZ = Math.max(-maxRad, Math.min(maxRad, entry.beadAngleZ));
+
+        if (Math.abs(entry.beadAngleZ) > 1e-4f) {
+            charmPose.mulPose(Axis.ZP.rotation(entry.beadAngleZ));
+        }
+        if (Math.abs(entry.beadAngleX) > 1e-4f) {
+            charmPose.mulPose(Axis.XP.rotation(entry.beadAngleX));
+        }
     }
 
     private static void renderCharmCore(
@@ -1600,7 +1792,7 @@ public final class CharmRenderer {
     }
 
     private static final class StateEntry {
-        final CharmAsset assetRef;
+        @Nullable final CharmAsset assetRef;
         @Nullable SpringBoneChainSolver.ChainConfig activeSpringConfig;
         @Nullable SpringBoneChainSolver.ChainState springState;
         final long createdNs;
@@ -1622,8 +1814,16 @@ public final class CharmRenderer {
         float impulseY = 0f;
         float impulseZ = 0f;
         boolean initialized = false;
+        boolean beadHasPrev = false;
+        float beadPrevCamX = 0f;
+        float beadPrevCamY = 0f;
+        float beadPrevCamZ = 0f;
+        float beadAngleX = 0f;
+        float beadAngleZ = 0f;
+        float beadVelX = 0f;
+        float beadVelZ = 0f;
 
-        StateEntry(CharmAsset assetRef, long nowNs) {
+        StateEntry(@Nullable CharmAsset assetRef, long nowNs) {
             this.assetRef = assetRef;
             this.createdNs = nowNs;
             this.lastRenderNs = nowNs;

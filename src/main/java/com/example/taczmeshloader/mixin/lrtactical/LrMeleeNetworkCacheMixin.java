@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin.lrtactical;
 
+import com.example.taczmeshloader.lrtactical.MeleeLifestealRegistry;
 import com.example.taczmeshloader.lrtactical.MeleeModeRegistry;
 import com.example.taczmeshloader.lrtactical.MeleeSkillRegistry;
 import net.minecraft.resources.ResourceLocation;
@@ -22,5 +23,6 @@ public abstract class LrMeleeNetworkCacheMixin {
     private void tml$clearMeleeModesOnSync(Map<ResourceLocation, String> raw, CallbackInfo ci) {
         MeleeModeRegistry.clear();
         MeleeSkillRegistry.clear();
+        MeleeLifestealRegistry.clear();
     }
 }

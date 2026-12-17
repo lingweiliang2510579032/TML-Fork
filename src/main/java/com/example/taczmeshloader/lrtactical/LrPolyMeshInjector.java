@@ -1,6 +1,6 @@
 package com.example.taczmeshloader.lrtactical;
 
-import com.example.taczmeshloader.client.TmlTextureQuality;
+import com.example.taczmeshloader.client.TmlPackOwnership;
 import com.example.taczmeshloader.core.PolyMesh;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -54,15 +54,16 @@ public final class LrPolyMeshInjector {
             protected Void prepare(ResourceManager resources, ProfilerFiller profiler) {
                 GEO_JSON_CACHE.clear();
                 PolyMesh.clearBakeCache();
+                TmlPackOwnership.ensureDiskScanned();
                 var found = resources.listResources("geo_models", id -> {
                     String path = id.getPath();
                     return path.endsWith(".json")
-                            && (path.startsWith("geo_models/melee/") || path.startsWith("geo_models/throwable/"));
+                            && (path.startsWith("geo_models/melee/") || path.startsWith("geo_models/throwable/"))
+                            && TmlPackOwnership.isOwnedNamespace(id.getNamespace());
                 });
                 List<CompletableFuture<Void>> futures = new ArrayList<>(found.size());
                 for (var entry : found.entrySet()) {
                     ResourceLocation id = entry.getKey();
-                    TmlTextureQuality.registerNamespace(id.getNamespace());
                     futures.add(CompletableFuture.runAsync(() -> {
                         try (var reader = new InputStreamReader(entry.getValue().open(), StandardCharsets.UTF_8)) {
                             JsonObject obj = JsonParser.parseReader(reader).getAsJsonObject();
@@ -116,7 +117,6 @@ public final class LrPolyMeshInjector {
     }
 
     public static JsonObject getOrParseGeoJson(ResourceLocation geoPath, ResourceManager resources) throws IOException {
-        TmlTextureQuality.registerNamespace(geoPath.getNamespace());
         JsonObject cached = GEO_JSON_CACHE.get(geoPath);
         if (cached != null) return cached;
         var resource = resources.getResource(geoPath).orElseThrow();
@@ -152,8 +152,8 @@ public final class LrPolyMeshInjector {
                 "geo_models/" + modelLocation.getPath() + ".json"
         );
 
-        if (Minecraft.getInstance().getResourceManager().getResource(geoPath).isEmpty()) {
-            return; // geo.json がなければ通常の CustomBedrockModel をそのまま使う
+        if (!com.example.taczmeshloader.tacz.GeoMeshProbe.containsPolyMesh(geoPath)) {
+            return; // geo.json が存在しない、または poly_mesh を含まない場合は通常の CustomBedrockModel を使う
         }
 
         BedrockModelPOJO modelPOJO = ClientAssetsManager.INSTANCE.getBedrockModelPOJO(modelLocation);
@@ -167,11 +167,9 @@ public final class LrPolyMeshInjector {
                 : new ResourceLocation(rawTexLocation.getNamespace(),
                                        "textures/" + rawTexLocation.getPath() + ".png");
 
-        if (texture != null) TmlTextureQuality.registerNamespace(texture.getNamespace());
-        TmlTextureQuality.registerNamespace(geoPath.getNamespace());
-
         LrPolyMeshModel polyModel = new LrPolyMeshModel(modelPOJO, version);
         polyModel.loadPolyMesh(geoPath, texture);
+        if (!polyModel.hasPolyMesh()) return;
 
         // リフレクションで DisplayInstance の private model フィールドを上書き
         try {

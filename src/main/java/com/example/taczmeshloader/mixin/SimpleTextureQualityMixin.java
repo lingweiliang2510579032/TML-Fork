@@ -2,6 +2,7 @@ package com.example.taczmeshloader.mixin;
 
 import com.example.taczmeshloader.client.TmlAsyncTexturePreloader;
 import com.example.taczmeshloader.client.TmlNativeImageIO;
+import com.example.taczmeshloader.client.TmlPackOwnership;
 import com.example.taczmeshloader.client.TmlTextureQuality;
 import com.example.taczmeshloader.nzmrender.material.NativeMaterialShaders;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -39,6 +40,9 @@ public abstract class SimpleTextureQualityMixin {
 
     @Inject(method = "load", at = @At("HEAD"), cancellable = true)
     private void taczmeshloader$servePredecoded(ResourceManager resourceManager, CallbackInfo ci) {
+        if (((Object) this).getClass() != SimpleTexture.class || !TmlPackOwnership.isOwnedTexture(this.location)) {
+            return;
+        }
         TmlAsyncTexturePreloader.DecodedImage preloaded = TmlAsyncTexturePreloader.pollDecoded(this.location);
         if (preloaded != null) {
             TextureMetadataSection meta = preloaded.metadata();
@@ -85,12 +89,18 @@ public abstract class SimpleTextureQualityMixin {
 
     @ModifyVariable(method = "doLoad", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private NativeImage taczmeshloader$applyQualityScale(NativeImage raw) {
-        if (!TmlTextureQuality.shouldScale(this.location)) return raw;
+        if (((Object) this).getClass() != SimpleTexture.class
+                || !TmlPackOwnership.isOwnedTexture(this.location)
+                || !TmlTextureQuality.shouldScale(this.location)) {
+            return raw;
+        }
         return TmlTextureQuality.scaleIfNeeded(this.location, raw);
     }
 
     @Inject(method = "doLoad", at = @At("RETURN"))
     private void taczmeshloader$invalidateNativeSamplerCache(NativeImage image, boolean blur, boolean clamp, CallbackInfo ci) {
-        NativeMaterialShaders.invalidateTextureParamCache();
+        if (TmlPackOwnership.isOwnedTexture(this.location)) {
+            NativeMaterialShaders.invalidateTextureParamCache();
+        }
     }
 }

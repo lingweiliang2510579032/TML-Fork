@@ -94,26 +94,37 @@ public class TaczPolyMeshAmmoModel extends BedrockAmmoModel {
                        float red, float green, float blue, float alpha,
                        MultiBufferSource bufferSource) {
         if (ExternalGunItemVboRenderer.shouldCullWorldDisplay(poseStack, transformType, 1.25f)) return;
-        if (SUPER_RENDER_10 != null) {
-            try {
-                SUPER_RENDER_10.invokeExact(this, poseStack, transformType, renderType,
-                        light, overlay, red, green, blue, alpha, bufferSource);
-            } catch (RuntimeException | Error e) {
-                throw e;
-            } catch (Throwable t) {
-                throw new RuntimeException(t);
+        final boolean shouldRestoreAcceleration = polyMeshModel != null
+                && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+        if (shouldRestoreAcceleration) {
+            com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+        }
+        try {
+            if (SUPER_RENDER_10 != null) {
+                try {
+                    SUPER_RENDER_10.invokeExact(this, poseStack, transformType, renderType,
+                            light, overlay, red, green, blue, alpha, bufferSource);
+                } catch (RuntimeException | Error e) {
+                    throw e;
+                } catch (Throwable t) {
+                    throw new RuntimeException(t);
+                }
+            } else {
+                IN_SUPER_9.set(Boolean.TRUE);
+                try {
+                    super.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha);
+                } finally {
+                    IN_SUPER_9.set(Boolean.FALSE);
+                }
             }
-        } else {
-            IN_SUPER_9.set(Boolean.TRUE);
-            try {
-                super.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha);
-            } finally {
-                IN_SUPER_9.set(Boolean.FALSE);
+
+            // poly_mesh レイヤーを追加描画（TacZ と同じ描画先バッファを使う）
+            renderPolyMeshLayer(poseStack, transformType, light, overlay, bufferSource);
+        } finally {
+            if (shouldRestoreAcceleration) {
+                com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
         }
-
-        // poly_mesh レイヤーを追加描画（TacZ と同じ描画先バッファを使う）
-        renderPolyMeshLayer(poseStack, transformType, light, overlay, bufferSource);
     }
 
     private void renderPolyMeshLayer(PoseStack poseStack, ItemDisplayContext transformType, int light, int overlay,

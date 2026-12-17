@@ -83,11 +83,7 @@ public final class GeoMeshProbe {
             Optional<Resource> resource = rm.getResource(geoPath);
             if (resource.isEmpty()) return false;
             try (InputStream in = resource.get().open()) {
-                boolean found = containsMarker(in, targetMask);
-                if (found) {
-                    com.example.taczmeshloader.client.TmlTextureQuality.registerNamespace(geoPath.getNamespace());
-                }
-                return found;
+                return containsMarker(in, targetMask);
             }
         } catch (Exception e) {
             return false;
@@ -188,7 +184,7 @@ public final class GeoMeshProbe {
             parsed = JsonParser.parseReader(br).getAsJsonObject();
         }
         if (parsed != null && (parsed.has("extras") || parsed.has(KEY_NZM_NATIVE) || parsed.has(KEY_RIG))) {
-            com.example.taczmeshloader.client.TmlTextureQuality.registerNamespace(geoPath.getNamespace());
+            com.example.taczmeshloader.client.TmlPackOwnership.registerRuntimeOwnedNamespace(geoPath.getNamespace());
         }
         synchronized (GEO_CACHE) {
             syncResourceManagerLocked(rm);
@@ -221,7 +217,7 @@ public final class GeoMeshProbe {
             parsed = JsonParser.parseReader(br).getAsJsonObject();
         }
         if (parsed != null && (parsed.has("extras") || parsed.has(KEY_NZM_NATIVE) || parsed.has(KEY_RIG))) {
-            com.example.taczmeshloader.client.TmlTextureQuality.registerNamespace(geoPath.getNamespace());
+            com.example.taczmeshloader.client.TmlPackOwnership.registerRuntimeOwnedNamespace(geoPath.getNamespace());
         }
         synchronized (GEO_CACHE) {
             syncResourceManagerLocked(rm);

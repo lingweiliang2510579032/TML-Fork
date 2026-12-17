@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.lrtactical;
 
+import com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer;
 import com.example.taczmeshloader.render.KnifeMarks;
 import me.xjqsh.lrtactical.api.item.IMeleeWeapon;
 import net.minecraft.client.Minecraft;
@@ -43,9 +44,31 @@ public final class LrMeleeSkillClient {
 
     public static void onSkillBurst(MeleeSkillNetwork.SkillBurstS2CPacket pkt) {
         if (pkt == null) return;
+        if ("whirlwind_proj".equalsIgnoreCase(pkt.impactStyle)) {
+            GunExtWorldVfxRenderer.addWhirlwind(
+                    pkt.x, pkt.y, pkt.z,
+                    pkt.surfX, pkt.surfY, pkt.surfZ,
+                    pkt.radius,
+                    pkt.r1, pkt.g1, pkt.b1,
+                    pkt.r2, pkt.g2, pkt.b2,
+                    pkt.durationTicks
+            );
+            return;
+        }
+        if ("radial_ring".equalsIgnoreCase(pkt.impactStyle) && pkt.surfaceFace < 0) {
+            GunExtWorldVfxRenderer.addExplosionBurst(
+                    pkt.x, pkt.y, pkt.z,
+                    pkt.radius,
+                    pkt.r1, pkt.g1, pkt.b1
+            );
+            return;
+        }
         MeleeSkillRegistry.SkillSpec spec = MeleeSkillRegistry.get(pkt.weaponId);
-        ResourceLocation burstTex = spec != null ? spec.vfx.burstTexture : null;
-        ResourceLocation lightTex = spec != null ? spec.vfx.lightningTexture : null;
+        MeleeSkillRegistry.WhirlwindSpec wSpec = spec == null ? MeleeSkillRegistry.getWhirlwind(pkt.weaponId) : null;
+        ResourceLocation burstTex = spec != null ? spec.vfx.burstTexture
+                : (wSpec != null ? wSpec.burstTexture : null);
+        ResourceLocation lightTex = spec != null ? spec.vfx.lightningTexture
+                : (wSpec != null ? wSpec.lightningTexture : null);
 
         MeleeSkillVfxRenderer.spawnBurst(
                 pkt.x, pkt.y, pkt.z,
@@ -67,7 +90,8 @@ public final class LrMeleeSkillClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player != null && mc.level != null && player.getId() != pkt.entityId
-                && spec != null && spec.sound != null) {
+                && spec != null && spec.sound != null
+                && !"whirlwind_proj".equalsIgnoreCase(pkt.impactStyle)) {
             mc.level.playLocalSound(pkt.x, pkt.y, pkt.z,
                     SoundEvent.createVariableRangeEvent(spec.sound), SoundSource.PLAYERS,
                     1.25f, 1.0f, false);
