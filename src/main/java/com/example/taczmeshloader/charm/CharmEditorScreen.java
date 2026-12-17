@@ -272,12 +272,19 @@ public final class CharmEditorScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        CharmUiStyle.drawPanel(g, panelLeft, panelTop, PANEL_WIDTH, panelBottom - panelTop);
+        int footRuleY = Math.max(panelTop + 206, panelBottom - 25);
+        g.fill(panelLeft + 6, footRuleY, panelLeft + PANEL_WIDTH - 6, footRuleY + 1, 0x2AF3EFE0);
+    }
+
+    @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         if (boneSelectBtn != null) {
             boneSelectBtn.setMessage(boneLabel());
         }
 
-        CharmUiStyle.drawPanel(g, panelLeft, panelTop, PANEL_WIDTH, panelBottom - panelTop);
+        super.render(g, mouseX, mouseY, partialTick);
 
         CharmDefinition def = CharmCatalog.get(CharmEditorSession.getCharmId());
         Component header;
@@ -300,9 +307,6 @@ public final class CharmEditorScreen extends Screen {
         CharmUiStyle.drawSectionLabel(g, this.font, panelLeft + 6, boneSectionY, PANEL_WIDTH - 12,
                 Component.translatable("taczmeshloader.charm_editor.bone_label"));
 
-        int footRuleY = Math.max(panelTop + 206, panelBottom - 25);
-        g.fill(panelLeft + 6, footRuleY, panelLeft + PANEL_WIDTH - 6, footRuleY + 1, 0x2AF3EFE0);
-
         Component hint = Component.translatable("taczmeshloader.charm_editor.viewport_hint");
         int hw = this.font.width(hint);
         g.fill(6, 6, 14 + hw, 20, CharmUiStyle.BG_CARD);
@@ -313,8 +317,6 @@ public final class CharmEditorScreen extends Screen {
             int toastW = Math.min(panelLeft - 14, Math.max(120, this.font.width(statusBanner) + 16));
             CharmUiStyle.drawStatusToast(g, this.font, 6, 23, toastW, statusBanner);
         }
-
-        super.render(g, mouseX, mouseY, partialTick);
     }
 
     @Override

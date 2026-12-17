@@ -290,15 +290,23 @@ public final class CharmPickerScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, this.width, this.height, CharmUiStyle.BG_SCRIM);
         CharmUiStyle.drawPanel(g, panelLeft, panelTop, panelWidth, panelHeight);
+        CharmUiStyle.drawSearchFieldFrame(g, searchFrameX, searchFrameY, searchFrameW, 16, searchBox != null && searchBox.isFocused());
+        int footerRuleY = panelTop + panelHeight - 27;
+        g.fill(panelLeft + 8, footerRuleY, panelLeft + panelWidth - 8, footerRuleY + 1, 0x2AF3EFE0);
+    }
 
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         ItemStack gun = mc.player != null ? mc.player.getInventory().getItem(gunSlot) : ItemStack.EMPTY;
         ResourceLocation equippedId = WeaponCharmItem.gunCharmId(gun);
         ItemStack equippedExternal = BrainlayersCharmCompat.readGunCharmItem(gun);
         updateFooterState(equippedId, !equippedExternal.isEmpty());
+
+        super.render(g, mouseX, mouseY, partialTick);
 
         Component eqRight = null;
         if (!equippedExternal.isEmpty()) {
@@ -311,7 +319,6 @@ public final class CharmPickerScreen extends Screen {
             eqRight = Component.translatable("taczmeshloader.charm_picker.equipped", eqName);
         }
         CharmUiStyle.drawHeaderBar(g, this.font, panelLeft, panelTop, panelWidth, this.title, eqRight);
-        CharmUiStyle.drawSearchFieldFrame(g, searchFrameX, searchFrameY, searchFrameW, 16, searchBox != null && searchBox.isFocused());
 
         int perPage = Math.max(1, cols * rows);
         int maxPage = maxPage();
@@ -385,13 +392,8 @@ public final class CharmPickerScreen extends Screen {
             }
         }
 
-        int footerRuleY = panelTop + panelHeight - 27;
-        g.fill(panelLeft + 8, footerRuleY, panelLeft + panelWidth - 8, footerRuleY + 1, 0x2AF3EFE0);
-
         String pageStr = (page + 1) + " / " + (maxPage + 1) + "  (" + filtered.size() + ")";
         g.drawString(this.font, pageStr, panelLeft + 62, panelTop + panelHeight - 38, CharmUiStyle.TEXT_MUTED, false);
-
-        super.render(g, mouseX, mouseY, partialTick);
 
         if (hoveredEntry != null) {
             renderEntryTooltip(g, hoveredEntry, mouseX, mouseY, mc);
