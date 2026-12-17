@@ -34,7 +34,7 @@ import java.util.Set;
  * }</pre>
  */
 @OnlyIn(Dist.CLIENT)
-@net.neoforged.fml.common.EventBusSubscriber(value = Dist.CLIENT)
+@net.neoforged.fml.common.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public class MeshyBatchFlushHandler {
 
     /**

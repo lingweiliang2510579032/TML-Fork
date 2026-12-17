@@ -27,7 +27,7 @@ import java.util.List;
  * （{@code PolyMeshModel.getFxCapturedPose}），因此与画面上看到的枪口严格同点。</p>
  */
 @OnlyIn(Dist.CLIENT)
-@EventBusSubscriber(value = Dist.CLIENT)
+@EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class ShotFxHandler {
 
     private ShotFxHandler() {}

@@ -10,8 +10,8 @@
   "fragment": "taczmeshloader:killfx_summon",
   "attributes": [
     "Position",
-    "Color",
-    "UV0"
+    "UV0",
+    "Color"
   ],
   "samplers": [
     {

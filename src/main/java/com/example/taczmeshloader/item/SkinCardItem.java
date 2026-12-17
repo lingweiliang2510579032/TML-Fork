@@ -267,7 +267,7 @@ public class SkinCardItem extends Item {
             byte[] bytes = CharmCatalog.readTaczAssetBytes(loc);
             if (bytes != null) {
                 try {
-                    NativeImage img = NativeImage.read(new ByteArrayInputStream(bytes));
+                    NativeImage img = com.example.taczmeshloader.client.TmlNativeImageIO.read(new ByteArrayInputStream(bytes));
                     ResourceLocation dynId = ResourceLocation.tryBuild(TacZMeshLoaderMod.MOD_ID, dynPath);
                     if (dynId != null) {
                         mc.getTextureManager().register(dynId, new DynamicTexture(img));
@@ -289,14 +289,14 @@ public class SkinCardItem extends Item {
                     var res = mc.getResourceManager().getResource(slotLoc);
                     if (res.isPresent()) {
                         try (InputStream is = res.get().open()) {
-                            src = NativeImage.read(is);
+                            src = com.example.taczmeshloader.client.TmlNativeImageIO.read(is);
                         }
                     }
                 }
                 if (src == null) {
                     byte[] bytes = CharmCatalog.readTaczAssetBytes(slotLoc);
                     if (bytes != null) {
-                        src = NativeImage.read(new ByteArrayInputStream(bytes));
+                        src = com.example.taczmeshloader.client.TmlNativeImageIO.read(new ByteArrayInputStream(bytes));
                     }
                 }
                 if (src == null) return null;

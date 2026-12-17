@@ -274,7 +274,6 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
 
     static void applyView(PoseStack stack, Matrix4f matrix, Matrix3f normalScratch) {
         stack.mulPose(matrix);
-        stack.last().normal().mul(matrix.normal(normalScratch));
     }
 
     public void loadNative(ResourceLocation modelId) {

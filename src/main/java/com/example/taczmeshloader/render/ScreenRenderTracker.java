@@ -26,7 +26,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
  * 影響しない。
  */
 @OnlyIn(Dist.CLIENT)
-@net.neoforged.fml.common.EventBusSubscriber(value = Dist.CLIENT)
+@net.neoforged.fml.common.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class ScreenRenderTracker {
 
     private static volatile boolean renderingScreen = false;

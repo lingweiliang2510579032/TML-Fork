@@ -33,7 +33,7 @@ import java.util.WeakHashMap;
  * {@code NeoForge.EVENT_BUS.register(ShaderStateTracker.class);} を呼ぶこと。
  */
 @OnlyIn(Dist.CLIENT)
-@net.neoforged.fml.common.EventBusSubscriber(value = Dist.CLIENT)
+@net.neoforged.fml.common.EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class ShaderStateTracker {
 
     /** Iris がロードされていない場合はトラッキング不要 */

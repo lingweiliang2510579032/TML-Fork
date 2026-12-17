@@ -7,6 +7,7 @@
   "mixins": [
     "UniversalPackConverterMixin",
     "LegacyItemStackUpgraderMixin",
+    "BlockDataMixin",
     "bow.ChargeAmmoBoxMixin",
     "bow.ChargeAmmoItemMixin",
     "bow.ChargeBulletAccessor",
@@ -28,6 +29,7 @@
     "ClientAmmoIndexMixin",
     "ClientAttachmentIndexMixin",
     "ClientBlockIndexMixin",
+    "SimpleTextureQualityMixin",
     "GunDisplayInstanceMixin",
     "GunSlotSkinMixin",
     "BedrockAttachmentModelMixin",

@@ -2,9 +2,9 @@ package com.example.taczmeshloader.nzmrender;
 
 import com.example.taczmeshloader.client.RenderedHand;
 import com.example.taczmeshloader.render.BloomPostProcessor;
+import com.example.taczmeshloader.render.FxSourceShader;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
-import net.minecraft.client.renderer.GameRenderer;
 import org.joml.Matrix4fStack;
 import com.example.taczmeshloader.render.GpuStageTimer;
 import com.example.taczmeshloader.render.OculusStateGuard;
@@ -365,7 +365,7 @@ public final class NativeLatePass {
     }
 
     private static void replayHandDepthPrepass(Matrix4fStack modelView, NativeGlState saved) {
-        ShaderInstance depthShader = GameRenderer.getRendertypeEntityCutoutNoCullShader();
+        ShaderInstance depthShader = FxSourceShader.get(false, FxSourceShader.HAND_DEPTH_PREPASS, 1f, 1f, false);
         if (depthShader == null) return;
         VertexBuffer vbo = DefaultVertexFormat.NEW_ENTITY.getImmediateDrawVertexBuffer();
         if (vbo.isInvalid()) return;
@@ -387,7 +387,7 @@ public final class NativeLatePass {
                 int quadFloats = (bucket.size / 24) * 24;
                 if (quadFloats == 0) continue;
                 RenderSystem.setShaderTexture(0, entry.getKey());
-                ShaderInstance applied = GameRenderer.getRendertypeEntityCutoutNoCullShader();
+                ShaderInstance applied = FxSourceShader.get(false, FxSourceShader.HAND_DEPTH_PREPASS, 1f, 1f, false);
                 if (applied == null) continue;
                 beginNative(VertexFormat.Mode.QUADS, DefaultVertexFormat.NEW_ENTITY);
                 float[] d = bucket.data;

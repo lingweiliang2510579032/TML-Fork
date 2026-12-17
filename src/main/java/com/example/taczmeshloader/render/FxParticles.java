@@ -39,7 +39,7 @@ import java.util.Map;
  * Hermite 样条曲线、物理阻力/引力点/继承速度、深度淡出、RenderType 批排序及离屏泛光供给。
  */
 @OnlyIn(Dist.CLIENT)
-@EventBusSubscriber(value = Dist.CLIENT)
+@EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class FxParticles {
 
     private FxParticles() {}

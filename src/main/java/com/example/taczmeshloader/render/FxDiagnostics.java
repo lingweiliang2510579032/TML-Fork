@@ -18,7 +18,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 /** Session-only A/B controls; never saves Forge config or game options. */
-@EventBusSubscriber(value = Dist.CLIENT)
+@EventBusSubscriber(modid = "taczmeshloader", value = Dist.CLIENT)
 public final class FxDiagnostics {
     private FxDiagnostics() {}
     private static boolean particles = true;
