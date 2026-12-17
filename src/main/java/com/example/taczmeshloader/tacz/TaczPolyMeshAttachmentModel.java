@@ -50,9 +50,16 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     private final Set<String> ocularRingPolyMeshBoneNames = new HashSet<>();
     private final Set<String> divisionPolyMeshBoneNames = new HashSet<>();
 
-    // Skin & lighting extras (matches TaczPolyMeshGunModel & 1.20.1 attachment contract)
+    public record StarflowCfg(ResourceLocation texture, float speedU, float speedV, float alpha, float adsAlpha,
+                              float r, float g, float b) {}
+
+    // Skin, lighting, ADS & starflow extras (matches TaczPolyMeshGunModel & 1.20.1 attachment contract)
     public record AttachmentExtras(@Nullable String skinNbtKey, Map<String, ResourceLocation> skinTextures,
-                                   int lightSkyCap, int lightBlockCap, float lightSkyKeep, float lightBlockKeep) {}
+                                   int lightSkyCap, int lightBlockCap, float lightSkyKeep, float lightBlockKeep,
+                                   String adsSoundOpen, String adsSoundClose, boolean adsBodyVisible,
+                                   boolean adsStarflow, @Nullable StarflowCfg defaultStarflow,
+                                   Map<String, StarflowCfg> skinStarflow, Set<String> skinNoStarflow,
+                                   Set<String> skinAdsStarflow) {}
 
     private final Map<String, ResourceLocation> skinTextures = new java.util.LinkedHashMap<>();
     @Nullable private String skinNbtKey = null;
@@ -60,6 +67,16 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     private int lightBlockCap = -1;
     private float lightSkyKeep = 0f;
     private float lightBlockKeep = 0f;
+    private String adsSoundOpen = "";
+    private String adsSoundClose = "";
+    private boolean adsBodyVisible = false;
+    private boolean adsStarflow = false;
+    @Nullable private StarflowCfg defaultStarflow = null;
+    private final Map<String, StarflowCfg> skinStarflow = new java.util.LinkedHashMap<>();
+    private final Set<String> skinNoStarflow = new HashSet<>();
+    private final Set<String> skinAdsStarflow = new HashSet<>();
+    private boolean lastAdsState = false;
+    private static final Map<String, Boolean> LAST_ADS_BY_KEY = new java.util.HashMap<>();
 
     private record BoneTexGroup(ResourceLocation texture, boolean glow, String blendMode, float alpha,
                                 float speedU, float speedV, float r, float g, float b, Set<String> bones) {}
@@ -85,7 +102,29 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         Map<String, ResourceLocation> skinsMap = new java.util.LinkedHashMap<>();
         int skyCap = -1, blockCap = -1;
         float skyKeep = 0f, blockKeep = 0f;
+        String soundOpen = "", soundClose = "";
+        boolean bodyVisible = false, adsSf = false;
+        StarflowCfg defSf = null;
+        Map<String, StarflowCfg> skSf = new java.util.LinkedHashMap<>();
+        Set<String> skNoSf = new HashSet<>();
+        Set<String> skAdsSf = new HashSet<>();
         if (extras != null) {
+            if (extras.has("ads_body") && extras.get("ads_body").isJsonPrimitive()
+                    && extras.get("ads_body").getAsJsonPrimitive().isString()) {
+                bodyVisible = "show".equalsIgnoreCase(extras.get("ads_body").getAsString());
+            }
+            if (extras.has("ads_starflow") && extras.get("ads_starflow").isJsonPrimitive()
+                    && extras.get("ads_starflow").getAsJsonPrimitive().isBoolean()) {
+                adsSf = extras.get("ads_starflow").getAsBoolean();
+            }
+            if (extras.has("ads_sound") && extras.get("ads_sound").isJsonObject()) {
+                JsonObject as = extras.getAsJsonObject("ads_sound");
+                if (as.has("open") && as.get("open").isJsonPrimitive()) soundOpen = as.get("open").getAsString();
+                if (as.has("close") && as.get("close").isJsonPrimitive()) soundClose = as.get("close").getAsString();
+            }
+            if (extras.has("starflow") && extras.get("starflow").isJsonObject()) {
+                defSf = parseStarflowCfg(extras.getAsJsonObject("starflow"));
+            }
             if (extras.has("skins") && extras.get("skins").isJsonArray()) {
                 String k = extras.has("skin_nbt_key") && extras.get("skin_nbt_key").isJsonPrimitive()
                         ? extras.get("skin_nbt_key").getAsString().trim() : "MeshSkin";
@@ -99,6 +138,22 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                     if (!id.isEmpty() && tex != null) {
                         skinsMap.put(id, tex);
                     }
+                    if (!id.isEmpty()) {
+                        if (so.has("ads_starflow") && so.get("ads_starflow").isJsonPrimitive()
+                                && so.get("ads_starflow").getAsJsonPrimitive().isBoolean()
+                                && so.get("ads_starflow").getAsBoolean()) {
+                            skAdsSf.add(id);
+                        }
+                        if (so.has("starflow")) {
+                            JsonElement sfEl = so.get("starflow");
+                            if (sfEl.isJsonPrimitive() && sfEl.getAsJsonPrimitive().isBoolean() && !sfEl.getAsBoolean()) {
+                                skNoSf.add(id);
+                            } else if (sfEl.isJsonObject()) {
+                                StarflowCfg c = parseStarflowCfg(sfEl.getAsJsonObject());
+                                if (c != null) skSf.put(id, c);
+                            }
+                        }
+                    }
                 }
             }
             if (extras.has("light_limit") && extras.get("light_limit").isJsonObject()) {
@@ -111,7 +166,72 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             }
         }
         return new AttachmentExtras(nbtKey, java.util.Collections.unmodifiableMap(skinsMap),
-                skyCap, blockCap, skyKeep, blockKeep);
+                skyCap, blockCap, skyKeep, blockKeep, soundOpen, soundClose, bodyVisible, adsSf,
+                defSf, java.util.Collections.unmodifiableMap(skSf),
+                java.util.Collections.unmodifiableSet(skNoSf),
+                java.util.Collections.unmodifiableSet(skAdsSf));
+    }
+
+    @Nullable
+    private static StarflowCfg parseStarflowCfg(JsonObject sf) {
+        if (!sf.has("texture") || !sf.get("texture").isJsonPrimitive()) return null;
+        ResourceLocation tex = GunSkinCatalog.normalizeTextureLocation(sf.get("texture").getAsString());
+        if (tex == null) return null;
+        float su = sf.has("speed_u") ? sf.get("speed_u").getAsFloat() : 0.03f;
+        float sv = sf.has("speed_v") ? sf.get("speed_v").getAsFloat() : 0.01f;
+        float alpha = sf.has("alpha") ? sf.get("alpha").getAsFloat() : 1.0f;
+        float adsAlpha = sf.has("ads_alpha") ? sf.get("ads_alpha").getAsFloat() : alpha;
+        float r = 1f, g = 1f, b = 1f;
+        if (sf.has("tint") && sf.get("tint").isJsonArray()) {
+            JsonArray t = sf.getAsJsonArray("tint");
+            if (t.size() >= 3) {
+                r = t.get(0).getAsFloat();
+                g = t.get(1).getAsFloat();
+                b = t.get(2).getAsFloat();
+            }
+        }
+        return new StarflowCfg(tex, su, sv, alpha, adsAlpha, r, g, b);
+    }
+
+    private void updateAdsSound(boolean isFirstPersonScopeOrSight) {
+        if (!isFirstPersonScopeOrSight || (adsSoundOpen.isEmpty() && adsSoundClose.isEmpty())) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) return;
+        boolean nowAds = false;
+        try {
+            float prog = com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator.fromLocalPlayer(mc.player)
+                    .getClientAimingProgress(mc.getTimer().getGameTimeDeltaPartialTick(false));
+            nowAds = prog >= 0.85f;
+        } catch (Throwable ignored) {
+            return;
+        }
+        String key = adsSoundOpen + "|" + adsSoundClose;
+        Boolean prev = LAST_ADS_BY_KEY.put(key, nowAds);
+        if (prev != null && prev != nowAds) {
+            String snd = nowAds ? adsSoundOpen : adsSoundClose;
+            if (!snd.isEmpty()) {
+                ResourceLocation rl = ResourceLocation.tryParse(snd);
+                if (rl != null) {
+                    try {
+                        mc.player.playSound(net.minecraft.sounds.SoundEvent.createVariableRangeEvent(rl), 1.0f, 1.0f);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+    }
+
+    private void renderStarflowPass(PoseStack poseStack, MultiBufferSource bufferSource, String activeSkin,
+                                    int overlay, float alpha, boolean inAds) {
+        if (polyMeshModel == null || !polyMeshModel.hasStarflowBones()) return;
+        if (!com.example.taczmeshloader.config.TmlClientConfig.starflowEnabled()) return;
+        if (skinNoStarflow.contains(activeSkin)) return;
+        StarflowCfg cfg = skinStarflow.getOrDefault(activeSkin, defaultStarflow);
+        if (cfg == null) return;
+        if (inAds && !adsStarflow && !skinAdsStarflow.contains(activeSkin)) return;
+        float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
+        com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset((t * cfg.speedU) % 1f, (t * cfg.speedV) % 1f);
+        float a = (inAds ? cfg.adsAlpha : cfg.alpha) * alpha;
+        polyMeshModel.renderStarflow(poseStack, bufferSource, cfg.texture, overlay, cfg.r, cfg.g, cfg.b, a);
     }
 
     private String resolveActiveSkinId(@Nullable ItemStack gunStack) {
@@ -411,6 +531,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         final boolean useVBO = !isGuiLike
                 && !(bufferSource instanceof com.tacz.guns.client.renderer.scope.ScopeThermalRenderer.ThermalBuffers);
         final boolean isFirstPersonScopeOrSight = transformType.firstPerson() && isScope();
+        updateAdsSound(isFirstPersonScopeOrSight);
         // TacZ は一人称で scope または sight のとき、ocular をステンシル処理の中でのみ描画し、
         // 通常描画では描かない。メッシュの ocular も同じ扱いにするため、この条件の間は
         // 通常のメッシュ描画パスから ocular 系ボーンを除外する
@@ -463,8 +584,12 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             try {
                 if (isFirstPersonScopeOrSight) {
                     renderPolyMeshThroughStencilHole(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                    if (adsStarflow || skinAdsStarflow.contains(activeSkin)) {
+                        renderStarflowPass(poseStack, bufferSource, activeSkin, overlay, alpha, true);
+                    }
                 } else {
                     renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                    renderStarflowPass(poseStack, bufferSource, activeSkin, overlay, alpha, false);
                 }
             } finally {
                 polyMeshModel.setCustomPassBones(null);
@@ -529,6 +654,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         }
         try {
             renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, false);
+            renderStarflowPass(poseStack, bufferSource, resolveActiveSkinId(currentGunItem), overlay, alpha, useScopeBodyLayer);
         } finally {
             if (useScopeBodyLayer) {
                 com.tacz.guns.compat.ar.ARCompat.resetRenderLayer();
@@ -581,6 +707,17 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 this.lightBlockCap = ex.lightBlockCap();
                 this.lightSkyKeep = ex.lightSkyKeep();
                 this.lightBlockKeep = ex.lightBlockKeep();
+                this.adsSoundOpen = ex.adsSoundOpen();
+                this.adsSoundClose = ex.adsSoundClose();
+                this.adsBodyVisible = ex.adsBodyVisible();
+                this.adsStarflow = ex.adsStarflow();
+                this.defaultStarflow = ex.defaultStarflow();
+                this.skinStarflow.clear();
+                this.skinStarflow.putAll(ex.skinStarflow());
+                this.skinNoStarflow.clear();
+                this.skinNoStarflow.addAll(ex.skinNoStarflow());
+                this.skinAdsStarflow.clear();
+                this.skinAdsStarflow.addAll(ex.skinAdsStarflow());
                 this.polyMeshModel.setLightLimits(lightSkyCap, lightBlockCap, lightSkyKeep, lightBlockKeep);
                 this.cachedBoneTexGroups.clear();
                 this.cachedBoneTexOverrides.clear();

@@ -31,6 +31,14 @@ public final class MeshyBuffers {
         }
     }
 
+    public static boolean endOculusBatch(MultiBufferSource buffer) {
+        return IrisCompat.endBatch(buffer);
+    }
+
+    public static boolean endOculusBatch(MultiBufferSource.BufferSource buffer) {
+        return IrisCompat.endBatch(buffer);
+    }
+
     /** 不透明（カットアウト）メッシュの書き出し。Iris 導入時は Iris 側の書き出しを優先する。 */
     public static void flushCutout(MultiBufferSource buffer, ResourceLocation texture) {
         if (!IrisCompat.endBatch(buffer)) {

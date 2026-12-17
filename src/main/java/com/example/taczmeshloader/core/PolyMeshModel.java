@@ -70,6 +70,10 @@ public class PolyMeshModel {
     private final Set<String> nbtHiddenBones = new HashSet<>();
     private final Set<String> inspectHideBones = new HashSet<>();
     private volatile boolean inspectHideActive = false;
+    private final Set<String> starflowBones = new HashSet<>();
+    private Map<String, float[]> bonePositionOffsets = Collections.emptyMap();
+    private Set<String> inspectFadeBones = Collections.emptySet();
+    private float inspectFadeAlpha = 1.0f;
     private final Set<String> firstPersonOnlyBones = new HashSet<>();
     private final Set<String> thirdPersonOnlyBones = new HashSet<>();
     private boolean viewIsFirstPerson = true;
@@ -192,8 +196,44 @@ public class PolyMeshModel {
         }
     }
 
+    public boolean isInspectHidden(String boneName) {
+        return inspectHideActive && inspectHideBones.contains(boneName);
+    }
+
     public void setInspectHideActive(boolean active) {
         this.inspectHideActive = active;
+    }
+
+    public void setInspectFade(@Nullable Set<String> bones, float alpha) {
+        this.inspectFadeBones = (bones == null || bones.isEmpty()) ? Collections.emptySet() : bones;
+        this.inspectFadeAlpha = Math.max(0f, Math.min(1f, alpha));
+    }
+
+    public boolean hasStarflowBones() {
+        return !starflowBones.isEmpty();
+    }
+
+    public Set<String> getStarflowBones() {
+        return Collections.unmodifiableSet(starflowBones);
+    }
+
+    public boolean hasBoneOverrides() {
+        return !boneTextures.isEmpty() || !boneTextureSkins.isEmpty();
+    }
+
+    public void setBonePositionOffsets(@Nullable Map<String, float[]> offsets) {
+        this.bonePositionOffsets = (offsets == null || offsets.isEmpty()) ? Collections.emptyMap() : offsets;
+    }
+
+    public Map<String, float[]> getBonePositionOffsets() {
+        return Collections.unmodifiableMap(bonePositionOffsets);
+    }
+
+    public void renderStarflow(PoseStack ps, MultiBufferSource buf, ResourceLocation starflowTex,
+                               int overlay, float r, float g, float b, float a) {
+        if (starflowBones.isEmpty() || meshMap.isEmpty() || starflowTex == null) return;
+        VertexConsumer vc = buf.getBuffer(com.example.taczmeshloader.render.MeshyRenderTypes.starflow(starflowTex));
+        renderSubsetConsumer(ps, vc, starflowBones, 15728880, overlay, r, g, b, a);
     }
 
     public void setViewFilter(boolean enabled, boolean firstPerson) {
@@ -273,6 +313,16 @@ public class PolyMeshModel {
         renderSubsetBones(this.root, ps, vc, targetBones, light, overlay, r, g, b, a);
     }
 
+    public void renderBonesSubset(PoseStack ps, MultiBufferSource buf, RenderType renderType,
+                                  Set<String> bones, int light, int overlay,
+                                  float r, float g, float b, float a) {
+        if (meshMap.isEmpty() || buf == null || renderType == null) return;
+        VertexConsumer vc = buf.getBuffer(renderType);
+        Set<String> target = bones != null ? bones : meshMap.keySet();
+        if (target.isEmpty()) return;
+        renderSubsetBones(this.root, ps, vc, target, light, overlay, r, g, b, a);
+    }
+
     private void renderSubsetBones(IPolyMeshBone bone, PoseStack ps, VertexConsumer vc, Set<String> targetBones,
                                    int light, int overlay, float r, float g, float b, float a) {
         if (!bone.isVisible() || !meshAncestorBones.contains(bone.getName())) return;
@@ -282,9 +332,11 @@ public class PolyMeshModel {
         if (divisionBones.contains(bone.getName())) return;
         ps.pushPose();
         bone.applyTransform(ps);
+        float[] bo = bonePositionOffsets.get(bone.getName());
+        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         float[] sc = staticScales.get(bone.getName());
         if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
-        if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName())) {
+        if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 for (PolyMesh mesh : meshes) {
@@ -540,6 +592,14 @@ public class PolyMeshModel {
                     boneNbtRules.put(name, new NbtRule(key, vals, dflt));
                 }
             }
+            if (boneObj.has("starflow") && boneObj.get("starflow").isJsonPrimitive()
+                    && boneObj.get("starflow").getAsBoolean()) {
+                starflowBones.add(name);
+            }
+            if (boneObj.has("inspect_hide") && boneObj.get("inspect_hide").isJsonPrimitive()
+                    && boneObj.get("inspect_hide").getAsBoolean()) {
+                inspectHideBones.add(name);
+            }
             if (boneObj.has("scale") && boneObj.get("scale").isJsonArray()) {
                 JsonArray sc = boneObj.getAsJsonArray("scale");
                 if (sc.size() >= 3) {
@@ -725,12 +785,14 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        float[] bo = bonePositionOffsets.get(bone.getName());
+        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName())) {
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
@@ -771,6 +833,8 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        float[] bo = bonePositionOffsets.get(bone.getName());
+        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         float[] sc = staticScales.get(bone.getName());
         if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
@@ -778,7 +842,9 @@ public class PolyMeshModel {
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isSkippedByCustomPass(bone.getName())) {
+        boolean inspectFaded = inspectFadeAlpha < 0.999f && inspectFadeBones.contains(bone.getName());
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())
+                && !inspectFaded && !isSkippedByCustomPass(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName()))

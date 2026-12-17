@@ -468,6 +468,10 @@ public class GunConfig {
             cfg.hasInspectHide = true;
             cfg.inspectHideFrom = optFloat(ih, "from", 1.4f);
             cfg.inspectHideTo = optFloat(ih, "to", 6.2f);
+            InspectAttachmentPolicy.read(cfg, root);
+        }
+        if (root.has("inspect_mesh_fade")) {
+            com.example.taczmeshloader.render.InspectMeshFade.parse(cfg, root);
         }
         if (root.has("fx")) {
             JsonObject fx = root.getAsJsonObject("fx");

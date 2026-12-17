@@ -37,6 +37,8 @@ public final class TmlClientConfig {
     private static volatile boolean arForScopes = false;
     private static volatile boolean renderMeshShadows = false;
     private static volatile boolean debugStats = true;
+    private static volatile boolean starflowEnabled = true;
+    private static volatile float knifeMarkDurationSeconds = 12.0f;
 
     private static long lastCheck = 0L;
     private static long lastModified = Long.MIN_VALUE;
@@ -68,8 +70,10 @@ public final class TmlClientConfig {
             arForScopes = parseBool(p.getProperty("arForScopes"), false);
             renderMeshShadows = parseBool(p.getProperty("renderMeshShadows"), false);
             debugStats = parseBool(p.getProperty("debugStats"), true);
-            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={}",
-                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats);
+            starflowEnabled = parseBool(p.getProperty("starflowEnabled"), true);
+            knifeMarkDurationSeconds = parseFloat(p.getProperty("knifeMarkDurationSeconds"), 12.0f, 0.0f, 60.0f);
+            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} starflowEnabled={} knifeMarkDurationSeconds={}",
+                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats, starflowEnabled, knifeMarkDurationSeconds);
         } catch (Throwable t) {
             LOGGER.warn("[TacZMeshLoader] Failed to read {}: {}", FILE, t.toString());
         }
@@ -92,6 +96,10 @@ public final class TmlClientConfig {
                 "renderMeshShadows=false",
                 "# Write rendering statistics of mesh guns to latest.log every 5 seconds.",
                 "debugStats=true",
+                "# Render scrolling starflow overlays on supported weapon/scope skins.",
+                "starflowEnabled=true",
+                "# Lifetime (seconds) of melee impact marks on world surfaces (0 = disabled).",
+                "knifeMarkDurationSeconds=12.0",
                 "");
         try (Writer w = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
             w.write(text);
@@ -113,6 +121,27 @@ public final class TmlClientConfig {
         if (s.equals("true")) return true;
         if (s.equals("false")) return false;
         return def;
+    }
+
+    private static float parseFloat(String v, float def, float min, float max) {
+        if (v == null) return def;
+        try {
+            float f = Float.parseFloat(v.trim().replace("\"", ""));
+            if (!Float.isFinite(f)) return def;
+            return Math.max(min, Math.min(max, f));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    public static boolean starflowEnabled() {
+        refresh();
+        return starflowEnabled;
+    }
+
+    public static float knifeMarkDurationSeconds() {
+        refresh();
+        return knifeMarkDurationSeconds;
     }
 
     /** シェーダーの影の描画中で、かつメッシュの影を描かない設定なら true */

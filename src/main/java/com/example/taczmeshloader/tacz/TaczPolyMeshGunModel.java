@@ -63,6 +63,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private String skinNbtKey = "MeshSkin";
     private String defaultSkinId = "base";
     private final Map<String, ResourceLocation> skinTextures = new LinkedHashMap<>();
+    private com.example.taczmeshloader.tacz.GunConfig gunConfig = null;
+    private com.example.taczmeshloader.render.InspectMeshFade.Policy inspectFadePolicy = null;
+    private final Map<String, StarflowCfg> skinStarflow = new LinkedHashMap<>();
+    private final java.util.Set<String> skinNoStarflow = new java.util.HashSet<>();
+    private StarflowCfg defaultStarflow = null;
+    private final Map<String, Map<String, float[]>> skinBoneOffsets = new LinkedHashMap<>();
+    private record StarflowCfg(ResourceLocation texture, float speedU, float speedV, float alpha, float r, float g, float b) {}
     private final Map<String, EmissiveSpec> skinEmissives = new LinkedHashMap<>();
     private EmissiveSpec defaultEmissive = null;
     private int lightSkyCap = -1;
@@ -142,6 +149,17 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         this.polyMeshModel.updateBoneNbtVisibility(stack);
         this.polyMeshModel.setViewFilter(true, transformType == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
                 || transformType == ItemDisplayContext.FIRST_PERSON_LEFT_HAND);
+        this.polyMeshModel.setBonePositionOffsets(this.skinBoneOffsets.get(activeSkin));
+        float inspectSec = transformType.firstPerson()
+                ? com.example.taczmeshloader.tacz.InspectAttachmentPolicy.liveProgress(this, stack) : -1f;
+        boolean inspectHide = this.gunConfig != null && this.gunConfig.hasInspectHide
+                && inspectSec >= this.gunConfig.inspectHideFrom && inspectSec <= this.gunConfig.inspectHideTo;
+        this.polyMeshModel.setInspectHideActive(inspectHide);
+        if (this.inspectFadePolicy != null && inspectSec >= 0f) {
+            this.polyMeshModel.setInspectFade(this.inspectFadePolicy.bones(), this.inspectFadePolicy.alpha(inspectSec));
+        } else {
+            this.polyMeshModel.setInspectFade(null, 1f);
+        }
         this.polyMeshModel.setLightLimits(lightSkyCap, lightBlockCap, lightSkyKeep, lightBlockKeep);
         final List<BoneTexGroup> boneGroups = getBoneTexGroups(activeSkin);
         this.polyMeshModel.setCustomPassBones(getBoneTexOverrideSet(activeSkin));
@@ -340,6 +358,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, true);
         renderEmissivePass(poseStack, bufferSource, light, overlay, currentActiveSkin);
+        renderStarflowPass(poseStack, bufferSource, overlay, currentActiveSkin);
+    }
+
+    private void renderStarflowPass(PoseStack poseStack, MultiBufferSource bufferSource, int overlay, String skinId) {
+        if (polyMeshModel == null || !polyMeshModel.hasStarflowBones()) return;
+        if (!com.example.taczmeshloader.config.TmlClientConfig.starflowEnabled()) return;
+        if (this.skinNoStarflow.contains(skinId)) return;
+        StarflowCfg cfg = this.skinStarflow.getOrDefault(skinId, this.defaultStarflow);
+        if (cfg == null) return;
+        float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
+        com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset((t * cfg.speedU) % 1f, (t * cfg.speedV) % 1f);
+        polyMeshModel.renderStarflow(poseStack, bufferSource, cfg.texture, overlay, cfg.r, cfg.g, cfg.b, cfg.alpha);
     }
 
     private void renderPolyMeshNormal(PoseStack poseStack, MultiBufferSource bufferSource,
@@ -584,6 +614,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, arLight, arOverlay, false);
         renderEmissivePass(poseStack, bufferSource, arLight, arOverlay, currentActiveSkin);
+        renderStarflowPass(poseStack, bufferSource, arOverlay, currentActiveSkin);
     }
 
     public void loadPolyMesh(ResourceLocation modelLocation) {
@@ -618,6 +649,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                this.sourceGeo = modelLocation;
+                this.gunConfig = GunConfig.fromGeo(rawJson);
+                com.example.taczmeshloader.tacz.InspectAttachmentPolicy.bind(this, this.gunConfig);
+                this.inspectFadePolicy = com.example.taczmeshloader.render.InspectMeshFade.get(this.gunConfig);
                 loadSkinExtras(modelLocation, rawJson);
                 com.example.taczmeshloader.charm.CharmRenderer.registerSocketsForGun(this.polyMeshModel, rawJson);
 
@@ -799,6 +834,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private void loadSkinExtras(ResourceLocation modelLocation, JsonObject rawJson) {
         this.skinTextures.clear();
         this.skinEmissives.clear();
+        this.skinStarflow.clear();
+        this.skinNoStarflow.clear();
+        this.skinBoneOffsets.clear();
+        this.defaultStarflow = null;
         this.cachedBoneTexGroups.clear();
         this.cachedBoneTexOverrides.clear();
         this.defaultEmissive = null;
@@ -822,6 +861,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             }
             if (ll.has("sky_keep") && ll.get("sky_keep").isJsonPrimitive()) this.lightSkyKeep = ll.get("sky_keep").getAsFloat();
             if (ll.has("block_keep") && ll.get("block_keep").isJsonPrimitive()) this.lightBlockKeep = ll.get("block_keep").getAsFloat();
+        }
+        if (extras.has("starflow") && extras.get("starflow").isJsonObject()) {
+            this.defaultStarflow = parseStarflowCfg(extras.getAsJsonObject("starflow"));
         }
         if (extras.has("emissive") && extras.get("emissive").isJsonObject()) {
             this.defaultEmissive = parseEmissiveSpec(extras.getAsJsonObject("emissive"));
@@ -853,7 +895,56 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 EmissiveSpec es = parseEmissiveSpec(sk.getAsJsonObject("emissive"));
                 this.skinEmissives.put(id, es);
             }
+            if (sk.has("starflow")) {
+                JsonElement sfEl = sk.get("starflow");
+                if (sfEl.isJsonPrimitive() && sfEl.getAsJsonPrimitive().isBoolean() && !sfEl.getAsBoolean()) {
+                    this.skinNoStarflow.add(id);
+                } else if (sfEl.isJsonObject()) {
+                    StarflowCfg c = parseStarflowCfg(sfEl.getAsJsonObject());
+                    if (c != null) this.skinStarflow.put(id, c);
+                }
+            }
+            if (sk.has("bone_offsets") && sk.get("bone_offsets").isJsonObject()) {
+                Map<String, float[]> offsets = new LinkedHashMap<>();
+                JsonObject bo = sk.getAsJsonObject("bone_offsets");
+                for (Map.Entry<String, JsonElement> be : bo.entrySet()) {
+                    JsonElement val = be.getValue();
+                    JsonArray arrPos = val != null && val.isJsonArray() ? val.getAsJsonArray()
+                            : (val != null && val.isJsonObject() && val.getAsJsonObject().has("position")
+                            && val.getAsJsonObject().get("position").isJsonArray()
+                            ? val.getAsJsonObject().getAsJsonArray("position") : null);
+                    if (arrPos != null && arrPos.size() >= 3) {
+                        float dx = arrPos.get(0).getAsFloat();
+                        float dy = arrPos.get(1).getAsFloat();
+                        float dz = arrPos.get(2).getAsFloat();
+                        if (Float.isFinite(dx) && Float.isFinite(dy) && Float.isFinite(dz)) {
+                            offsets.put(be.getKey(), new float[]{dx, dy, dz});
+                        }
+                    }
+                }
+                if (!offsets.isEmpty()) this.skinBoneOffsets.put(id, offsets);
+            }
         }
+    }
+
+    @Nullable
+    private static StarflowCfg parseStarflowCfg(JsonObject sf) {
+        if (!sf.has("texture") || !sf.get("texture").isJsonPrimitive()) return null;
+        ResourceLocation tex = GunSkinCatalog.normalizeTextureLocation(sf.get("texture").getAsString());
+        if (tex == null) return null;
+        float su = sf.has("speed_u") ? sf.get("speed_u").getAsFloat() : 0.03f;
+        float sv = sf.has("speed_v") ? sf.get("speed_v").getAsFloat() : 0.01f;
+        float alpha = sf.has("alpha") ? sf.get("alpha").getAsFloat() : 1.0f;
+        float r = 1f, g = 1f, b = 1f;
+        if (sf.has("tint") && sf.get("tint").isJsonArray()) {
+            JsonArray t = sf.getAsJsonArray("tint");
+            if (t.size() >= 3) {
+                r = t.get(0).getAsFloat();
+                g = t.get(1).getAsFloat();
+                b = t.get(2).getAsFloat();
+            }
+        }
+        return new StarflowCfg(tex, su, sv, alpha, r, g, b);
     }
 
     private static EmissiveSpec parseEmissiveSpec(JsonObject o) {

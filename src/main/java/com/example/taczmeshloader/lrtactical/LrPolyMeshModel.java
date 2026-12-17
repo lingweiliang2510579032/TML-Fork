@@ -62,6 +62,24 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             new com.example.taczmeshloader.render.TintingVertexConsumer();
     private ItemStack skinStack = ItemStack.EMPTY;
     private List<IPolyMeshBone> cachedRootChildren = null;
+    private LrPolyMeshModel thirdPersonRight;
+    private LrPolyMeshModel thirdPersonLeft;
+    private LrPolyMeshModel projectileModel;
+    private LrPolyMeshModel displayModel;
+    private boolean dualWieldThirdPerson = false;
+    private boolean allowThirdPersonModels = true;
+
+    public boolean hasThirdPersonPair() {
+        return dualWieldThirdPerson && thirdPersonRight != null && thirdPersonLeft != null;
+    }
+
+    public boolean hasProjectileModel() {
+        return projectileModel != null;
+    }
+
+    public boolean hasDisplayModel() {
+        return displayModel != null;
+    }
 
     private record BoneTexGroup(ResourceLocation texture, boolean glow, String blendMode, float alpha,
                                 float speedU, float speedV, float r, float g, float b, java.util.Set<String> bones) {}
@@ -73,6 +91,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     public void setSkinStack(@Nullable ItemStack stack) {
         this.skinStack = stack != null ? stack : ItemStack.EMPTY;
+        if (thirdPersonRight != null) thirdPersonRight.setSkinStack(this.skinStack);
+        if (thirdPersonLeft != null) thirdPersonLeft.setSkinStack(this.skinStack);
+        if (projectileModel != null) projectileModel.setSkinStack(this.skinStack);
+        if (displayModel != null) displayModel.setSkinStack(this.skinStack);
     }
 
     private static final org.apache.logging.log4j.Logger MESH_LOG =
@@ -100,6 +122,24 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                        RenderType renderType, int light, int overlay,
                        float red, float green, float blue, float alpha,
                        MultiBufferSource bufferSource) {
+        if (projectileModel != null && transformType == ItemDisplayContext.NONE) {
+            projectileModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+            return;
+        }
+        LrPolyMeshModel handModel = transformType == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                ? thirdPersonLeft : transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                ? thirdPersonRight : null;
+        if (handModel != null) {
+            handModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+            return;
+        }
+        if (displayModel != null && (transformType == ItemDisplayContext.GROUND
+                || transformType == ItemDisplayContext.FIXED
+                || transformType == ItemDisplayContext.HEAD
+                || transformType == ItemDisplayContext.GUI)) {
+            displayModel.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+            return;
+        }
         super.render(poseStack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
         renderPolyMeshLayer(poseStack, transformType, light, overlay, bufferSource);
     }
@@ -305,6 +345,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
                 loadSkinExtras(modelLocation, rawJson);
+                loadSubModels(modelLocation, rawJson);
                 this.cachedRootChildren = null;
                 ShaderStateTracker.register(this.polyMeshModel);
                 MESH_LOG.info("[MeshyLoader] Loaded LR poly_mesh from: {}", modelLocation);
@@ -356,6 +397,65 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             }
         }
         return this.defaultSkinId;
+    }
+
+    private void loadSubModels(ResourceLocation modelLocation, JsonObject rawJson) {
+        if (!allowThirdPersonModels || rawJson == null || !rawJson.has("extras") || !rawJson.get("extras").isJsonObject()) return;
+        JsonObject extras = rawJson.getAsJsonObject("extras");
+        if (projectileModel != null && projectileModel.polyMeshModel != null) projectileModel.polyMeshModel.close();
+        if (displayModel != null && displayModel.polyMeshModel != null) displayModel.polyMeshModel.close();
+        if (thirdPersonRight != null && thirdPersonRight.polyMeshModel != null) thirdPersonRight.polyMeshModel.close();
+        if (thirdPersonLeft != null && thirdPersonLeft.polyMeshModel != null) thirdPersonLeft.polyMeshModel.close();
+        projectileModel = null;
+        displayModel = null;
+        thirdPersonRight = null;
+        thirdPersonLeft = null;
+        dualWieldThirdPerson = false;
+        if (extras.has("projectile_model") && extras.get("projectile_model").isJsonPrimitive()) {
+            try {
+                projectileModel = loadSubModel(extras.get("projectile_model").getAsString(), texture);
+            } catch (Exception err) {
+                MESH_LOG.warn("[MeshyLoader] Failed to load projectile_model for {}: {}", modelLocation, err.toString());
+            }
+        }
+        if (extras.has("display_model") && extras.get("display_model").isJsonPrimitive()) {
+            try {
+                displayModel = loadSubModel(extras.get("display_model").getAsString(), texture);
+            } catch (Exception err) {
+                MESH_LOG.warn("[MeshyLoader] Failed to load display_model for {}: {}", modelLocation, err.toString());
+            }
+        }
+        if (extras.has("third_person_hand_models") && extras.get("third_person_hand_models").isJsonObject()) {
+            JsonObject hands = extras.getAsJsonObject("third_person_hand_models");
+            try {
+                if (hands.has("right") && hands.get("right").isJsonPrimitive()) {
+                    thirdPersonRight = loadSubModel(hands.get("right").getAsString(), texture);
+                }
+                if (hands.has("left") && hands.get("left").isJsonPrimitive()) {
+                    thirdPersonLeft = loadSubModel(hands.get("left").getAsString(), texture);
+                }
+                if (hands.has("dual_wield") && hands.get("dual_wield").isJsonPrimitive()) {
+                    dualWieldThirdPerson = hands.get("dual_wield").getAsBoolean();
+                } else {
+                    dualWieldThirdPerson = (thirdPersonRight != null && thirdPersonLeft != null);
+                }
+            } catch (Exception err) {
+                MESH_LOG.warn("[MeshyLoader] Failed to load third_person_hand_models for {}: {}", modelLocation, err.toString());
+            }
+        }
+    }
+
+    private LrPolyMeshModel loadSubModel(String name, @Nullable ResourceLocation tex) {
+        ResourceLocation id = ResourceLocation.parse(name);
+        BedrockModelPOJO pojo = com.tacz.guns.client.resource.ClientAssetsManager.INSTANCE.getBedrockModelPOJO(id);
+        if (pojo == null) throw new IllegalArgumentException("Missing LR sub-model: " + id);
+        BedrockVersion version = BedrockVersion.isLegacyVersion(pojo) ? BedrockVersion.LEGACY : BedrockVersion.NEW;
+        LrPolyMeshModel model = new LrPolyMeshModel(pojo, version);
+        model.allowThirdPersonModels = false;
+        model.texture = tex != null ? tex : this.texture;
+        model.baseTexture = this.baseTexture != null ? this.baseTexture : model.texture;
+        model.loadPolyMesh(ResourceLocation.fromNamespaceAndPath(id.getNamespace(), "geo_models/" + id.getPath() + ".json"), model.texture);
+        return model;
     }
 
     private ResourceLocation resolveEffectiveTexture(String activeSkin, ResourceLocation fallback) {

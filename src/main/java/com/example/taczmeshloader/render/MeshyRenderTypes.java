@@ -53,7 +53,128 @@ public final class MeshyRenderTypes extends RenderType {
     }
 
     public static RenderType emissive(ResourceLocation texture) {
-        return RenderType.entityTranslucentEmissive(texture);
+        String key = texture.toString();
+        RenderType cached = EMISSIVE_CACHE.get(key);
+        if (cached != null) return cached;
+        if (EMISSIVE_CACHE.size() > 1024) EMISSIVE_CACHE.clear();
+        RenderType rt = create(
+                "meshy_emissive",
+                DefaultVertexFormat.NEW_ENTITY,
+                VertexFormat.Mode.QUADS,
+                256, false, true,
+                CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENERGY_SWIRL_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTexturingState(IDENTITY_TEXTURING)
+                        .setTransparencyState(ADDITIVE_TRANSPARENCY)
+                        .setCullState(NO_CULL)
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setLightmapState(NO_LIGHTMAP)
+                        .setOverlayState(NO_OVERLAY)
+                        .createCompositeState(false));
+        EMISSIVE_CACHE.put(key, rt);
+        return rt;
+    }
+
+    private static final java.util.Map<String, RenderType> STARFLOW_CACHE = new java.util.HashMap<>();
+    private static final java.util.Map<String, RenderType> EMISSIVE_CACHE = new java.util.HashMap<>();
+    private static final RenderStateShard.TexturingStateShard IDENTITY_TEXTURING =
+            new RenderStateShard.TexturingStateShard("meshy_identity_tex",
+                    com.mojang.blaze3d.systems.RenderSystem::resetTextureMatrix,
+                    com.mojang.blaze3d.systems.RenderSystem::resetTextureMatrix);
+
+    private static volatile float starflowU = 0f;
+    private static volatile float starflowV = 0f;
+    private static volatile float starflowScaleU = 1f;
+    private static volatile float starflowScaleV = 1f;
+
+    public static void setStarflowOffset(float u, float v) {
+        starflowU = u;
+        starflowV = v;
+        starflowScaleU = 1f;
+        starflowScaleV = 1f;
+    }
+
+    public static void setStarflowOffset(float u, float v, float scaleU, float scaleV) {
+        starflowU = u;
+        starflowV = v;
+        starflowScaleU = scaleU;
+        starflowScaleV = scaleV;
+    }
+
+    private static final RenderStateShard.TexturingStateShard STARFLOW_TEXTURING =
+            new RenderStateShard.TexturingStateShard("meshy_starflow_tex", () -> {
+                org.joml.Matrix4f m = new org.joml.Matrix4f()
+                        .translation(starflowU, starflowV, 0f)
+                        .scale(starflowScaleU, starflowScaleV, 1f);
+                com.mojang.blaze3d.systems.RenderSystem.setTextureMatrix(m);
+            }, com.mojang.blaze3d.systems.RenderSystem::resetTextureMatrix);
+
+    public static synchronized RenderType starflow(ResourceLocation texture) {
+        String key = texture.toString();
+        RenderType cached = STARFLOW_CACHE.get(key);
+        if (cached != null) return cached;
+        if (STARFLOW_CACHE.size() > 512) STARFLOW_CACHE.clear();
+        RenderType rt = create(
+                "meshy_starflow",
+                DefaultVertexFormat.NEW_ENTITY,
+                VertexFormat.Mode.QUADS,
+                256, false, true,
+                CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENERGY_SWIRL_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTexturingState(STARFLOW_TEXTURING)
+                        .setTransparencyState(ADDITIVE_TRANSPARENCY)
+                        .setCullState(NO_CULL)
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setLightmapState(NO_LIGHTMAP)
+                        .setOverlayState(NO_OVERLAY)
+                        .createCompositeState(false));
+        STARFLOW_CACHE.put(key, rt);
+        return rt;
+    }
+
+    public static RenderType starflow(ResourceLocation texture, float u, float v) {
+        return starflow(texture);
+    }
+
+    private static final RenderStateShard.TransparencyStateShard FX_SPRITE_ADDITIVE_TRANSPARENCY =
+            new RenderStateShard.TransparencyStateShard("meshy_fx_sprite_additive", () -> {
+                com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+                com.mojang.blaze3d.systems.RenderSystem.blendFuncSeparate(
+                        com.mojang.blaze3d.platform.GlStateManager.SourceFactor.SRC_ALPHA,
+                        com.mojang.blaze3d.platform.GlStateManager.DestFactor.ONE,
+                        com.mojang.blaze3d.platform.GlStateManager.SourceFactor.ONE,
+                        com.mojang.blaze3d.platform.GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+            }, () -> {
+                com.mojang.blaze3d.systems.RenderSystem.disableBlend();
+                com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+            });
+
+    public static RenderType fxSprite(ResourceLocation texture, boolean additive) {
+        String key = texture + (additive ? "|a" : "|t");
+        RenderType rt = FX_SPRITE_CACHE.get(key);
+        if (rt == null) {
+            if (FX_SPRITE_CACHE.size() > 512) FX_SPRITE_CACHE.clear();
+            rt = create(
+                    additive ? "meshy_fx_additive" : "meshy_fx_alpha",
+                    DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                    VertexFormat.Mode.QUADS,
+                    16384, false, !additive,
+                    CompositeState.builder()
+                            .setShaderState(POSITION_COLOR_TEX_LIGHTMAP_SHADER)
+                            .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                            .setTransparencyState(additive ? FX_SPRITE_ADDITIVE_TRANSPARENCY : TRANSLUCENT_TRANSPARENCY)
+                            .setCullState(NO_CULL)
+                            .setLightmapState(LIGHTMAP)
+                            .setWriteMaskState(COLOR_WRITE)
+                            .setDepthTestState(LEQUAL_DEPTH_TEST)
+                            .createCompositeState(false));
+            FX_SPRITE_CACHE.put(key, rt);
+        }
+        return rt;
     }
 
     private static final java.util.Map<String, RenderType> FLOW_OPAQUE_CACHE = new java.util.HashMap<>();

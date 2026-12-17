@@ -42,6 +42,8 @@
     "ShootSecondaryMixin",
     "GunCrosshairMixin",
     "HipAutoShootKeyMixin",
+    "InspectAttachmentRenderMixin",
+    "ObjectAnimationRunnerEndMixin",
     "bow.ChargeAnimContextMixin",
     "bow.ChargeCrosshairMixin",
     "bow.ChargeFireSelectMixin",
@@ -64,6 +66,8 @@
     "lrtactical.LrDisplayInstanceMixin$ConsumableMixin",
     "lrtactical.LrDisplayInstanceMixin$ThrowableMixin",
     "lrtactical.LrMeleeSkinMixin",
+    "lrtactical.LrThrowableSkinMixin",
+    "lrtactical.LrDualHandLayerMixin",
     "tso.TsoPipLensRendererMixin",
     "tso.BedrockGunModelStencilMixin"
   ],
