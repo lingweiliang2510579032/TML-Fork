@@ -72,6 +72,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private final java.util.Set<String> skinNoStarflow = new java.util.HashSet<>();
     private StarflowCfg defaultStarflow = null;
     private final Map<String, Map<String, float[]>> skinBoneOffsets = new LinkedHashMap<>();
+    private final Map<String, String> skinIronViewBones = new LinkedHashMap<>();
+    private final Map<String, List<BedrockPart>> skinSightPathCache = new java.util.HashMap<>();
+    private volatile boolean hideFirstPersonArms = false;
+    private volatile boolean reloadEjectFired = false;
+    private volatile String reloadEjectAction = "";
+    private volatile float reloadEjectFrom = 0f;
+    private volatile float reloadEjectTo = 0f;
+    private volatile float reloadEjectVx = 0f, reloadEjectVy = 0f, reloadEjectVz = 0f;
     private record StarflowCfg(ResourceLocation texture, float speedU, float speedV, float alpha, float r, float g, float b) {}
     private final Map<String, EmissiveSpec> skinEmissives = new LinkedHashMap<>();
     private EmissiveSpec defaultEmissive = null;
@@ -174,7 +182,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         this.polyMeshModel.updateBoneNbtVisibility(stack);
         this.polyMeshModel.setViewFilter(true, transformType == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
                 || transformType == ItemDisplayContext.FIRST_PERSON_LEFT_HAND);
-        this.polyMeshModel.setBonePositionOffsets(this.skinBoneOffsets.get(activeSkin));
+        this.polyMeshModel.setBonePositionOffsets(null);
+        if (!transformType.firstPerson()) {
+            applyStaticScales();
+        }
         float inspectSec = transformType.firstPerson()
                 ? com.example.taczmeshloader.tacz.InspectAttachmentPolicy.liveProgress(this, stack) : -1f;
         boolean inspectHide = this.gunConfig != null && this.gunConfig.hasInspectHide
@@ -253,16 +264,52 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // AR 使用中は、メッシュを TacZ のキューブと同じレイヤーに入れて、ステンシル処理を TacZ に合わせる
         // （renderWithAccelerated / renderAccelerated を参照）。
         // AR_TEST_ENABLED を false にすると、元の動作（メッシュ銃は常に AR を止める）に戻る。
-        if (AR_TEST_ENABLED && !isGuiLike && !tmlGunSurface && alpha >= 1.0F
+        final Map<String, float[]> activeBoneOffsets = transformType.firstPerson()
+                ? this.skinBoneOffsets.get(activeSkin) : null;
+        if (AR_TEST_ENABLED && !isGuiLike && !tmlGunSurface
+                && !this.polyMeshModel.tml$hasActiveLayerThisFrame()
+                && !(isFirstPersonFx && com.example.taczmeshloader.render.GunFxDepthPolicy.enabled(this))
+                && alpha >= 1.0F
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
+            BedrockPart[] arOffsetParts = null;
+            float[] arSavedOffsets = null;
+            int arOffsetCount = 0;
             try {
+                if (activeBoneOffsets != null && !activeBoneOffsets.isEmpty()) {
+                    int cap = activeBoneOffsets.size();
+                    arOffsetParts = new BedrockPart[cap];
+                    arSavedOffsets = new float[cap * 3];
+                    for (Map.Entry<String, float[]> entry : activeBoneOffsets.entrySet()) {
+                        com.tacz.guns.client.model.bedrock.ModelRendererWrapper w = this.modelMap.get(entry.getKey());
+                        if (w == null) continue;
+                        BedrockPart part = w.getModelRenderer();
+                        if (part == null) continue;
+                        float[] d = entry.getValue();
+                        arOffsetParts[arOffsetCount] = part;
+                        int base = arOffsetCount * 3;
+                        arSavedOffsets[base] = part.offsetX;
+                        arSavedOffsets[base + 1] = part.offsetY;
+                        arSavedOffsets[base + 2] = part.offsetZ;
+                        part.offsetX += d[0] / 16.0f;
+                        part.offsetY -= d[1] / 16.0f;
+                        part.offsetZ += d[2] / 16.0f;
+                        arOffsetCount++;
+                    }
+                }
                 renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
                         red, green, blue, alpha, bufferSource, effectiveTexture);
+                updateReloadShell(stack, transformType.firstPerson());
                 if (isFirstPersonFx && hasFxParticles()) {
                     com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
                 }
             } finally {
+                for (int i = arOffsetCount - 1; i >= 0; i--) {
+                    int base = i * 3;
+                    arOffsetParts[i].offsetX = arSavedOffsets[base];
+                    arOffsetParts[i].offsetY = arSavedOffsets[base + 1];
+                    arOffsetParts[i].offsetZ = arSavedOffsets[base + 2];
+                }
                 if (tmlGunSurface) {
                     com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
                 }
@@ -277,7 +324,31 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (shouldRestoreAcceleration) {
             com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
         }
+        BedrockPart[] offsetParts = null;
+        float[] savedOffsets = null;
+        int offsetCount = 0;
         try {
+            if (activeBoneOffsets != null && !activeBoneOffsets.isEmpty()) {
+                int cap = activeBoneOffsets.size();
+                offsetParts = new BedrockPart[cap];
+                savedOffsets = new float[cap * 3];
+                for (Map.Entry<String, float[]> entry : activeBoneOffsets.entrySet()) {
+                    com.tacz.guns.client.model.bedrock.ModelRendererWrapper w = this.modelMap.get(entry.getKey());
+                    if (w == null) continue;
+                    BedrockPart part = w.getModelRenderer();
+                    if (part == null) continue;
+                    float[] d = entry.getValue();
+                    offsetParts[offsetCount] = part;
+                    int base = offsetCount * 3;
+                    savedOffsets[base] = part.offsetX;
+                    savedOffsets[base + 1] = part.offsetY;
+                    savedOffsets[base + 2] = part.offsetZ;
+                    part.offsetX += d[0] / 16.0f;
+                    part.offsetY -= d[1] / 16.0f;
+                    part.offsetZ += d[2] / 16.0f;
+                    offsetCount++;
+                }
+            }
             poseStack.pushPose();
             // TaCZ: Scope Overhaul 導入時：TacZ が描画の最後に行うステンシルのクリアを止めてもらい、
             // スコープが書き込んだステンシルをそのまま残す（BedrockGunModelStencilMixin）。
@@ -360,6 +431,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             if (!isGuiLike) {
                 mc2.gameRenderer.lightTexture().turnOffLightLayer();
             }
+            updateReloadShell(stack, transformType.firstPerson());
             if (isFirstPersonFx && hasFxParticles()) {
                 com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
             }
@@ -383,6 +455,12 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
             }
         } finally {
+            for (int i = offsetCount - 1; i >= 0; i--) {
+                int base = i * 3;
+                offsetParts[i].offsetX = savedOffsets[base];
+                offsetParts[i].offsetY = savedOffsets[base + 1];
+                offsetParts[i].offsetZ = savedOffsets[base + 2];
+            }
             if (tmlGunSurface) {
                 com.example.taczmeshloader.render.GunSurfacePass.draw(this.polyMeshModel, poseStack, effectiveTexture, safeLight, stack);
                 com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
@@ -460,6 +538,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, false);
         renderEmissivePass(poseStack, bufferSource, light, overlay, currentActiveSkin);
+        renderStarflowPass(poseStack, bufferSource, overlay, currentActiveSkin);
         if (!com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) {
             com.example.taczmeshloader.render.GunLineFx.render(polyMeshModel, poseStack, currentActiveSkin);
         }
@@ -696,6 +775,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, arLight, arOverlay, false);
         renderEmissivePass(poseStack, bufferSource, arLight, arOverlay, currentActiveSkin);
         renderStarflowPass(poseStack, bufferSource, arOverlay, currentActiveSkin);
+        if (!com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) {
+            com.example.taczmeshloader.render.GunLineFx.render(polyMeshModel, poseStack, currentActiveSkin);
+        }
     }
 
     public void loadPolyMesh(ResourceLocation modelLocation) {
@@ -940,6 +1022,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         this.skinStarflow.clear();
         this.skinNoStarflow.clear();
         this.skinBoneOffsets.clear();
+        this.skinIronViewBones.clear();
+        this.skinSightPathCache.clear();
         this.defaultStarflow = null;
         this.cachedBoneTexGroups.clear();
         this.cachedBoneTexOverrides.clear();
@@ -1026,6 +1110,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                     }
                 }
                 if (!offsets.isEmpty()) this.skinBoneOffsets.put(id, offsets);
+            }
+            if (sk.has("iron_view_bone") && sk.get("iron_view_bone").isJsonPrimitive()) {
+                String ivb = sk.get("iron_view_bone").getAsString().trim();
+                if (!ivb.isEmpty()) this.skinIronViewBones.put(id, ivb);
             }
         }
     }
@@ -1215,7 +1303,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         com.example.taczmeshloader.render.FxParticles.invalidateIndependentAnimation(this);
         this.independentClip = cfg == null ? null : cfg.independentAnimation;
         this.independentBinding = null;
+        this.reloadEjectFired = false;
         if (cfg == null) {
+            hideFirstPersonArms = false;
+            reloadEjectAction = "";
+            reloadEjectFrom = 0f;
+            reloadEjectTo = 0f;
+            reloadEjectVx = 0f;
+            reloadEjectVy = 0f;
+            reloadEjectVz = 0f;
             fxEmitters = List.of();
             SHOT_FX_ENABLED = false;
             SHOT_FX_MUZZLE_BONE = "";
@@ -1227,6 +1323,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             fxMatchedProjection = false;
             return;
         }
+        hideFirstPersonArms = cfg.hideFirstPersonArms;
+        reloadEjectAction = cfg.reloadEjectAction == null ? "" : cfg.reloadEjectAction;
+        reloadEjectFrom = cfg.reloadEjectFrom;
+        reloadEjectTo = cfg.reloadEjectTo;
+        reloadEjectVx = cfg.reloadEjectVx;
+        reloadEjectVy = cfg.reloadEjectVy;
+        reloadEjectVz = cfg.reloadEjectVz;
         SHOT_FX_ENABLED = cfg.shotFxEnabled;
         SHOT_FX_MUZZLE_BONE = cfg.shotFxMuzzleBone == null ? "" : cfg.shotFxMuzzleBone;
         SHOT_FX_AIM_THRESHOLD = cfg.shotFxAimThreshold;
@@ -1252,6 +1355,84 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
             }
             polyMeshModel.setFxCaptureBones(bones);
+        }
+    }
+
+    @Override
+    public boolean getRenderHand() {
+        return !this.hideFirstPersonArms && super.getRenderHand();
+    }
+
+    @Override
+    public List<BedrockPart> getIronSightPath() {
+        if (!skinIronViewBones.isEmpty()) {
+            ItemStack stack = null;
+            try {
+                com.tacz.guns.api.client.other.KeepingItemRenderer kir =
+                        com.tacz.guns.api.client.other.KeepingItemRenderer.getRenderer();
+                if (kir != null) stack = kir.getCurrentItem();
+            } catch (Throwable ignored) {
+            }
+            if (stack == null || stack.isEmpty()) {
+                Minecraft mc = Minecraft.getInstance();
+                stack = (mc != null && mc.player != null) ? mc.player.getMainHandItem() : this.lastSkinStack;
+            }
+            String activeSkin = resolveActiveSkinId(stack);
+            String boneName = skinIronViewBones.get(activeSkin);
+            if (boneName != null && !boneName.isEmpty()) {
+                List<BedrockPart> custom = skinSightPathCache.computeIfAbsent(boneName, bn -> {
+                    com.tacz.guns.client.model.bedrock.ModelRendererWrapper w = this.modelMap.get(bn);
+                    return w != null ? this.getPath(w) : java.util.Collections.emptyList();
+                });
+                if (custom != null && !custom.isEmpty()) {
+                    return custom;
+                }
+            }
+        }
+        return super.getIronSightPath();
+    }
+
+    private float findActionProgress(ItemStack stack, String wanted) {
+        var opt = TimelessAPI.getGunDisplay(stack);
+        if (opt.isEmpty()) return -1f;
+        var sm = opt.get().getAnimationStateMachine();
+        if (sm == null) return -1f;
+        var ctl = sm.getAnimationController();
+        if (ctl == null) return -1f;
+        for (int track = 0; track < 16; track++) {
+            var runner = ctl.getAnimation(track);
+            if (runner == null) continue;
+            var t = runner.getTransitionTo();
+            if (t != null) runner = t;
+            if (wanted.equals(runner.getAnimation().name)) {
+                return runner.getProgressNs() / 1e9f;
+            }
+        }
+        return -1f;
+    }
+
+    private void updateReloadShell(ItemStack stack, boolean firstPerson) {
+        if (!firstPerson || reloadEjectAction.isEmpty()) {
+            reloadEjectFired = false;
+            return;
+        }
+        float prog = findActionProgress(stack, reloadEjectAction);
+        if (prog < 0f) {
+            reloadEjectFired = false;
+            return;
+        }
+        if (!reloadEjectFired && prog >= reloadEjectFrom && prog <= reloadEjectTo) {
+            reloadEjectFired = true;
+            try {
+                com.tacz.guns.client.model.functional.ShellRender sr0 = getShellRender(0);
+                if (sr0 != null) {
+                    sr0.addShell(new org.joml.Vector3f(reloadEjectVx, reloadEjectVy, reloadEjectVz));
+                }
+            } catch (Exception shellErr) {
+                MESH_LOG.error("[MeshLoader] reload eject failed", shellErr);
+            }
+        } else if (prog < reloadEjectFrom || prog > reloadEjectTo) {
+            reloadEjectFired = false;
         }
     }
 

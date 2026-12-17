@@ -39,6 +39,7 @@ public final class TmlClientConfig {
     private static volatile boolean debugStats = true;
     private static volatile boolean starflowEnabled = true;
     private static volatile float knifeMarkDurationSeconds = 12.0f;
+    private static volatile boolean aimCycleZoom = false;
 
     private static long lastCheck = 0L;
     private static long lastModified = Long.MIN_VALUE;
@@ -72,8 +73,9 @@ public final class TmlClientConfig {
             debugStats = parseBool(p.getProperty("debugStats"), true);
             starflowEnabled = parseBool(p.getProperty("starflowEnabled"), true);
             knifeMarkDurationSeconds = parseFloat(p.getProperty("knifeMarkDurationSeconds"), 12.0f, 0.0f, 60.0f);
-            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} starflowEnabled={} knifeMarkDurationSeconds={}",
-                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats, starflowEnabled, knifeMarkDurationSeconds);
+            aimCycleZoom = parseBool(p.getProperty("aimCycleZoom"), false);
+            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} starflowEnabled={} knifeMarkDurationSeconds={} aimCycleZoom={}",
+                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats, starflowEnabled, knifeMarkDurationSeconds, aimCycleZoom);
         } catch (Throwable t) {
             LOGGER.warn("[TacZMeshLoader] Failed to read {}: {}", FILE, t.toString());
         }
@@ -100,6 +102,8 @@ public final class TmlClientConfig {
                 "starflowEnabled=true",
                 "# Lifetime (seconds) of melee impact marks on world surfaces (0 = disabled).",
                 "knifeMarkDurationSeconds=12.0",
+                "# Cycle scope zoom on aim key in toggle-aim mode.",
+                "aimCycleZoom=false",
                 "");
         try (Writer w = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
             w.write(text);
@@ -142,6 +146,11 @@ public final class TmlClientConfig {
     public static float knifeMarkDurationSeconds() {
         refresh();
         return knifeMarkDurationSeconds;
+    }
+
+    public static boolean aimCycleZoomEnabled() {
+        refresh();
+        return aimCycleZoom;
     }
 
     /** シェーダーの影の描画中で、かつメッシュの影を描かない設定なら true */

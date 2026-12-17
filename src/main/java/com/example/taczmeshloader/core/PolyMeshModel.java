@@ -182,8 +182,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
         ps.pushPose();
         bone.applyTransform(ps);
-        float[] bo = bonePositionOffsets.get(name);
-        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
 
         boolean isTranslucent = translucentBones.contains(name);
         boolean isTexOverride = !customPassBones.isEmpty() && customPassBones.contains(name);
@@ -252,6 +250,29 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
     }
 
     public boolean isInspectHidden(String boneName) {
+        if (this.tml$dissolveConfig != null && boneName != null) {
+            com.example.taczmeshloader.render.dissolve.MeshDissolveConfig.Layer layer =
+                    this.tml$dissolveConfig.layerForBone(boneName);
+            if (layer != null) {
+                boolean fpActive = this.tml$dissolveFpActive
+                        && !com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isGloballyInterrupted()
+                        && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                        && !com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isShadowPass();
+                float inspectSec = fpActive ? this.tml$dissolveInspectSec : -1.0f;
+                if (layer.hideOutsideFpInspect) {
+                    if (!fpActive || !layer.isShaderActive(true, inspectSec)) {
+                        return true;
+                    }
+                    float c = layer.evalControl(inspectSec);
+                    if (layer.isCulled(true, inspectSec, c)) {
+                        return true;
+                    }
+                }
+                if (fpActive && layer.replacesInspectHide && layer.isShaderActive(true, inspectSec)) {
+                    return false;
+                }
+            }
+        }
         return inspectHideActive && inspectHideBones.contains(boneName);
     }
 
@@ -404,8 +425,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         if (divisionBones.contains(bone.getName())) return;
         ps.pushPose();
         bone.applyTransform(ps);
-        float[] bo = bonePositionOffsets.get(bone.getName());
-        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
@@ -862,8 +881,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
         ps.pushPose();
         bone.applyTransform(ps);
-        float[] bo = bonePositionOffsets.get(bone.getName());
-        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
         }
@@ -914,8 +931,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
         ps.pushPose();
         bone.applyTransform(ps);
-        float[] bo = bonePositionOffsets.get(bone.getName());
-        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
         }
@@ -1265,8 +1280,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         if (divisionBones.contains(name)) return;
         ps.pushPose();
         bone.applyTransform(ps);
-        float[] bo = bonePositionOffsets.get(name);
-        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
         if (bones.contains(name) && !isSkinHidden(name) && !isInspectHidden(name)) {
             List<PolyMesh> meshes = meshMap.get(name);
             if (meshes != null) {
