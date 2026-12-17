@@ -12,6 +12,10 @@
 - **Brainlayers 拼豆模组软兼容**：
   - 新增 `BrainlayersCharmCompat`（零编译期依赖，反射读取调色板并带 16 色回退表）与 `BrainlayersBeadClient`（面剔除 3D 挤出网格、金属挂环顶行自适应居中对齐、`entityCutoutNoCull` 光影兼容渲染）。
 - **GeckoLib 4 资源重载兼容与 Mixin 门控**：
-  - 新增 `GeckoLibResourceFilter`、`GeckoLibCacheMixin` 与 `TmlMixinConfigPlugin`（核心 TaCZ Mixin 默认放行，可选/版本特定 Mixin 通过 `LoadingModList` 与字节码探测安全门控）。
+  - 新增 `GeckoLibResourceFilter`（含 `FilteringResourceManager` 包装器，支持 `listResources` 与 `listResourceStacks`）、`GeckoLibCacheMixin`（在 `loadResources` 入口包装 `ResourceManager`，兼容 GeckoLib 4.9.6）与 `TmlMixinConfigPlugin`（核心 TaCZ Mixin 默认放行，可选/版本特定 Mixin 通过 `LoadingModList` 与字节码探测安全门控）。
+- **跨版本枪包运行与转换器兼容（2026-12-17）**：
+  - 新增 `DrawProfileCompat` 与 `DrawContextMixin`：在 `GunAnimationStateContext` 补齐 `getDrawAnimation()` / `getDrawDurationSeconds()`，避免状态机 Lua 脚本 `attempt to call a nil value` 崩溃。
+  - 新增 `TmlCompatCardItem` 并在 `ModItems` 注册 `skin_card`、`killfx_card`、`killicon_card` 兼容物品及对应模型/贴图/中英文语言键，消除配方与存档缺物品报错。
+  - 新增通用 Mixin `UniversalPackConverterMixin`（单文件 JSON 转换上限 `16 MiB` → `128 MiB`）与 `LegacyItemStackUpgraderMixin`（自动将 `"Count"` 规范化为 `"count"`），并移除 `taczmeshloader.mixins.json` 中无效的 `refmap` 声明。
 - **合规与构建元数据**：
   - 更新 `build.gradle.kts` 产物名为 `TML-Fork-neoforge-1.21.1-1.0.0.jar`，更新 `META-INF/neoforge.mods.toml`（`GPL-3.0-only`、`tacz` 双端依赖 `side="BOTH"`），并附带 `LICENSE.txt`、`CREDITS.txt` 与 `THIRD_PARTY_NOTICES.md`。

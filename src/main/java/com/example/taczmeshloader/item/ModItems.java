@@ -29,6 +29,21 @@ public final class ModItems {
             () -> new WeaponCharmItem(new Item.Properties().stacksTo(16))
     );
 
+    public static final DeferredItem<TmlCompatCardItem> SKIN_CARD = ITEMS.register(
+            "skin_card",
+            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.SKIN, new Item.Properties().stacksTo(16))
+    );
+
+    public static final DeferredItem<TmlCompatCardItem> KILLFX_CARD = ITEMS.register(
+            "killfx_card",
+            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.KILLFX, new Item.Properties().stacksTo(16))
+    );
+
+    public static final DeferredItem<TmlCompatCardItem> KILLICON_CARD = ITEMS.register(
+            "killicon_card",
+            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.KILLICON, new Item.Properties().stacksTo(16))
+    );
+
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CHARM_TAB = TABS.register(
             "charm",
             () -> CreativeModeTab.builder()

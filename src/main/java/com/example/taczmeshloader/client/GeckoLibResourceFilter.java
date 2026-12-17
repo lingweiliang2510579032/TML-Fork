@@ -4,12 +4,19 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Principle-0 universal filter preventing GeckoLib's global resource reload scanner from parsing
@@ -27,6 +34,100 @@ public final class GeckoLibResourceFilter {
     private static final String GUNPACK_META = "gunpack.meta.json";
 
     private GeckoLibResourceFilter() {}
+
+    /**
+     * Wraps a {@link ResourceManager} so any GeckoLib 4.x reload scanner skips TaCZ/TML
+     * gunpack resources without depending on synthetic lambda method names.
+     */
+    @Nullable
+    public static ResourceManager wrapResourceManager(@Nullable ResourceManager delegate) {
+        if (delegate == null) {
+            return null;
+        }
+        return new FilteringResourceManager(delegate);
+    }
+
+    /**
+     * Filters TaCZ/gunpack resource entries from stacked resource listings.
+     * Returns {@code raw} unchanged when nothing is skipped.
+     */
+    @Nullable
+    public static Map<ResourceLocation, List<Resource>> filterTaczResourceStacks(
+            @Nullable String type,
+            @Nullable Map<ResourceLocation, List<Resource>> raw
+    ) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        Map<PackResources, Boolean> packCache = new IdentityHashMap<>();
+        int skipped = 0;
+        for (List<Resource> stack : raw.values()) {
+            if (stack == null) continue;
+            for (Resource res : stack) {
+                if (isTaczOrGunpackResource(res, packCache)) {
+                    skipped++;
+                }
+            }
+        }
+        if (skipped == 0) {
+            return raw;
+        }
+        Map<ResourceLocation, List<Resource>> filtered = new LinkedHashMap<>(raw.size());
+        for (Map.Entry<ResourceLocation, List<Resource>> entry : raw.entrySet()) {
+            List<Resource> stack = entry.getValue();
+            if (stack == null || stack.isEmpty()) continue;
+            List<Resource> kept = new ArrayList<>(stack.size());
+            for (Resource res : stack) {
+                if (!isTaczOrGunpackResource(res, packCache)) {
+                    kept.add(res);
+                }
+            }
+            if (!kept.isEmpty()) {
+                filtered.put(entry.getKey(), kept);
+            }
+        }
+        LOGGER.info("[TML GeckoLibCompat] Skipped {} stacked TaCZ/TML '{}' resource(s) from GeckoLib scan",
+                skipped, type != null ? type : "unknown");
+        return filtered;
+    }
+
+    private static final class FilteringResourceManager implements ResourceManager {
+        private final ResourceManager delegate;
+
+        FilteringResourceManager(ResourceManager delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Set<String> getNamespaces() {
+            return delegate.getNamespaces();
+        }
+
+        @Override
+        public Optional<Resource> getResource(ResourceLocation location) {
+            return delegate.getResource(location);
+        }
+
+        @Override
+        public List<Resource> getResourceStack(ResourceLocation location) {
+            return delegate.getResourceStack(location);
+        }
+
+        @Override
+        public Map<ResourceLocation, Resource> listResources(String path, Predicate<ResourceLocation> filter) {
+            return filterTaczResources(path, delegate.listResources(path, filter));
+        }
+
+        @Override
+        public Map<ResourceLocation, List<Resource>> listResourceStacks(String path, Predicate<ResourceLocation> filter) {
+            return filterTaczResourceStacks(path, delegate.listResourceStacks(path, filter));
+        }
+
+        @Override
+        public Stream<PackResources> listPacks() {
+            return delegate.listPacks();
+        }
+    }
 
     /**
      * Filters out resources originating from TaCZ gunpacks or packs carrying {@code gunpack.meta.json}.

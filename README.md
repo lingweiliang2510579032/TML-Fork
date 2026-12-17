@@ -20,7 +20,12 @@
   - 接入 TaCZ 改装界面（Z 键），内置战术风格挂件选择器（`CharmPickerScreen`，含分类/类型/搜索与生存模式背包筛选）及实时 3D 挂件编辑器（`CharmEditorScreen`，360° 自由视口、XYZ Gizmo、7 轴精细调节、镜像、物理预设、动画预览与 JSON 导出）；
   - 支持 `TaczPolyMeshGunModel`（常规与 AR 路径）及原版/第三方 `BedrockGunModel`（`BedrockGunModelCharmMixin`）。
 - **Brainlayers 拼豆模组软兼容**：零编译期依赖支持 `brainlayers:bead_artwork`，自动裁剪外围空边距、兼容 `int[]` 与旧版 `byte[]` 像素、面剔除 3D 挤出网格、金属挂环顶行自适应居中、2-DOF 阻尼摆锤物理及 `entityCutoutNoCull` 光影兼容渲染。
-- **GeckoLib 4 资源重载兼容**：`TmlMixinConfigPlugin`（按 `LoadingModList` 与字节码探测器门控可选 Mixin，不阻断核心 TaCZ Mixin）配合 `GeckoLibResourceFilter` / `GeckoLibCacheMixin`，按包来源（`tacz_resources` / `gunpack.meta.json`）过滤 Bedrock 网格与动画文件。
+- **GeckoLib 4 资源重载兼容**：`TmlMixinConfigPlugin`（按 `LoadingModList` 与字节码探测器门控可选 Mixin，不阻断核心 TaCZ Mixin）配合 `GeckoLibResourceFilter` / `GeckoLibCacheMixin`（通过 `ResourceManager` 包装器过滤，兼容 GeckoLib 4.9.x 全系），按包来源（`tacz_resources` / `gunpack.meta.json`）过滤 Bedrock 网格与动画文件。
+- **跨版本枪包运行与转换兼容**：
+  - `DrawContextMixin` + `DrawProfileCompat` 补齐 `getDrawAnimation()` / `getDrawDurationSeconds()`，避免同步切枪状态机 Lua 脚本空值崩溃；
+  - 注册 `skin_card`、`killfx_card`、`killicon_card` 兼容物品与图标（保留配方与存档数据，消除缺物品报错）；
+  - `UniversalPackConverterMixin` 将单文件转换 JSON 上限提升至 `128 MiB`，`LegacyItemStackUpgraderMixin` 自动将配方结果大写 `"Count"` 规范化为小写 `"count"`；
+  - 移除无效 `refmap` 声明消除 NeoForge 启动告警。
 
 ## 从源码构建
 

@@ -1,42 +1,30 @@
 package com.example.taczmeshloader.mixin.geckolib;
 
 import com.example.taczmeshloader.client.GeckoLibResourceFilter;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-import java.util.Map;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
- * Excludes TaCZ/TML gunpack resources from GeckoLib's global resource scan so Bedrock
- * {@code poly_mesh} models under legacy {@code geo/} or {@code animations/} folders never
- * trip GeckoLib's strict keyframe/polygon deserializers.
+ * Wraps the {@link ResourceManager} passed into GeckoLib's {@code GeckoLibCache#loadResources}
+ * so Bedrock {@code poly_mesh} models and animations inside TaCZ/TML gunpacks are skipped
+ * across all GeckoLib 4.x releases (including 4.9.6) without relying on synthetic lambda names.
  */
 @Pseudo
 @Mixin(targets = "software.bernie.geckolib.cache.GeckoLibCache", remap = false)
 public class GeckoLibCacheMixin {
 
-    @Inject(
-            method = "lambda$loadResources$4(Lnet/minecraft/server/packs/resources/ResourceManager;Ljava/lang/String;)Ljava/util/Map;",
-            at = @At("RETURN"),
-            cancellable = true,
+    @ModifyVariable(
+            method = "loadResources",
+            at = @At("HEAD"),
+            argsOnly = true,
+            ordinal = 0,
             remap = false,
             require = 0
     )
-    private static void tml$filterTaczResources(
-            ResourceManager manager,
-            String type,
-            CallbackInfoReturnable<Map<ResourceLocation, Resource>> cir
-    ) {
-        Map<ResourceLocation, Resource> raw = cir.getReturnValue();
-        Map<ResourceLocation, Resource> filtered = GeckoLibResourceFilter.filterTaczResources(type, raw);
-        if (filtered != raw) {
-            cir.setReturnValue(filtered);
-        }
+    private static ResourceManager tml$wrapResourceManager(ResourceManager resourceManager) {
+        return GeckoLibResourceFilter.wrapResourceManager(resourceManager);
     }
 }

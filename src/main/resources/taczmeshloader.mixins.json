@@ -4,7 +4,10 @@
   "package": "com.example.taczmeshloader.mixin",
   "plugin": "com.example.taczmeshloader.mixin.TmlMixinConfigPlugin",
   "compatibilityLevel": "JAVA_21",
-  "refmap": "taczmeshloader.refmap.json",
+  "mixins": [
+    "UniversalPackConverterMixin",
+    "LegacyItemStackUpgraderMixin"
+  ],
   "client": [
     "ClientAmmoIndexMixin",
     "ClientAttachmentIndexMixin",
@@ -13,6 +16,7 @@
     "BedrockAttachmentModelMixin",
     "BedrockGunModelCharmMixin",
     "CharmEditorCameraMixin",
+    "DrawContextMixin",
     "ExternalGunItemVboRendererMixin",
     "DisplayGunMeshGroupMixin",
     "ScopeLensRendererMixin",

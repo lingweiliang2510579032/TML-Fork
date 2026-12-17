@@ -59,7 +59,9 @@ public class TmlMixinConfigPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.endsWith(".DisplayGunMeshGroupMixin")
                 || mixinClassName.endsWith(".ExternalGunItemVboRendererMixin")
-                || mixinClassName.endsWith(".TsoPipLensRendererMixin")) {
+                || mixinClassName.endsWith(".TsoPipLensRendererMixin")
+                || mixinClassName.endsWith(".UniversalPackConverterMixin")
+                || mixinClassName.endsWith(".LegacyItemStackUpgraderMixin")) {
             return targetExists(targetClassName);
         }
         return true;

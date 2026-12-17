@@ -1,5 +1,13 @@
 {
   "item.taczmeshloader.weapon_charm": "武器挂饰",
+  "item.taczmeshloader.skin_card": "皮肤卡",
+  "item.taczmeshloader.skin_card.named": "皮肤卡：%s",
+  "item.taczmeshloader.skin_card.tip.gun": "适用：%s",
+  "item.taczmeshloader.killfx_card": "终结击杀特效卡",
+  "item.taczmeshloader.killfx_card.named": "终结击杀特效卡：%s",
+  "item.taczmeshloader.killicon_card": "击杀图标卡",
+  "item.taczmeshloader.killicon_card.named": "击杀图标卡：%s",
+  "taczmeshloader.tooltip.card.compat_1211": "MC 1.21.1 兼容物品（保留枪包配方与存档数据）",
   "itemGroup.taczmeshloader.charm": "武器挂饰",
   "taczmeshloader.type.charm.name": "挂饰",
   "taczmeshloader.tooltip.charm.usage": "在改装界面（按 Z）的挂饰槽里选中安装",

@@ -1,5 +1,13 @@
 {
   "item.taczmeshloader.weapon_charm": "Weapon Charm",
+  "item.taczmeshloader.skin_card": "Skin Card",
+  "item.taczmeshloader.skin_card.named": "Skin Card: %s",
+  "item.taczmeshloader.skin_card.tip.gun": "For: %s",
+  "item.taczmeshloader.killfx_card": "Final KillFX Card",
+  "item.taczmeshloader.killfx_card.named": "Final KillFX Card: %s",
+  "item.taczmeshloader.killicon_card": "Kill Icon Card",
+  "item.taczmeshloader.killicon_card.named": "Kill Icon Card: %s",
+  "taczmeshloader.tooltip.card.compat_1211": "MC 1.21.1 compat item (preserves recipes & save data)",
   "itemGroup.taczmeshloader.charm": "Weapon Charms",
   "taczmeshloader.type.charm.name": "Charms",
   "taczmeshloader.tooltip.charm.usage": "Attach via the Charm slot in the weapon refit screen (Z)",
