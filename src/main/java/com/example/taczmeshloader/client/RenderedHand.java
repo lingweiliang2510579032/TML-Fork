@@ -44,7 +44,7 @@ public final class RenderedHand {
             var animation = FirstPersonRenderHandler.getActiveAnimationInstance();
             if (animation != null) {
                 ItemStack current = animation.currentItem();
-                return current == null ? ItemStack.EMPTY : current;
+                if (current != null && !current.isEmpty()) return current;
             }
         } catch (Throwable ignored) {
         }

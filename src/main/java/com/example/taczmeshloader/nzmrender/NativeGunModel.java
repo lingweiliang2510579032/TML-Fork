@@ -470,6 +470,13 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
 
     @Override
     public void render(PoseStack stack, ItemStack gun, ItemDisplayContext context, RenderType type, int light, int overlay) {
+        render(stack, gun, context, type, light, overlay, 1.0f, 1.0f, 1.0f, 1.0f,
+                Minecraft.getInstance().renderBuffers().bufferSource());
+    }
+
+    @Override
+    public void render(PoseStack stack, ItemStack gun, ItemDisplayContext context, RenderType type, int light, int overlay,
+                       float red, float green, float blue, float alpha, MultiBufferSource bufferSource) {
         boolean inShadowPass = isShadowPass();
         int gpuStageTok = GpuStageTimer.push(inShadowPass ? GpuStageTimer.Stage.SHADOW : GpuStageTimer.Stage.NZM_GUN);
         NativeShadowFrame shadowFrame = null;
@@ -478,7 +485,7 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
             int nzmPreviousPass = nzmWorkStarted != 0 ? NativeWorkTiming.enter(context.firstPerson()) : -1;
             try {
                 if (presentation == null || materials == null) {
-                    super.render(stack, gun, context, type, light, overlay);
+                    super.render(stack, gun, context, type, light, overlay, red, green, blue, alpha, bufferSource);
                     return;
                 }
                 boolean firstPerson = context.firstPerson();
@@ -500,7 +507,7 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                 boolean allowFirstPersonHands = firstPerson && getRenderHand();
                 if (firstPerson) setRenderHand(false);
                 try {
-                    super.render(stack, gun, context, type, light, overlay);
+                    super.render(stack, gun, context, type, light, overlay, red, green, blue, alpha, bufferSource);
                     Minecraft mc = Minecraft.getInstance();
                     var itemScope = NativeHeldItemScope.current(stack, gun, context);
                     var holder = itemScope == null ? NativeRenderHolder.current(stack, context) : itemScope.player();
@@ -939,7 +946,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             presentation.thirdPersonHands == null ? null : presentation.thirdPersonHands.calibration(skinId, mode))))) {
                         return;
                     }
-                    MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+                    MultiBufferSource.BufferSource buffers = (bufferSource instanceof MultiBufferSource.BufferSource bs)
+                            ? bs : mc.renderBuffers().bufferSource();
                     mc.gameRenderer.lightTexture().turnOnLightLayer();
                     Matrix4f previousProjection = firstPerson
                             ? prevProjectionScratch.set(RenderSystem.getProjectionMatrix()) : null;
