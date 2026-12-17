@@ -21,3 +21,7 @@ Thumbs.db
 
 # ソースフォルダ内のバックアップ zip
 src/**/*.zip
+
+# Build JAR artifacts (never commit)
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

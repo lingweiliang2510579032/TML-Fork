@@ -51,4 +51,8 @@ public final class MeshyRenderTypes extends RenderType {
     public static RenderType translucentGlass(ResourceLocation texture) {
         return TRANSLUCENT_GLASS.apply(texture);
     }
+
+    public static RenderType emissive(ResourceLocation texture) {
+        return RenderType.entityTranslucentEmissive(texture);
+    }
 }

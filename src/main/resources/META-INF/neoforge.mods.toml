@@ -21,16 +21,16 @@ modId="tacz"
 type="required"
 versionRange="[1.2.0,)"
 ordering="AFTER"
-side="CLIENT"
+side="BOTH"
 
 [[mods]]
 modId="taczmeshloader"
-version="0.3.0"
-authors = "VellEagle"
-displayName="TacZ Mesh Loader"
-displayURL = "https://www.curseforge.com/minecraft/mc-mods/tacz-mesh-loader"
+version="1.0.0"
+authors = "VellEagle, yuye"
+displayName="TML-Fork"
+displayURL = "https://github.com/lingweiliang2510579032/TML-Fork"
 logoFile = "tmllogo.png"
-description='''This mod allows TacZ to load mesh geometry created with the Meshy plugin.'''
+description='''TML-Fork for NeoForge 1.21.1: extends TacZ Mesh Loader with weapon charms/dolls, interactive 3D charm editor, Brainlayers bead artwork compat, and GeckoLib resource filtering.'''
 
 [[mixins]]
 config = "taczmeshloader.mixins.json"

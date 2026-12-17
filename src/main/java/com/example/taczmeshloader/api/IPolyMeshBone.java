@@ -26,6 +26,12 @@ public interface IPolyMeshBone {
     default float getScaleY() { return 1f; }
     default float getScaleZ() { return 1f; }
 
+    default float getOffsetX() { return 0f; }
+    default float getOffsetY() { return 0f; }
+    default float getOffsetZ() { return 0f; }
+
+    default org.joml.Quaternionf getAdditionalQuaternion() { return null; }
+
     boolean isVisible();
 
     /** illuminated サフィックス付きボーンはフルブライト描画される */

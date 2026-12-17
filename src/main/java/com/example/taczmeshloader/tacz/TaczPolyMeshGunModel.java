@@ -246,6 +246,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 mc2.gameRenderer.lightTexture().turnOffLightLayer();
             }
             poseStack.popPose();
+            if (!isGuiLike && transformType != ItemDisplayContext.GUI) {
+                com.example.taczmeshloader.charm.CharmRenderer.render(
+                        this, this.polyMeshModel, stack, poseStack, bufferSource, transformType, safeLight, safeOverlay);
+            }
         } finally {
             if (shouldRestoreAcceleration) {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
@@ -334,6 +338,11 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (!arMeshesDrawn) {
             // 念のため: TacZ が AR 用の経路を通らなかった場合は、今のレイヤーのまま描く
             drawMeshesForAccelerated(poseStack, bufferSource);
+        }
+        if (!com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                && transformType != ItemDisplayContext.GUI) {
+            com.example.taczmeshloader.charm.CharmRenderer.render(
+                    this, this.polyMeshModel, stack, poseStack, bufferSource, transformType, light, overlay);
         }
     }
 
@@ -431,6 +440,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                com.example.taczmeshloader.charm.CharmRenderer.registerSocketsForGun(this.polyMeshModel, rawJson);
 
                 // cubes の消去は一切行わない（クラス Javadoc 参照）
 
@@ -678,6 +688,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         @Override public float getScaleX()       { return part.xScale == 0 ? 1f : part.xScale; }
         @Override public float getScaleY()       { return part.yScale == 0 ? 1f : part.yScale; }
         @Override public float getScaleZ()       { return part.zScale == 0 ? 1f : part.zScale; }
+        @Override public float getOffsetX()      { return part.offsetX; }
+        @Override public float getOffsetY()      { return part.offsetY; }
+        @Override public float getOffsetZ()      { return part.offsetZ; }
+        @Override public org.joml.Quaternionf getAdditionalQuaternion() { return part.additionalQuaternion; }
         @Override public boolean isVisible()     { return part.visible; }
         @Override public boolean isIlluminated() { return part.illuminated; }
         @Override

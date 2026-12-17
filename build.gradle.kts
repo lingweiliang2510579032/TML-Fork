@@ -7,7 +7,7 @@ group = "com.example"
 version = "1.0.0"
 
 base {
-    archivesName.set("taczmeshloader-neoforge-1.21.1")
+    archivesName.set("TML-Fork-neoforge-1.21.1")
 }
 
 neoForge {

@@ -1,7 +1,9 @@
 package com.example.taczmeshloader.core;
 
+import com.example.taczmeshloader.animation.SocketPoseProvider;
 import com.example.taczmeshloader.api.IPolyMeshBone;
 import com.mojang.blaze3d.vertex.*;
+import org.joml.Matrix4f;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -58,6 +60,10 @@ public class PolyMeshModel {
     private boolean ocularBonesHidden = false;
     private boolean ocularRingBonesHidden = false;
 
+    private final SocketPoseProvider socketPoseProvider = new SocketPoseProvider();
+    private List<String> cachedAllBoneNames = null;
+    private Map<String, String> cachedBoneParentMap = null;
+
     private static final Function<ResourceLocation, RenderType> TRANSLUCENT_CULL =
             Util.memoize(RenderType::entityTranslucentCull);
 
@@ -80,6 +86,90 @@ public class PolyMeshModel {
      * ファイル自体は必ず存在する。「ファイルがある」ではなく「メッシュがある」を判定するために使う。
      */
     public boolean hasAnyMesh() { return !meshMap.isEmpty(); }
+
+    public SocketPoseProvider getSocketPoseProvider() { return socketPoseProvider; }
+
+    public List<String> getAllBoneNames() {
+        if (cachedAllBoneNames != null) return cachedAllBoneNames;
+        List<String> names = new ArrayList<>();
+        Map<String, String> parents = new LinkedHashMap<>();
+        collectHierarchy(this.root, null, names, parents);
+        cachedAllBoneNames = Collections.unmodifiableList(names);
+        cachedBoneParentMap = Collections.unmodifiableMap(parents);
+        return cachedAllBoneNames;
+    }
+
+    public Map<String, String> getBoneParentMap() {
+        if (cachedBoneParentMap == null) getAllBoneNames();
+        return cachedBoneParentMap;
+    }
+
+    private void collectHierarchy(IPolyMeshBone bone, String parentName, List<String> names, Map<String, String> parents) {
+        String name = bone.getName();
+        boolean isReal = name != null && !name.isEmpty() && !"meshy_dummy_root".equals(name) && !"root".equals(name);
+        if (isReal) {
+            names.add(name);
+            if (parentName != null) parents.put(name, parentName);
+        }
+        String nextParent = isReal ? name : parentName;
+        for (IPolyMeshBone child : bone.getChildren()) {
+            collectHierarchy(child, nextParent, names, parents);
+        }
+    }
+
+    /**
+     * Walks the live bone hierarchy directly to resolve any bone's matrix relative to {@code basePs},
+     * including non-mesh locator bones skipped by the mesh render prune.
+     */
+    public boolean computeBonePose(String targetBone, PoseStack basePs, Matrix4f outMat) {
+        if (targetBone == null || targetBone.isEmpty() || basePs == null || outMat == null) return false;
+        basePs.pushPose();
+        try {
+            return findAndComputePose(this.root, targetBone, basePs, outMat);
+        } finally {
+            basePs.popPose();
+        }
+    }
+
+    private boolean findAndComputePose(IPolyMeshBone bone, String targetBone, PoseStack ps, Matrix4f outMat) {
+        ps.pushPose();
+        try {
+            bone.applyTransform(ps);
+            if (targetBone.equals(bone.getName())) {
+                outMat.set(ps.last().pose());
+                return true;
+            }
+            for (IPolyMeshBone child : bone.getChildren()) {
+                if (findAndComputePose(child, targetBone, ps, outMat)) return true;
+            }
+            return false;
+        } finally {
+            ps.popPose();
+        }
+    }
+
+    public void renderAllPolyMeshesConsumer(PoseStack ps, VertexConsumer vc, int light, int overlay,
+                                            float r, float g, float b, float a) {
+        if (meshMap.isEmpty()) return;
+        renderAllBonesConsumer(this.root, ps, vc, light, overlay, r, g, b, a);
+    }
+
+    private void renderAllBonesConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer vc,
+                                        int light, int overlay, float r, float g, float b, float a) {
+        if (!bone.isVisible() || !meshAncestorBones.contains(bone.getName())) return;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        List<PolyMesh> meshes = meshMap.get(bone.getName());
+        if (meshes != null) {
+            for (PolyMesh mesh : meshes) {
+                mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderAllBonesConsumer(child, ps, vc, light, overlay, r, g, b, a);
+        }
+        ps.popPose();
+    }
 
     private boolean buildMeshAncestors(IPolyMeshBone bone, Deque<String> path) {
         String name = bone.getName();
@@ -143,6 +233,9 @@ public class PolyMeshModel {
 
     public void renderCutoutOnly(PoseStack ps, MultiBufferSource buf,
                                  ResourceLocation tex, int light, int overlay, boolean useVBO) {
+        if (socketPoseProvider.hasCaptureBones()) {
+            socketPoseProvider.beginFrame();
+        }
         // 設定でメッシュの影を切っている場合、シェーダーの影の描画では何もしない
         if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
         if (useVBO && (FORCE_CONSUMER_PATH || shaderPackForbidsVbo())) useVBO = false;
@@ -289,6 +382,9 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        if (socketPoseProvider.isCaptureBone(bone.getName())) {
+            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
+        }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
         if (isTranslucent == translucentPass) {
@@ -332,6 +428,9 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        if (socketPoseProvider.isCaptureBone(bone.getName())) {
+            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
+        }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
         if (isTranslucent == translucentPass) {
