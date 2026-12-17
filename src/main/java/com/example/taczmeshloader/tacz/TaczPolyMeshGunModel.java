@@ -64,6 +64,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private String defaultSkinId = "base";
     private final Map<String, ResourceLocation> skinTextures = new LinkedHashMap<>();
     private com.example.taczmeshloader.tacz.GunConfig gunConfig = null;
+    private com.example.taczmeshloader.render.FxIndependentAnimation independentClip = null;
+    private com.example.taczmeshloader.render.FxIndependentAnimation.Binding independentBinding = null;
+    private Map<String, float[]> staticScales = new java.util.HashMap<>();
     private com.example.taczmeshloader.render.InspectMeshFade.Policy inspectFadePolicy = null;
     private final Map<String, StarflowCfg> skinStarflow = new LinkedHashMap<>();
     private final java.util.Set<String> skinNoStarflow = new java.util.HashSet<>();
@@ -144,6 +147,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
 
         this.lastSkinStack = stack;
+        if (this.independentClip != null && transformType.firstPerson()) {
+            double indepTime = com.example.taczmeshloader.render.FxParticles.independentAnimationTime(this);
+            if (Double.isFinite(indepTime)) {
+                LAST_LOCAL_FP_MODEL = this;
+                if (this.independentBinding == null) {
+                    this.independentBinding = this.independentClip.bind(this);
+                }
+                this.independentBinding.apply(indepTime);
+            }
+        }
         final boolean isFirstPersonFx = transformType.firstPerson()
                 && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
                 && !com.tacz.guns.compat.iris.IrisCompat.isRenderShadow();
@@ -153,7 +166,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                     com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix());
             if (hasFxParticles()) {
                 activeFxEmitters();
-                com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
             }
         }
         final String activeSkin = resolveActiveSkinId(stack);
@@ -241,12 +253,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // AR 使用中は、メッシュを TacZ のキューブと同じレイヤーに入れて、ステンシル処理を TacZ に合わせる
         // （renderWithAccelerated / renderAccelerated を参照）。
         // AR_TEST_ENABLED を false にすると、元の動作（メッシュ銃は常に AR を止める）に戻る。
-        if (AR_TEST_ENABLED && !isGuiLike && alpha >= 1.0F
+        if (AR_TEST_ENABLED && !isGuiLike && !tmlGunSurface && alpha >= 1.0F
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
             try {
                 renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
                         red, green, blue, alpha, bufferSource, effectiveTexture);
+                if (isFirstPersonFx && hasFxParticles()) {
+                    com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
+                }
             } finally {
                 if (tmlGunSurface) {
                     com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
@@ -344,6 +359,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             }
             if (!isGuiLike) {
                 mc2.gameRenderer.lightTexture().turnOffLightLayer();
+            }
+            if (isFirstPersonFx && hasFxParticles()) {
+                com.example.taczmeshloader.render.FxParticles.onSourceRendered(this);
             }
             poseStack.popPose();
             if (!isGuiLike && transformType != ItemDisplayContext.GUI) {
@@ -712,6 +730,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                this.staticScales = new java.util.HashMap<>(this.polyMeshModel.getStaticScales());
+                applyStaticScales();
                 this.sourceGeo = modelLocation;
                 this.gunConfig = GunConfig.fromGeo(rawJson);
                 applyFxAndShotConfig(this.gunConfig);
@@ -877,9 +897,23 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     @Override
     public void cleanAnimationTransform() {
         super.cleanAnimationTransform();
+        applyStaticScales();
         // super.cleanAnimationTransform() が additionalMagazineNode.visible = false にする。
         // PolyMeshModel 側の除外設定は render() の冒頭で毎フレーム再設定するため、
         // ここで明示的にリセットする必要はない。
+    }
+
+    private void applyStaticScales() {
+        if (staticScales.isEmpty()) return;
+        for (Map.Entry<String, float[]> entry : staticScales.entrySet()) {
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper wrapper = modelMap.get(entry.getKey());
+            if (wrapper != null) {
+                float[] sc = entry.getValue();
+                wrapper.setScaleX(sc[0]);
+                wrapper.setScaleY(sc[1]);
+                wrapper.setScaleZ(sc[2]);
+            }
+        }
     }
 
     /**
@@ -1178,6 +1212,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private double SHOT_FX_CHAIN_JITTER = 0.0;
 
     private void applyFxAndShotConfig(@Nullable GunConfig cfg) {
+        com.example.taczmeshloader.render.FxParticles.invalidateIndependentAnimation(this);
+        this.independentClip = cfg == null ? null : cfg.independentAnimation;
+        this.independentBinding = null;
         if (cfg == null) {
             fxEmitters = List.of();
             SHOT_FX_ENABLED = false;

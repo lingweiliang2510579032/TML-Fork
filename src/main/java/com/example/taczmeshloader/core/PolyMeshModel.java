@@ -184,8 +184,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         bone.applyTransform(ps);
         float[] bo = bonePositionOffsets.get(name);
         if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
-        float[] sc = staticScales.get(name);
-        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
 
         boolean isTranslucent = translucentBones.contains(name);
         boolean isTexOverride = !customPassBones.isEmpty() && customPassBones.contains(name);
@@ -408,8 +406,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         bone.applyTransform(ps);
         float[] bo = bonePositionOffsets.get(bone.getName());
         if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
-        float[] sc = staticScales.get(bone.getName());
-        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
         if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
@@ -873,7 +869,9 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
+        boolean inspectFaded = inspectFadeAlpha < 0.999f && inspectFadeBones.contains(bone.getName());
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())
+                && !inspectFaded && !isSkippedByCustomPass(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
@@ -918,8 +916,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         bone.applyTransform(ps);
         float[] bo = bonePositionOffsets.get(bone.getName());
         if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
-        float[] sc = staticScales.get(bone.getName());
-        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
         if (socketPoseProvider.isCaptureBone(bone.getName())) {
             socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
         }
@@ -1271,8 +1267,6 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         bone.applyTransform(ps);
         float[] bo = bonePositionOffsets.get(name);
         if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
-        float[] sc = staticScales.get(name);
-        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
         if (bones.contains(name) && !isSkinHidden(name) && !isInspectHidden(name)) {
             List<PolyMesh> meshes = meshMap.get(name);
             if (meshes != null) {
