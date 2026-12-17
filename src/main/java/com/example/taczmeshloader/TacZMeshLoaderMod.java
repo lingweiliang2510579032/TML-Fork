@@ -5,7 +5,17 @@ import com.example.taczmeshloader.charm.CharmRefitScreenHook;
 import com.example.taczmeshloader.charm.ManageGunCharmPayload;
 import com.example.taczmeshloader.charm.UpdateGunCharmTransformPayload;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
+import com.example.taczmeshloader.client.GunSkinCatalog;
+import com.example.taczmeshloader.client.MeleeSkinScreen;
 import com.example.taczmeshloader.item.ModItems;
+import com.example.taczmeshloader.item.SkinCardItem;
+import com.example.taczmeshloader.killicon.KillIconCardItem;
+import com.example.taczmeshloader.killicon.KillIconHudOverlay;
+import com.example.taczmeshloader.killicon.KillIconRegistry;
+import com.example.taczmeshloader.killicon.KillIconServerHandler;
+import com.example.taczmeshloader.killicon.ManageWeaponKillIconPayload;
+import com.example.taczmeshloader.killicon.TriggerKillIconPayload;
+import com.example.taczmeshloader.network.SetGunSkinPayload;
 import com.example.taczmeshloader.render.MeshyBatchFlushHandler;
 import com.example.taczmeshloader.render.ShaderStateTracker;
 import com.example.taczmeshloader.tacz.TaczMeshyIntegration;
@@ -33,19 +43,28 @@ public class TacZMeshLoaderMod {
         ModItems.TABS.register(modEventBus);
         modEventBus.addListener(this::registerPayloads);
         NeoForge.EVENT_BUS.addListener(CharmCatalog::onAddReloadListeners);
+        NeoForge.EVENT_BUS.addListener(KillIconRegistry::onAddReloadListeners);
+        NeoForge.EVENT_BUS.register(KillIconServerHandler.INSTANCE);
 
         if (FMLLoader.getDist() == Dist.CLIENT) {
             modEventBus.addListener(TaczMeshyIntegration::onClientSetup);
             modEventBus.addListener(CharmCatalog::onRegisterClientReloadListeners);
+            modEventBus.addListener(GunSkinCatalog::onRegisterClientReloadListeners);
+            modEventBus.addListener(KillIconRegistry::onRegisterClientReloadListeners);
             modEventBus.addListener(WeaponCharmItem.ClientRender::registerClientExtensions);
-            LOGGER.info("[TML-Fork] Registered TacZ client setup, charm catalog & item renderer.");
+            modEventBus.addListener(SkinCardItem.ClientRender::registerClientExtensions);
+            modEventBus.addListener(KillIconCardItem.ClientRender::registerClientExtensions);
+            modEventBus.addListener(KillIconHudOverlay::onRegisterGuiLayers);
+            LOGGER.info("[TML-Fork] Registered TacZ client setup, charm/skin/killicon catalogs, HUD layer & item renderers.");
 
             NeoForge.EVENT_BUS.register(MeshyBatchFlushHandler.class);
             NeoForge.EVENT_BUS.register(ShaderStateTracker.class);
             NeoForge.EVENT_BUS.addListener(WeaponCharmItem.ClientRender::onClientTick);
             NeoForge.EVENT_BUS.addListener(CharmRefitScreenHook::onScreenInit);
             NeoForge.EVENT_BUS.addListener(CharmRefitScreenHook::onScreenRender);
-            LOGGER.info("[TML-Fork] Registered charm refit UI hook, batch flush handler & shader state tracker.");
+            NeoForge.EVENT_BUS.addListener(MeleeSkinScreen::onKey);
+            NeoForge.EVENT_BUS.addListener(KillIconHudOverlay::onClientLogout);
+            LOGGER.info("[TML-Fork] Registered unified refit UI hook, melee refit keybind, batch flush handler & shader state tracker.");
         }
     }
 
@@ -60,6 +79,21 @@ public class TacZMeshLoaderMod {
                 UpdateGunCharmTransformPayload.TYPE,
                 UpdateGunCharmTransformPayload.STREAM_CODEC,
                 UpdateGunCharmTransformPayload::handle
+        );
+        registrar.playToServer(
+                SetGunSkinPayload.TYPE,
+                SetGunSkinPayload.STREAM_CODEC,
+                SetGunSkinPayload::handle
+        );
+        registrar.playToServer(
+                ManageWeaponKillIconPayload.TYPE,
+                ManageWeaponKillIconPayload.STREAM_CODEC,
+                ManageWeaponKillIconPayload::handle
+        );
+        registrar.playToClient(
+                TriggerKillIconPayload.TYPE,
+                TriggerKillIconPayload.STREAM_CODEC,
+                TriggerKillIconPayload::handle
         );
     }
 }

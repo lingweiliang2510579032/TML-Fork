@@ -1,5 +1,7 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.client.GunDisplayIdAccess;
+import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.tacz.TaczPolyMeshGunModel;
 import com.tacz.guns.client.model.BedrockGunModel;
 import com.tacz.guns.client.resource.GunDisplayInstance;
@@ -20,13 +22,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.lang.reflect.Field;
 
 @Mixin(value = GunDisplayInstance.class, remap = false)
-public class GunDisplayInstanceMixin {
+public class GunDisplayInstanceMixin implements GunDisplayIdAccess {
+
+    @Shadow
+    private ResourceLocation displayId;
 
     @Shadow
     private BedrockGunModel gunModel;
 
     @Shadow
     private Pair<BedrockGunModel, ResourceLocation> lodModel; // TacZ 1.2.0 で volatile が外れたため合わせた
+
+    @Override
+    public ResourceLocation taczmeshloader$displayId() {
+        return this.displayId;
+    }
 
     // -----------------------------------------------------------------------
     // 通常モデル（既存）
@@ -42,6 +52,7 @@ public class GunDisplayInstanceMixin {
         // 1) 従来どおり "model_type": "mesh" が指定された銃（TacZ が TML 用のモデルで作成済み）
         if (this.gunModel instanceof TaczPolyMeshGunModel polyModel) {
             polyModel.loadPolyMesh(geoPath);
+            GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
             return;
         }
 
@@ -63,6 +74,7 @@ public class GunDisplayInstanceMixin {
         polyModel.loadPolyMesh(geoPath);
         if (!polyModel.hasMeshData()) return;
         this.gunModel = polyModel;
+        GunSkinCatalog.rememberDisplayGeo(this.displayId, geoPath);
     }
 
     // -----------------------------------------------------------------------

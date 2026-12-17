@@ -14,6 +14,7 @@ import net.minecraft.Util;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
+import javax.annotation.Nullable;
 import java.util.*;
 import java.util.function.Function;
 
@@ -61,6 +62,10 @@ public class PolyMeshModel {
     private boolean ocularRingBonesHidden = false;
 
     private final SocketPoseProvider socketPoseProvider = new SocketPoseProvider();
+    private final Map<String, Set<String>> boneSkins = new LinkedHashMap<>();
+    private final Map<String, Set<String>> skinHiddenCache = new HashMap<>();
+    private Set<String> skinHiddenBones = Collections.emptySet();
+    private String activeSkinId = "";
     private List<String> cachedAllBoneNames = null;
     private Map<String, String> cachedBoneParentMap = null;
 
@@ -88,6 +93,34 @@ public class PolyMeshModel {
     public boolean hasAnyMesh() { return !meshMap.isEmpty(); }
 
     public SocketPoseProvider getSocketPoseProvider() { return socketPoseProvider; }
+
+    public void setActiveSkin(@Nullable String skinId) {
+        String eff = (skinId == null || skinId.isBlank()) ? "base" : skinId;
+        if (eff.equals(this.activeSkinId)) return;
+        this.activeSkinId = eff;
+        if (this.boneSkins.isEmpty()) {
+            this.skinHiddenBones = Collections.emptySet();
+            return;
+        }
+        this.skinHiddenBones = this.skinHiddenCache.computeIfAbsent(eff, id -> computeSkinHiddenBones(this.boneSkins, id));
+    }
+
+    public static Set<String> computeSkinHiddenBones(Map<String, Set<String>> boneSkins, @Nullable String skinId) {
+        if (boneSkins == null || boneSkins.isEmpty()) return Collections.emptySet();
+        String eff = (skinId == null || skinId.isBlank()) ? "base" : skinId;
+        Set<String> hidden = new HashSet<>();
+        for (Map.Entry<String, Set<String>> entry : boneSkins.entrySet()) {
+            Set<String> allow = entry.getValue();
+            if (allow != null && !allow.isEmpty() && !allow.contains(eff)) {
+                hidden.add(entry.getKey());
+            }
+        }
+        return hidden.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(hidden);
+    }
+
+    private boolean isSkinHidden(String boneName) {
+        return !skinHiddenBones.isEmpty() && skinHiddenBones.contains(boneName);
+    }
 
     public List<String> getAllBoneNames() {
         if (cachedAllBoneNames != null) return cachedAllBoneNames;
@@ -159,10 +192,12 @@ public class PolyMeshModel {
         if (!bone.isVisible() || !meshAncestorBones.contains(bone.getName())) return;
         ps.pushPose();
         bone.applyTransform(ps);
-        List<PolyMesh> meshes = meshMap.get(bone.getName());
-        if (meshes != null) {
-            for (PolyMesh mesh : meshes) {
-                mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+        if (!isSkinHidden(bone.getName())) {
+            List<PolyMesh> meshes = meshMap.get(bone.getName());
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+                }
             }
         }
         for (IPolyMeshBone child : bone.getChildren()) {
@@ -202,8 +237,27 @@ public class PolyMeshModel {
         if (bones == null) return;
         for (JsonElement boneElem : bones) {
             JsonObject boneObj = boneElem.getAsJsonObject();
-            if (!boneObj.has("poly_mesh") || !boneObj.has("name")) continue;
+            if (!boneObj.has("name")) continue;
             String name = boneObj.get("name").getAsString();
+            if (boneObj.has("skins")) {
+                Set<String> allow = new LinkedHashSet<>();
+                JsonElement sk = boneObj.get("skins");
+                if (sk.isJsonArray()) {
+                    for (JsonElement el : sk.getAsJsonArray()) {
+                        if (el.isJsonPrimitive()) {
+                            String v = el.getAsString().trim();
+                            if (!v.isEmpty()) allow.add(v);
+                        }
+                    }
+                } else if (sk.isJsonPrimitive()) {
+                    String v = sk.getAsString().trim();
+                    if (!v.isEmpty()) allow.add(v);
+                }
+                if (!allow.isEmpty()) {
+                    boneSkins.put(name, Collections.unmodifiableSet(allow));
+                }
+            }
+            if (!boneObj.has("poly_mesh")) continue;
             float pX=0, pY=0, pZ=0;
             if (boneObj.has("pivot")) {
                 JsonArray p = boneObj.getAsJsonArray("pivot");
@@ -387,7 +441,7 @@ public class PolyMeshModel {
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass) {
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
@@ -433,7 +487,7 @@ public class PolyMeshModel {
         }
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass) {
+        if (isTranslucent == translucentPass && !isSkinHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;

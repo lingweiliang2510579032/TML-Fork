@@ -4,11 +4,18 @@ import com.example.taczmeshloader.TacZMeshLoaderMod;
 import com.example.taczmeshloader.charm.CharmCatalog;
 import com.example.taczmeshloader.charm.CharmDefinition;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
+import com.example.taczmeshloader.client.GunSkinCatalog;
+import com.example.taczmeshloader.killicon.KillIconCardItem;
+import com.example.taczmeshloader.killicon.KillIconDefinition;
+import com.example.taczmeshloader.killicon.KillIconRegistry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -29,9 +36,9 @@ public final class ModItems {
             () -> new WeaponCharmItem(new Item.Properties().stacksTo(16))
     );
 
-    public static final DeferredItem<TmlCompatCardItem> SKIN_CARD = ITEMS.register(
+    public static final DeferredItem<SkinCardItem> SKIN_CARD = ITEMS.register(
             "skin_card",
-            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.SKIN, new Item.Properties().stacksTo(16))
+            () -> new SkinCardItem(new Item.Properties().stacksTo(16))
     );
 
     public static final DeferredItem<TmlCompatCardItem> KILLFX_CARD = ITEMS.register(
@@ -39,9 +46,9 @@ public final class ModItems {
             () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.KILLFX, new Item.Properties().stacksTo(16))
     );
 
-    public static final DeferredItem<TmlCompatCardItem> KILLICON_CARD = ITEMS.register(
+    public static final DeferredItem<KillIconCardItem> KILLICON_CARD = ITEMS.register(
             "killicon_card",
-            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.KILLICON, new Item.Properties().stacksTo(16))
+            () -> new KillIconCardItem(new Item.Properties().stacksTo(16))
     );
 
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> CHARM_TAB = TABS.register(
@@ -57,6 +64,41 @@ public final class ModItems {
                     })
                     .build()
     );
+
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> SKIN_TAB = TABS.register(
+            "skin",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.taczmeshloader.skin"))
+                    .icon(() -> new ItemStack(SKIN_CARD.get()))
+                    .displayItems((params, output) -> {
+                        if (FMLEnvironment.dist == Dist.CLIENT) {
+                            ClientTabs.populateSkins(output);
+                        }
+                    })
+                    .build()
+    );
+
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> KILLICON_TAB = TABS.register(
+            "killicon",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.taczmeshloader.killicon"))
+                    .icon(() -> new ItemStack(KILLICON_CARD.get()))
+                    .displayItems((params, output) -> {
+                        for (KillIconDefinition def : KillIconRegistry.allDefinitions()) {
+                            output.accept(KillIconCardItem.create(def.id, 1));
+                        }
+                    })
+                    .build()
+    );
+
+    @OnlyIn(Dist.CLIENT)
+    private static final class ClientTabs {
+        static void populateSkins(CreativeModeTab.Output output) {
+            for (ItemStack card : GunSkinCatalog.allSkinCards()) {
+                output.accept(card);
+            }
+        }
+    }
 
     private ModItems() {}
 }

@@ -1,7 +1,11 @@
 package com.example.taczmeshloader.tacz;
 
+import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.core.PolyMeshModel;
 import com.example.taczmeshloader.api.IPolyMeshBone;
+import com.example.taczmeshloader.util.TmlItemData;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -15,6 +19,7 @@ import com.tacz.guns.client.model.listener.model.ModelAdditionalMagazineListener
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
@@ -24,6 +29,8 @@ import net.neoforged.api.distmarker.OnlyIn;
 import javax.annotation.Nullable;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -43,6 +50,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private List<IPolyMeshBone> cachedRootChildren = null;
     /** LODモデル用にテクスチャを固定する場合にセット。nullなら通常通りTimelessAPIから取得。 */
     private ResourceLocation overrideTexture = null;
+    private String skinNbtKey = "MeshSkin";
+    private String defaultSkinId = "base";
+    private final Map<String, ResourceLocation> skinTextures = new LinkedHashMap<>();
     /**
      * MAG_NORMAL_NODE 配下に poly_mesh があるかどうかのキャッシュ（loadPolyMesh 時に確定）。
      * additional_magazine のメッシュ描画要否判定に使う。
@@ -101,6 +111,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             return;
         }
 
+        final String activeSkin = resolveActiveSkinId(stack);
+        final ResourceLocation effectiveTexture = resolveEffectiveTexture(activeSkin, cachedTexture);
+        this.polyMeshModel.setActiveSkin(activeSkin);
+
         int safeLight = light;
         int safeOverlay = overlay;
 
@@ -155,7 +169,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
             renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
-                    red, green, blue, alpha, bufferSource);
+                    red, green, blue, alpha, bufferSource, effectiveTexture);
             return;
         }
         final boolean shouldRestoreAcceleration = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
@@ -227,14 +241,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 });
                 com.mojang.blaze3d.systems.RenderSystem.stencilOp(
                         org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP);
-                renderPolyMeshWithStencil(poseStack, bufferSource, cachedTexture, safeLight, safeOverlay, useVBO);
+                renderPolyMeshWithStencil(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
                 if (stencilUsed[0]) {
                     com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
                 }
                 com.mojang.blaze3d.systems.RenderSystem.clearStencil(0);
                 com.mojang.blaze3d.systems.RenderSystem.clear(org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT, Minecraft.ON_OSX);
             } else {
-                renderPolyMeshNormal(poseStack, bufferSource, cachedTexture, safeLight, safeOverlay, useVBO);
+                renderPolyMeshNormal(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
                 if (stencilKept) {
                     // TacZ が本来行うはずだった後始末（Mixin で止めた分）をここで行う
                     com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
@@ -324,9 +338,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private void renderWithAccelerated(PoseStack poseStack, ItemStack stack, ItemDisplayContext transformType,
                                        RenderType renderType, int light, int overlay,
                                        float red, float green, float blue, float alpha,
-                                       MultiBufferSource bufferSource) {
+                                       MultiBufferSource bufferSource, ResourceLocation effectiveTexture) {
         arMeshesDrawn = false;
-        arTexture = cachedTexture;
+        arTexture = effectiveTexture;
         arLight = light;
         arOverlay = overlay;
         arRenderActive = true;
@@ -440,6 +454,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                loadSkinExtras(modelLocation, rawJson);
                 com.example.taczmeshloader.charm.CharmRenderer.registerSocketsForGun(this.polyMeshModel, rawJson);
 
                 // cubes の消去は一切行わない（クラス Javadoc 参照）
@@ -617,6 +632,56 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     public boolean hasMeshData() { return polyMeshModel != null && polyMeshModel.hasAnyMesh(); }
 
     /** LODモデル用テクスチャを固定する。checkLod介入時に呼ぶ。 */
+    private void loadSkinExtras(ResourceLocation modelLocation, JsonObject rawJson) {
+        this.skinTextures.clear();
+        this.skinNbtKey = "MeshSkin";
+        this.defaultSkinId = "base";
+        if (rawJson == null || !rawJson.has("extras") || !rawJson.get("extras").isJsonObject()) return;
+        JsonObject extras = rawJson.getAsJsonObject("extras");
+        GunSkinCatalog.rememberGeoSkins(modelLocation, extras);
+        if (extras.has("skin_nbt_key") && extras.get("skin_nbt_key").isJsonPrimitive()) {
+            String k = extras.get("skin_nbt_key").getAsString().trim();
+            if (!k.isEmpty()) this.skinNbtKey = k;
+        }
+        if (!extras.has("skins") || !extras.get("skins").isJsonArray()) return;
+        JsonArray arr = extras.getAsJsonArray("skins");
+        boolean first = true;
+        for (JsonElement el : arr) {
+            if (!el.isJsonObject()) continue;
+            JsonObject sk = el.getAsJsonObject();
+            if (!sk.has("id") || !sk.get("id").isJsonPrimitive()) continue;
+            String id = sk.get("id").getAsString().trim();
+            if (id.isEmpty()) continue;
+            if (first) {
+                this.defaultSkinId = id;
+                first = false;
+            }
+            if (sk.has("texture") && sk.get("texture").isJsonPrimitive()) {
+                ResourceLocation tex = GunSkinCatalog.normalizeTextureLocation(sk.get("texture").getAsString());
+                if (tex != null) {
+                    this.skinTextures.put(id, tex);
+                }
+            }
+        }
+    }
+
+    private String resolveActiveSkinId(@Nullable ItemStack stack) {
+        if (stack != null && !stack.isEmpty()) {
+            CompoundTag tag = TmlItemData.getTag(stack);
+            if (tag != null && tag.contains(this.skinNbtKey)) {
+                String val = tag.getString(this.skinNbtKey).trim();
+                if (!val.isEmpty()) return val;
+            }
+        }
+        return this.defaultSkinId;
+    }
+
+    private ResourceLocation resolveEffectiveTexture(String activeSkin, ResourceLocation baseTex) {
+        if (this.skinTextures.isEmpty() || this.overrideTexture != null) return baseTex;
+        ResourceLocation tex = this.skinTextures.get(activeSkin);
+        return tex != null ? tex : baseTex;
+    }
+
     public void setOverrideTexture(ResourceLocation texture) {
         this.overrideTexture = texture;
         this.cachedTexture = null;

@@ -1,9 +1,13 @@
 package com.example.taczmeshloader.lrtactical;
 
 import com.example.taczmeshloader.api.IPolyMeshBone;
+import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.core.PolyMeshModel;
 import com.example.taczmeshloader.render.MeshyBatchFlushHandler;
 import com.example.taczmeshloader.render.ShaderStateTracker;
+import com.example.taczmeshloader.util.TmlItemData;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -14,14 +18,19 @@ import me.xjqsh.lrtactical.client.renderer.model.CustomBedrockModel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
+import javax.annotation.Nullable;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -42,7 +51,22 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     private PolyMeshModel polyMeshModel;
     private ResourceLocation texture;
+    private ResourceLocation baseTexture;
+    private ResourceLocation geoLocation;
+    private String skinNbtKey = "MeshSkin";
+    private String defaultSkinId = "base";
+    private final Map<String, ResourceLocation> skinTextures = new LinkedHashMap<>();
+    private ItemStack skinStack = ItemStack.EMPTY;
     private List<IPolyMeshBone> cachedRootChildren = null;
+
+    @Nullable
+    public ResourceLocation geoLocation() {
+        return this.geoLocation;
+    }
+
+    public void setSkinStack(@Nullable ItemStack stack) {
+        this.skinStack = stack != null ? stack : ItemStack.EMPTY;
+    }
 
     private static final org.apache.logging.log4j.Logger MESH_LOG =
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader");
@@ -77,6 +101,10 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                                      int light, int overlay, MultiBufferSource bufferSource) {
         if (polyMeshModel == null || texture == null) return;
 
+        String activeSkin = resolveActiveSkinId(skinStack);
+        ResourceLocation effectiveTex = resolveEffectiveTexture(activeSkin, baseTexture != null ? baseTexture : texture);
+        polyMeshModel.setActiveSkin(activeSkin);
+
         Minecraft mc = Minecraft.getInstance();
 
         // GUI・HEAD などのアイコン/2D表示コンテキストでは、VBO 直接描画が
@@ -98,12 +126,12 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             mc.gameRenderer.lightTexture().turnOnLightLayer();
         }
 
-        polyMeshModel.renderCutoutOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
-        com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, texture);
+        polyMeshModel.renderCutoutOnly(poseStack, bufferSource, effectiveTex, light, overlay, useVBO);
+        com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, effectiveTex);
 
         if (polyMeshModel.hasTranslucentMeshes()) {
-            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
-            com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, texture);
+            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, effectiveTex, light, overlay, useVBO);
+            com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, effectiveTex);
         }
 
         if (!isGuiLike) {
@@ -142,6 +170,8 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     public void loadPolyMesh(ResourceLocation modelLocation, ResourceLocation texture) {
         this.texture = texture;
+        this.baseTexture = texture;
+        this.geoLocation = modelLocation;
         try {
             if (this.polyMeshModel != null) this.polyMeshModel.close();
 
@@ -171,6 +201,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                loadSkinExtras(modelLocation, rawJson);
                 this.cachedRootChildren = null;
                 ShaderStateTracker.register(this.polyMeshModel);
                 MESH_LOG.info("[MeshyLoader] Loaded LR poly_mesh from: {}", modelLocation);
@@ -178,6 +209,54 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         } catch (Exception e) {
             MESH_LOG.error("[MeshyDebug][LrPolyMeshModel] FAILED: location={}", modelLocation, e);
         }
+    }
+
+    private void loadSkinExtras(ResourceLocation modelLocation, JsonObject rawJson) {
+        this.skinTextures.clear();
+        this.skinNbtKey = "MeshSkin";
+        this.defaultSkinId = "base";
+        if (rawJson == null || !rawJson.has("extras") || !rawJson.get("extras").isJsonObject()) return;
+        JsonObject extras = rawJson.getAsJsonObject("extras");
+        GunSkinCatalog.rememberGeoSkins(modelLocation, extras);
+        if (extras.has("skin_nbt_key") && extras.get("skin_nbt_key").isJsonPrimitive()) {
+            String k = extras.get("skin_nbt_key").getAsString().trim();
+            if (!k.isEmpty()) this.skinNbtKey = k;
+        }
+        if (!extras.has("skins") || !extras.get("skins").isJsonArray()) return;
+        JsonArray arr = extras.getAsJsonArray("skins");
+        boolean first = true;
+        for (JsonElement el : arr) {
+            if (!el.isJsonObject()) continue;
+            JsonObject sk = el.getAsJsonObject();
+            if (!sk.has("id") || !sk.get("id").isJsonPrimitive()) continue;
+            String id = sk.get("id").getAsString().trim();
+            if (id.isEmpty()) continue;
+            if (first) {
+                this.defaultSkinId = id;
+                first = false;
+            }
+            if (sk.has("texture") && sk.get("texture").isJsonPrimitive()) {
+                ResourceLocation tex = GunSkinCatalog.normalizeTextureLocation(sk.get("texture").getAsString());
+                if (tex != null) this.skinTextures.put(id, tex);
+            }
+        }
+    }
+
+    private String resolveActiveSkinId(@Nullable ItemStack stack) {
+        if (stack != null && !stack.isEmpty()) {
+            CompoundTag tag = TmlItemData.getTag(stack);
+            if (tag != null && tag.contains(this.skinNbtKey)) {
+                String val = tag.getString(this.skinNbtKey).trim();
+                if (!val.isEmpty()) return val;
+            }
+        }
+        return this.defaultSkinId;
+    }
+
+    private ResourceLocation resolveEffectiveTexture(String activeSkin, ResourceLocation fallback) {
+        if (this.skinTextures.isEmpty()) return fallback;
+        ResourceLocation tex = this.skinTextures.get(activeSkin);
+        return tex != null ? tex : fallback;
     }
 
     // -------------------------------------------------------------------------

@@ -13,6 +13,7 @@
     "ClientAttachmentIndexMixin",
     "ClientBlockIndexMixin",
     "GunDisplayInstanceMixin",
+    "GunSlotSkinMixin",
     "BedrockAttachmentModelMixin",
     "BedrockGunModelCharmMixin",
     "CharmEditorCameraMixin",
@@ -24,6 +25,7 @@
     "lrtactical.LrDisplayInstanceMixin$MeleeMixin",
     "lrtactical.LrDisplayInstanceMixin$ConsumableMixin",
     "lrtactical.LrDisplayInstanceMixin$ThrowableMixin",
+    "lrtactical.LrMeleeSkinMixin",
     "tso.TsoPipLensRendererMixin",
     "tso.BedrockGunModelStencilMixin"
   ],
