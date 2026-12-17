@@ -5,6 +5,11 @@ import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.client.GunSkinSlot;
 import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
+import com.example.taczmeshloader.killfx.GunKillFxSlot;
+import com.example.taczmeshloader.killfx.KillFxCardItem;
+import com.example.taczmeshloader.killfx.KillFxDefinition;
+import com.example.taczmeshloader.killfx.KillFxRegistry;
+import com.example.taczmeshloader.killfx.ManageWeaponKillFxPayload;
 import com.example.taczmeshloader.killicon.GunKillIconSlot;
 import com.example.taczmeshloader.killicon.KillIconCardItem;
 import com.example.taczmeshloader.killicon.KillIconDefinition;
@@ -60,9 +65,11 @@ public final class CharmRefitScreenHook {
     private static boolean skinSelected = false;
     private static boolean charmSelected = false;
     private static boolean killIconSelected = false;
+    private static boolean killFxSelected = false;
     private static int skinPage = 0;
     private static int charmPage = 0;
     private static int killIconPage = 0;
+    private static int killFxPage = 0;
     private static WeakReference<Screen> lastScreen = new WeakReference<>(null);
     private static String lastInventorySignature = "";
     @Nullable private static ScreenEvent.Init.Post lastInitEvent = null;
@@ -104,9 +111,11 @@ public final class CharmRefitScreenHook {
             skinSelected = false;
             charmSelected = false;
             killIconSelected = false;
+            killFxSelected = false;
             skinPage = 0;
             charmPage = 0;
             killIconPage = 0;
+            killFxPage = 0;
         }
         List<AbstractWidget> out = new ArrayList<>();
         try {
@@ -140,6 +149,7 @@ public final class CharmRefitScreenHook {
             if (item.getItem() instanceof WeaponCharmItem
                     || item.getItem() instanceof SkinCardItem
                     || item.getItem() instanceof KillIconCardItem
+                    || item.getItem() instanceof KillFxCardItem
                     || BrainlayersCharmCompat.isBeadArtwork(item)) {
                 sb.append(';').append(i).append(':').append(item.getCount()).append(TmlItemData.getTag(item));
             }
@@ -157,6 +167,7 @@ public final class CharmRefitScreenHook {
         int skinX = screen.width - RIGHT_MARGIN - 24;
         int charmX = skinX - BOTTOM_SLOT_STEP;
         int killIconX = charmX - BOTTOM_SLOT_STEP;
+        int killFxX = killIconX - BOTTOM_SLOT_STEP;
         int colX = screen.width - RIGHT_MARGIN;
 
         boolean inOverview = RefitTransform.getCurrentTransformType() == AttachmentType.NONE;
@@ -331,6 +342,7 @@ public final class CharmRefitScreenHook {
                         killIconSelected = !killIconSelected;
                         skinSelected = false;
                         charmSelected = false;
+                        killFxSelected = false;
                         killIconPage = 0;
                         screen.resize(mc, screen.width, screen.height);
                         refresh(screen);
@@ -379,6 +391,74 @@ public final class CharmRefitScreenHook {
             }
         } else {
             killIconSelected = false;
+        }
+
+        // --- KillFX Slot (4th slot) ---
+        boolean killFxSupported = KillFxRegistry.supportsKillFxSlot(gunId, WeaponIdHelper.displayId(gun));
+        boolean hasEquippedKillFx = KillFxCardItem.hasWeaponKillFx(gun);
+        boolean killFxAvailable = !KillFxRegistry.allDefinitions().isEmpty() || hasEquippedKillFx;
+        if (killFxAvailable) {
+            boolean showKillFxColumn = killFxSelected && inOverview;
+            out.add(new GunKillFxSlot(
+                    killFxX, rowY, inv, gunSlot, showKillFxColumn, killFxSupported,
+                    () -> uninstallKillFx(screen, gunSlot),
+                    b -> {
+                        if (!killFxSupported && !KillFxCardItem.hasWeaponKillFx(inv.getItem(gunSlot))) return;
+                        if (RefitTransform.getCurrentTransformType() != AttachmentType.NONE) {
+                            RefitTransform.changeRefitScreenView(AttachmentType.NONE);
+                        }
+                        killFxSelected = !killFxSelected;
+                        skinSelected = false;
+                        charmSelected = false;
+                        killIconSelected = false;
+                        killFxPage = 0;
+                        screen.resize(mc, screen.width, screen.height);
+                        refresh(screen);
+                    }
+            ));
+
+            if (showKillFxColumn && (killFxSupported || hasEquippedKillFx)) {
+                if (killFxSupported && gunId != null) {
+                    List<SlotCandidate> entries = matchingKillFx(inv, gunId, gun);
+                    int totalPage = entries.isEmpty() ? 0 : (entries.size() - 1) / PAGE_SIZE;
+                    killFxPage = Math.max(0, Math.min(killFxPage, totalPage));
+                    int pageStart = killFxPage * PAGE_SIZE;
+                    int shown = 0;
+                    for (int k = pageStart; k < entries.size() && shown < PAGE_SIZE; k++, shown++) {
+                        final SlotCandidate candidate = entries.get(k);
+                        Button.OnPress onPress = b -> {
+                            if (!candidate.compatible) {
+                                if (mc.player != null) {
+                                    mc.player.displayClientMessage(
+                                            Component.translatable("message.taczmeshloader.killfx.incompatible"), true);
+                                }
+                                return;
+                            }
+                            PacketDistributor.sendToServer(new ManageWeaponKillFxPayload(
+                                    gunSlot, candidate.entryId.toString(), candidate.slotIndex));
+                        };
+                        if (candidate.virtualStack != null) {
+                            out.add(new GunKillFxSlot.KillFxItemSlot(colX, LIST_Y + shown * SLOT, candidate.virtualStack, candidate.compatible, onPress));
+                        } else {
+                            out.add(new GunKillFxSlot.KillFxItemSlot(colX, LIST_Y + shown * SLOT, candidate.slotIndex, inv, candidate.compatible, onPress));
+                        }
+                    }
+                    if (killFxPage < totalPage) {
+                        out.add(new RefitTurnPageButton(colX, LIST_Y + SLOT * PAGE_SIZE + 2, false,
+                                b -> { killFxPage++; screen.resize(mc, screen.width, screen.height); refresh(screen); }));
+                    }
+                    if (killFxPage > 0) {
+                        out.add(new RefitTurnPageButton(colX, LIST_Y - 10, true,
+                                b -> { killFxPage--; screen.resize(mc, screen.width, screen.height); refresh(screen); }));
+                    }
+                }
+                if (hasEquippedKillFx) {
+                    out.add(new RefitUnloadButton(killFxX + 5, rowY - UNLOAD_ABOVE_OFFSET_Y,
+                            b -> uninstallKillFx(screen, gunSlot)));
+                }
+            }
+        } else {
+            killFxSelected = false;
         }
     }
 
@@ -492,6 +572,41 @@ public final class CharmRefitScreenHook {
 
     private static void uninstallCharm(GunRefitScreen screen, int gunSlot) {
         PacketDistributor.sendToServer(new ManageGunCharmPayload(gunSlot, "", null, -1));
+        refresh(screen);
+    }
+
+    private static List<SlotCandidate> matchingKillFx(Inventory inv, ResourceLocation gunId, ItemStack gunStack) {
+        List<SlotCandidate> compatible = new ArrayList<>();
+        List<SlotCandidate> incompatible = new ArrayList<>();
+        boolean liberated = TaczAddonCompat.isLiberateAttachmentClient();
+        if (liberated) {
+            for (KillFxDefinition def : KillFxRegistry.allDefinitions().values()) {
+                if (def == null || def.id == null) continue;
+                boolean ok = KillFxRegistry.isCompatible(def, gunId, gunStack);
+                ItemStack virt = KillFxCardItem.create(def.id);
+                if (ok) compatible.add(new SlotCandidate(-1, def.id, true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id, false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack st = inv.items.get(i);
+            if (!(st.getItem() instanceof KillFxCardItem)) continue;
+            ResourceLocation fid = KillFxCardItem.killFxId(st);
+            if (fid == null) continue;
+            KillFxDefinition def = KillFxRegistry.getDefinition(fid);
+            if (def == null) continue;
+            boolean ok = KillFxRegistry.isCompatible(def, gunId, gunStack);
+            if (ok) compatible.add(new SlotCandidate(i, fid, true, null));
+            else incompatible.add(new SlotCandidate(i, fid, false, null));
+        }
+        compatible.addAll(incompatible);
+        return compatible;
+    }
+
+    private static void uninstallKillFx(GunRefitScreen screen, int gunSlot) {
+        PacketDistributor.sendToServer(new ManageWeaponKillFxPayload(gunSlot, "", -1));
         refresh(screen);
     }
 

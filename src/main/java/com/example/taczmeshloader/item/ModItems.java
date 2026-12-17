@@ -5,6 +5,9 @@ import com.example.taczmeshloader.charm.CharmCatalog;
 import com.example.taczmeshloader.charm.CharmDefinition;
 import com.example.taczmeshloader.charm.WeaponCharmItem;
 import com.example.taczmeshloader.client.GunSkinCatalog;
+import com.example.taczmeshloader.killfx.KillFxCardItem;
+import com.example.taczmeshloader.killfx.KillFxDefinition;
+import com.example.taczmeshloader.killfx.KillFxRegistry;
 import com.example.taczmeshloader.killicon.KillIconCardItem;
 import com.example.taczmeshloader.killicon.KillIconDefinition;
 import com.example.taczmeshloader.killicon.KillIconRegistry;
@@ -41,9 +44,9 @@ public final class ModItems {
             () -> new SkinCardItem(new Item.Properties().stacksTo(16))
     );
 
-    public static final DeferredItem<TmlCompatCardItem> KILLFX_CARD = ITEMS.register(
+    public static final DeferredItem<KillFxCardItem> KILLFX_CARD = ITEMS.register(
             "killfx_card",
-            () -> new TmlCompatCardItem(TmlCompatCardItem.Kind.KILLFX, new Item.Properties().stacksTo(16))
+            () -> new KillFxCardItem(new Item.Properties().stacksTo(16))
     );
 
     public static final DeferredItem<KillIconCardItem> KILLICON_CARD = ITEMS.register(
@@ -73,6 +76,19 @@ public final class ModItems {
                     .displayItems((params, output) -> {
                         if (FMLEnvironment.dist == Dist.CLIENT) {
                             ClientTabs.populateSkins(output);
+                        }
+                    })
+                    .build()
+    );
+
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> KILLFX_TAB = TABS.register(
+            "killfx",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.taczmeshloader.killfx"))
+                    .icon(() -> new ItemStack(KILLFX_CARD.get()))
+                    .displayItems((params, output) -> {
+                        for (KillFxDefinition def : KillFxRegistry.allDefinitions().values()) {
+                            output.accept(KillFxCardItem.create(def.id, 1));
                         }
                     })
                     .build()

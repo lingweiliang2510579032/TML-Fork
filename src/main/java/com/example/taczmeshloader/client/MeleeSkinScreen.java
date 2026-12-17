@@ -16,6 +16,11 @@ import com.example.taczmeshloader.charm.WeaponCharmItem;
 import com.example.taczmeshloader.compat.TaczAddonCompat;
 import com.example.taczmeshloader.item.SkinCardItem;
 import com.example.taczmeshloader.item.SkinWeapon;
+import com.example.taczmeshloader.killfx.GunKillFxSlot;
+import com.example.taczmeshloader.killfx.KillFxCardItem;
+import com.example.taczmeshloader.killfx.KillFxDefinition;
+import com.example.taczmeshloader.killfx.KillFxRegistry;
+import com.example.taczmeshloader.killfx.ManageWeaponKillFxPayload;
 import com.example.taczmeshloader.killicon.GunKillIconSlot;
 import com.example.taczmeshloader.killicon.KillIconCardItem;
 import com.example.taczmeshloader.killicon.KillIconDefinition;
@@ -54,7 +59,7 @@ import java.util.List;
 public final class MeleeSkinScreen extends Screen {
 
     private enum Tab {
-        NONE, SKIN, CHARM, KILLICON
+        NONE, SKIN, CHARM, KILLICON, KILLFX
     }
 
     private record SlotCandidate(int slotIndex, ResourceLocation entryId, boolean compatible, ItemStack virtualStack) {}
@@ -99,9 +104,11 @@ public final class MeleeSkinScreen extends Screen {
                 || WeaponCharmItem.hasGunCharm(stack);
         boolean killIconOk = KillIconRegistry.supportsKillIconSlot(id, WeaponIdHelper.displayId(stack))
                 && (!KillIconRegistry.allDefinitions().isEmpty() || KillIconCardItem.hasWeaponKillIcon(stack));
-        if (!skinOk && !charmOk && !killIconOk) return;
+        boolean killFxOk = KillFxRegistry.supportsKillFxSlot(id, WeaponIdHelper.displayId(stack))
+                && (!KillFxRegistry.allDefinitions().isEmpty() || KillFxCardItem.hasWeaponKillFx(stack));
+        if (!skinOk && !charmOk && !killIconOk && !killFxOk) return;
 
-        Tab initial = skinOk ? Tab.SKIN : (charmOk ? Tab.CHARM : Tab.KILLICON);
+        Tab initial = skinOk ? Tab.SKIN : (charmOk ? Tab.CHARM : (killIconOk ? Tab.KILLICON : Tab.KILLFX));
         mc.setScreen(new MeleeSkinScreen(mc.player.getInventory().selected, id, initial));
     }
 
@@ -122,8 +129,11 @@ public final class MeleeSkinScreen extends Screen {
         boolean hasEquippedCharm = WeaponCharmItem.hasGunCharm(weapon);
         boolean killIconSupported = KillIconRegistry.supportsKillIconSlot(weaponId, WeaponIdHelper.displayId(weapon));
         boolean hasEquippedKillIcon = KillIconCardItem.hasWeaponKillIcon(weapon);
+        boolean killFxSupported = KillFxRegistry.supportsKillFxSlot(weaponId, WeaponIdHelper.displayId(weapon));
+        boolean hasEquippedKillFx = KillFxCardItem.hasWeaponKillFx(weapon);
 
-        if (!skinSupported && !charmSupported && !hasEquippedCharm && !killIconSupported && !hasEquippedKillIcon) {
+        if (!skinSupported && !charmSupported && !hasEquippedCharm && !killIconSupported && !hasEquippedKillIcon
+                && !killFxSupported && !hasEquippedKillFx) {
             onClose();
             return;
         }
@@ -131,6 +141,7 @@ public final class MeleeSkinScreen extends Screen {
         int skinX = width - 30;
         int charmX = width - 48;
         int killIconX = width - 66;
+        int killFxX = width - 84;
         int colX = width - 30;
 
         addRenderableWidget(new GunSkinSlot(skinX, TYPE_ROW_Y, inv, weaponSlot, activeTab == Tab.SKIN, b -> {
@@ -163,6 +174,20 @@ public final class MeleeSkinScreen extends Screen {
                 b -> {
                     if (!killIconSupported && !KillIconCardItem.hasWeaponKillIcon(inv.getItem(weaponSlot))) return;
                     activeTab = (activeTab == Tab.KILLICON) ? Tab.NONE : Tab.KILLICON;
+                    page = 0;
+                    rebuildWidgets();
+                }
+        ));
+
+        addRenderableWidget(new GunKillFxSlot(
+                killFxX, TYPE_ROW_Y, inv, weaponSlot, activeTab == Tab.KILLFX, killFxSupported,
+                () -> {
+                    PacketDistributor.sendToServer(new ManageWeaponKillFxPayload(weaponSlot, "", -1));
+                    rebuildWidgets();
+                },
+                b -> {
+                    if (!killFxSupported && !KillFxCardItem.hasWeaponKillFx(inv.getItem(weaponSlot))) return;
+                    activeTab = (activeTab == Tab.KILLFX) ? Tab.NONE : Tab.KILLFX;
                     page = 0;
                     rebuildWidgets();
                 }
@@ -267,6 +292,32 @@ public final class MeleeSkinScreen extends Screen {
                 }
                 addPageButtons(colX, totalPage);
             }
+        } else if (activeTab == Tab.KILLFX && (killFxSupported || hasEquippedKillFx)) {
+            if (hasEquippedKillFx) {
+                addRenderableWidget(new RefitUnloadButton(killFxX + 5, TYPE_ROW_Y + SLOT + 2, b -> {
+                    PacketDistributor.sendToServer(new ManageWeaponKillFxPayload(weaponSlot, "", -1));
+                    rebuildWidgets();
+                }));
+            }
+            if (killFxSupported) {
+                List<SlotCandidate> entries = matchingKillFx(inv, weapon);
+                int totalPage = entries.isEmpty() ? 0 : (entries.size() - 1) / PAGE_SIZE;
+                page = Math.max(0, Math.min(page, totalPage));
+                int start = page * PAGE_SIZE;
+                for (int i = 0; i < PAGE_SIZE && start + i < entries.size(); i++) {
+                    final SlotCandidate c = entries.get(start + i);
+                    Button.OnPress onPress = b -> {
+                        if (!c.compatible) return;
+                        PacketDistributor.sendToServer(new ManageWeaponKillFxPayload(weaponSlot, c.entryId.toString(), c.slotIndex));
+                    };
+                    if (c.virtualStack != null) {
+                        addRenderableWidget(new GunKillFxSlot.KillFxItemSlot(colX, LIST_Y + i * SLOT, c.virtualStack, c.compatible, onPress));
+                    } else {
+                        addRenderableWidget(new GunKillFxSlot.KillFxItemSlot(colX, LIST_Y + i * SLOT, c.slotIndex, inv, c.compatible, onPress));
+                    }
+                }
+                addPageButtons(colX, totalPage);
+            }
         }
 
         inventorySignature = computeSignature(inv);
@@ -334,6 +385,7 @@ public final class MeleeSkinScreen extends Screen {
             if (st.getItem() instanceof SkinCardItem
                     || st.getItem() instanceof WeaponCharmItem
                     || st.getItem() instanceof KillIconCardItem
+                    || st.getItem() instanceof KillFxCardItem
                     || BrainlayersCharmCompat.isBeadArtwork(st)) {
                 sb.append(';').append(i).append(':').append(st.getCount()).append(TmlItemData.getTag(st));
             }
@@ -360,6 +412,35 @@ public final class MeleeSkinScreen extends Screen {
             }
         }
         return out;
+    }
+
+    private List<SlotCandidate> matchingKillFx(Inventory inv, ItemStack weapon) {
+        List<SlotCandidate> compatible = new ArrayList<>();
+        List<SlotCandidate> incompatible = new ArrayList<>();
+        if (TaczAddonCompat.isLiberateAttachmentClient()) {
+            for (KillFxDefinition def : KillFxRegistry.allDefinitions().values()) {
+                if (def == null || def.id == null) continue;
+                boolean ok = KillFxRegistry.isCompatible(def, weaponId, weapon);
+                ItemStack virt = KillFxCardItem.create(def.id);
+                if (ok) compatible.add(new SlotCandidate(-1, def.id, true, virt));
+                else incompatible.add(new SlotCandidate(-1, def.id, false, virt));
+            }
+            compatible.addAll(incompatible);
+            return compatible;
+        }
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack st = inv.items.get(i);
+            if (!(st.getItem() instanceof KillFxCardItem)) continue;
+            ResourceLocation fid = KillFxCardItem.killFxId(st);
+            if (fid == null) continue;
+            KillFxDefinition def = KillFxRegistry.getDefinition(fid);
+            if (def == null) continue;
+            boolean ok = KillFxRegistry.isCompatible(def, weaponId, weapon);
+            if (ok) compatible.add(new SlotCandidate(i, fid, true, null));
+            else incompatible.add(new SlotCandidate(i, fid, false, null));
+        }
+        compatible.addAll(incompatible);
+        return compatible;
     }
 
     private List<SlotCandidate> matchingCharms(Inventory inv) {

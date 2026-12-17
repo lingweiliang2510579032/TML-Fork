@@ -1,9 +1,15 @@
 package com.example.taczmeshloader.tacz;
 
+import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.core.PolyMeshModel;
 import com.example.taczmeshloader.api.IPolyMeshBone;
+import com.example.taczmeshloader.render.TintingVertexConsumer;
+import com.example.taczmeshloader.util.TmlItemData;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.nbt.CompoundTag;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -43,6 +49,86 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     private final Set<String> ocularPolyMeshBoneNames = new HashSet<>();
     private final Set<String> ocularRingPolyMeshBoneNames = new HashSet<>();
     private final Set<String> divisionPolyMeshBoneNames = new HashSet<>();
+
+    // Skin & lighting extras (matches TaczPolyMeshGunModel & 1.20.1 attachment contract)
+    public record AttachmentExtras(@Nullable String skinNbtKey, Map<String, ResourceLocation> skinTextures,
+                                   int lightSkyCap, int lightBlockCap, float lightSkyKeep, float lightBlockKeep) {}
+
+    private final Map<String, ResourceLocation> skinTextures = new java.util.LinkedHashMap<>();
+    @Nullable private String skinNbtKey = null;
+    private int lightSkyCap = -1;
+    private int lightBlockCap = -1;
+    private float lightSkyKeep = 0f;
+    private float lightBlockKeep = 0f;
+
+    private record BoneTexGroup(ResourceLocation texture, boolean glow, String blendMode, float alpha,
+                                float speedU, float speedV, float r, float g, float b, Set<String> bones) {}
+    private final Map<String, List<BoneTexGroup>> cachedBoneTexGroups = new java.util.HashMap<>();
+    private final Map<String, Set<String>> cachedBoneTexOverrides = new java.util.HashMap<>();
+    private final TintingVertexConsumer glowTintVc = new TintingVertexConsumer();
+    private List<BoneTexGroup> currentBoneGroups = java.util.Collections.emptyList();
+
+    public static AttachmentExtras parseAttachmentExtras(JsonObject rawJson) {
+        JsonObject extras = null;
+        if (rawJson != null && rawJson.has("extras") && rawJson.get("extras").isJsonObject()) {
+            extras = rawJson.getAsJsonObject("extras");
+        } else if (rawJson != null && rawJson.has("minecraft:geometry") && rawJson.get("minecraft:geometry").isJsonArray()) {
+            JsonArray arr = rawJson.getAsJsonArray("minecraft:geometry");
+            if (!arr.isEmpty() && arr.get(0).isJsonObject()) {
+                JsonObject g0 = arr.get(0).getAsJsonObject();
+                if (g0.has("extras") && g0.get("extras").isJsonObject()) {
+                    extras = g0.getAsJsonObject("extras");
+                }
+            }
+        }
+        String nbtKey = null;
+        Map<String, ResourceLocation> skinsMap = new java.util.LinkedHashMap<>();
+        int skyCap = -1, blockCap = -1;
+        float skyKeep = 0f, blockKeep = 0f;
+        if (extras != null) {
+            if (extras.has("skins") && extras.get("skins").isJsonArray()) {
+                String k = extras.has("skin_nbt_key") && extras.get("skin_nbt_key").isJsonPrimitive()
+                        ? extras.get("skin_nbt_key").getAsString().trim() : "MeshSkin";
+                nbtKey = k.isEmpty() ? "MeshSkin" : k;
+                for (JsonElement el : extras.getAsJsonArray("skins")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject so = el.getAsJsonObject();
+                    if (!so.has("id") || !so.has("texture")) continue;
+                    String id = so.get("id").getAsString().trim();
+                    ResourceLocation tex = GunSkinCatalog.normalizeTextureLocation(so.get("texture").getAsString());
+                    if (!id.isEmpty() && tex != null) {
+                        skinsMap.put(id, tex);
+                    }
+                }
+            }
+            if (extras.has("light_limit") && extras.get("light_limit").isJsonObject()) {
+                JsonObject ll = extras.getAsJsonObject("light_limit");
+                if (ll.has("sky")) skyCap = ll.get("sky").getAsInt();
+                if (ll.has("block")) blockCap = ll.get("block").getAsInt();
+                float defKeep = ll.has("keep") ? ll.get("keep").getAsFloat() : 0f;
+                skyKeep = ll.has("sky_keep") ? ll.get("sky_keep").getAsFloat() : defKeep;
+                blockKeep = ll.has("block_keep") ? ll.get("block_keep").getAsFloat() : defKeep;
+            }
+        }
+        return new AttachmentExtras(nbtKey, java.util.Collections.unmodifiableMap(skinsMap),
+                skyCap, blockCap, skyKeep, blockKeep);
+    }
+
+    private String resolveActiveSkinId(@Nullable ItemStack gunStack) {
+        if (skinNbtKey == null || gunStack == null || gunStack.isEmpty()) return "base";
+        CompoundTag tag = TmlItemData.getTag(gunStack);
+        if (tag != null && tag.contains(skinNbtKey)) {
+            String s = tag.getString(skinNbtKey).trim();
+            if (!s.isEmpty()) return s;
+        }
+        return "base";
+    }
+
+    private ResourceLocation resolveEffectiveTexture(String activeSkin, ResourceLocation fallback) {
+        if (skinNbtKey == null) return fallback;
+        ResourceLocation st = skinTextures.get(activeSkin);
+        return st != null ? st : fallback;
+    }
 
     private static final java.lang.reflect.Field SCOPE_VIEW_RADIUS_FIELD;
     static {
@@ -140,6 +226,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(tex));
             }
         }
+        renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, true);
 
         RenderSystem.stencilFunc(GL11.GL_ALWAYS, 0, 0xFF);
         com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
@@ -159,6 +246,104 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
         }
+        renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, false);
+    }
+
+    private void renderPerBoneTexturesAndGlow(PoseStack poseStack, MultiBufferSource bufferSource,
+                                              int light, int overlay, boolean flushImmediately) {
+        List<BoneTexGroup> groups = this.currentBoneGroups;
+        if (groups == null || groups.isEmpty() || polyMeshModel == null) return;
+        boolean inShadow = com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass();
+        float timeSec = (System.nanoTime() % 1_000_000_000_000L) * 1.0e-9f;
+        for (BoneTexGroup g : groups) {
+            if (inShadow && g.glow && !"opaque".equals(g.blendMode)) continue;
+            float u = g.speedU * timeSec;
+            float v = g.speedV * timeSec;
+            RenderType rt;
+            int drawLight;
+            if (g.glow) {
+                drawLight = 15728880;
+                if ("opaque".equals(g.blendMode)) {
+                    rt = (u != 0f || v != 0f)
+                            ? com.example.taczmeshloader.render.MeshyRenderTypes.flowOpaque(g.texture, u, v)
+                            : RenderType.entityCutoutNoCull(g.texture);
+                } else if ("translucent".equals(g.blendMode)) {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowTranslucent(g.texture, u, v);
+                    if (u == 0f && v == 0f) drawLight = light;
+                } else {
+                    rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowAdditive(g.texture, u, v);
+                }
+            } else {
+                drawLight = light;
+                rt = RenderType.entityCutoutNoCull(g.texture);
+            }
+            boolean restoreAr = g.glow && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+            if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
+            try {
+                VertexConsumer vc = bufferSource.getBuffer(rt);
+                if (g.glow && (g.r < 0.999f || g.g < 0.999f || g.b < 0.999f || g.alpha < 0.999f)) {
+                    vc = glowTintVc.reset(vc, g.r, g.g, g.b, g.alpha);
+                }
+                polyMeshModel.renderSubsetConsumer(poseStack, vc, g.bones, drawLight, overlay, 1f, 1f, 1f, 1f);
+                if (flushImmediately || g.glow) {
+                    com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, rt);
+                } else {
+                    com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, g.texture);
+                }
+            } finally {
+                if (restoreAr) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
+            }
+        }
+    }
+
+    private List<BoneTexGroup> getBoneTexGroups(String skinId) {
+        if (polyMeshModel == null) return java.util.Collections.emptyList();
+        return cachedBoneTexGroups.computeIfAbsent(skinId, id -> {
+            Map<String, String> btex = polyMeshModel.getBoneTexturesForSkin(id);
+            if (btex.isEmpty()) return java.util.Collections.emptyList();
+            Map<String, List<String>> byKey = new java.util.LinkedHashMap<>();
+            Map<String, BoneTexGroup> meta = new java.util.LinkedHashMap<>();
+            for (Map.Entry<String, String> e : btex.entrySet()) {
+                String boneName = e.getKey();
+                ResourceLocation texLoc = GunSkinCatalog.normalizeTextureLocation(e.getValue());
+                if (texLoc == null) continue;
+                boolean glow = polyMeshModel.isGlowBone(boneName);
+                String mode = "none";
+                float alpha = 1f, su = 0f, sv = 0f, tr = 1f, tg = 1f, tb = 1f;
+                if (glow) {
+                    String explicit = polyMeshModel.getGlowBlendMode(boneName);
+                    if (explicit != null) mode = explicit;
+                    else if (polyMeshModel.isGlowOpaque(boneName)) mode = "opaque";
+                    else mode = "additive";
+                    alpha = polyMeshModel.getGlowAlpha(boneName);
+                    float[] sc = polyMeshModel.getGlowScroll(boneName);
+                    if (sc != null) { su = sc[0]; sv = sc[1]; }
+                    float[] ti = polyMeshModel.getGlowTint(boneName, id);
+                    if (ti != null) { tr = ti[0]; tg = ti[1]; tb = ti[2]; }
+                }
+                String key = texLoc + "|" + glow + "|" + mode + "|" + alpha + "|" + su + "|" + sv + "|" + tr + "|" + tg + "|" + tb;
+                byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(boneName);
+                final String fMode = mode;
+                final float fAlpha = alpha, fSu = su, fSv = sv, fTr = tr, fTg = tg, fTb = tb;
+                meta.computeIfAbsent(key, k -> new BoneTexGroup(texLoc, glow, fMode, fAlpha, fSu, fSv, fTr, fTg, fTb, new java.util.LinkedHashSet<>()));
+            }
+            List<BoneTexGroup> out = new ArrayList<>(byKey.size());
+            for (Map.Entry<String, List<String>> e : byKey.entrySet()) {
+                BoneTexGroup m = meta.get(e.getKey());
+                out.add(new BoneTexGroup(m.texture, m.glow, m.blendMode, m.alpha, m.speedU, m.speedV, m.r, m.g, m.b,
+                        java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(e.getValue()))));
+            }
+            return java.util.Collections.unmodifiableList(out);
+        });
+    }
+
+    private Set<String> getBoneTexOverrideSet(String skinId) {
+        if (polyMeshModel == null) return java.util.Collections.emptySet();
+        return cachedBoneTexOverrides.computeIfAbsent(skinId, id -> {
+            Map<String, String> btex = polyMeshModel.getBoneTexturesForSkin(id);
+            if (btex.isEmpty()) return java.util.Collections.emptySet();
+            return java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(btex.keySet()));
+        });
     }
 
     /**
@@ -200,6 +385,15 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
             return;
         }
+
+        final String activeSkin = resolveActiveSkinId(currentGunItem);
+        final ResourceLocation useTex = resolveEffectiveTexture(activeSkin, cachedTexture);
+        polyMeshModel.setActiveSkin(activeSkin);
+        polyMeshModel.updateBoneNbtVisibility(currentGunItem);
+        polyMeshModel.setViewFilter(true, transformType.firstPerson());
+        polyMeshModel.setLightLimits(lightSkyCap, lightBlockCap, lightSkyKeep, lightBlockKeep);
+        this.currentBoneGroups = getBoneTexGroups(activeSkin);
+        final Set<String> overrideSet = getBoneTexOverrideSet(activeSkin);
 
         // ---- ライト・オーバーレイ計算 ----
         int safeLight = light;
@@ -248,7 +442,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
             renderAttachmentWithAccelerated(attachmentItem, currentGunItem, poseStack, transformType, renderType,
-                    light, overlay, alpha, bufferSource, hideOcularMeshes, hideOcularRingMeshes);
+                    light, overlay, alpha, bufferSource, hideOcularMeshes, hideOcularRingMeshes, useTex, overrideSet);
             return;
         }
         final boolean shouldRestoreAcceleration = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
@@ -265,13 +459,15 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
 
             polyMeshModel.setOcularBonesHidden(hideOcularMeshes);
             polyMeshModel.setOcularRingBonesHidden(hideOcularRingMeshes);
+            polyMeshModel.setCustomPassBones(overrideSet);
             try {
                 if (isFirstPersonScopeOrSight) {
-                    renderPolyMeshThroughStencilHole(poseStack, bufferSource, cachedTexture, light, overlay, useVBO);
+                    renderPolyMeshThroughStencilHole(poseStack, bufferSource, useTex, light, overlay, useVBO);
                 } else {
-                    renderPolyMeshNormalAttachment(poseStack, bufferSource, cachedTexture, light, overlay, useVBO);
+                    renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, useVBO);
                 }
             } finally {
+                polyMeshModel.setCustomPassBones(null);
                 polyMeshModel.setOcularBonesHidden(false);
                 polyMeshModel.setOcularRingBonesHidden(false);
                 hidePartsAgain(shownParts);
@@ -279,9 +475,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             boolean hasTrans = this.polyMeshModel.hasTranslucentMeshes();
 
             // 【TacZ 1.2.0 対応】書き出しを MeshyBuffers にまとめた（渡されたバッファを使うため）
-            com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, cachedTexture);
+            com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, useTex);
             if (hasTrans) {
-                com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, cachedTexture);
+                com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, useTex);
             }
 
             if (!isGuiLike) {
@@ -319,22 +515,25 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                                                  PoseStack poseStack, ItemDisplayContext transformType,
                                                  RenderType renderType, int light, int overlay, float alpha,
                                                  MultiBufferSource bufferSource,
-                                                 boolean hideOcularMeshes, boolean hideOcularRingMeshes) {
+                                                 boolean hideOcularMeshes, boolean hideOcularRingMeshes,
+                                                 ResourceLocation useTex, Set<String> overrideSet) {
         super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
 
         final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh();
         final boolean useScopeBodyLayer = transformType.firstPerson() && isScope();
         polyMeshModel.setOcularBonesHidden(hideOcularMeshes);
         polyMeshModel.setOcularRingBonesHidden(hideOcularRingMeshes);
+        polyMeshModel.setCustomPassBones(overrideSet);
         if (useScopeBodyLayer) {
             com.tacz.guns.compat.ar.ARCompat.setRenderLayer(-943 + 1);
         }
         try {
-            renderPolyMeshNormalAttachment(poseStack, bufferSource, cachedTexture, light, overlay, false);
+            renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, false);
         } finally {
             if (useScopeBodyLayer) {
                 com.tacz.guns.compat.ar.ARCompat.resetRenderLayer();
             }
+            polyMeshModel.setCustomPassBones(null);
             polyMeshModel.setOcularBonesHidden(false);
             polyMeshModel.setOcularRingBonesHidden(false);
             hidePartsAgain(shownParts);
@@ -373,6 +572,19 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+
+                AttachmentExtras ex = parseAttachmentExtras(rawJson);
+                this.skinNbtKey = ex.skinNbtKey();
+                this.skinTextures.clear();
+                this.skinTextures.putAll(ex.skinTextures());
+                this.lightSkyCap = ex.lightSkyCap();
+                this.lightBlockCap = ex.lightBlockCap();
+                this.lightSkyKeep = ex.lightSkyKeep();
+                this.lightBlockKeep = ex.lightBlockKeep();
+                this.polyMeshModel.setLightLimits(lightSkyCap, lightBlockCap, lightSkyKeep, lightBlockKeep);
+                this.cachedBoneTexGroups.clear();
+                this.cachedBoneTexOverrides.clear();
+                this.currentBoneGroups = java.util.Collections.emptyList();
 
                 // cubes の消去は一切行わない（クラス Javadoc 参照）
 

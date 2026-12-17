@@ -97,4 +97,6 @@ dependencies {
 
     implementation("curse.maven:lr-tactical-1-21-1-1432620:8745260")
 
+    // Compile-only LuaJ jars bundled inside TaCZ 1.2.0 META-INF/jarjar
+    compileOnly(files("libs/luaj-core-3.0.8-figura.jar", "libs/luaj-jse-3.0.8-figura.jar"))
 }

@@ -14,13 +14,22 @@ import com.example.taczmeshloader.client.GunSkinCatalog;
 import com.example.taczmeshloader.client.MeleeSkinScreen;
 import com.example.taczmeshloader.item.ModItems;
 import com.example.taczmeshloader.item.SkinCardItem;
+import com.example.taczmeshloader.killfx.KillFxCardItem;
+import com.example.taczmeshloader.killfx.KillFxHudOverlay;
+import com.example.taczmeshloader.killfx.KillFxRegistry;
+import com.example.taczmeshloader.killfx.KillFxServerHandler;
+import com.example.taczmeshloader.killfx.KillFxWorldRenderer;
+import com.example.taczmeshloader.killfx.ManageWeaponKillFxPayload;
+import com.example.taczmeshloader.killfx.TriggerKillFxPayload;
 import com.example.taczmeshloader.killicon.KillIconCardItem;
 import com.example.taczmeshloader.killicon.KillIconHudOverlay;
 import com.example.taczmeshloader.killicon.KillIconRegistry;
 import com.example.taczmeshloader.killicon.KillIconServerHandler;
 import com.example.taczmeshloader.killicon.ManageWeaponKillIconPayload;
 import com.example.taczmeshloader.killicon.TriggerKillIconPayload;
+import com.example.taczmeshloader.network.SecondaryFirePayload;
 import com.example.taczmeshloader.network.SetGunSkinPayload;
+import com.example.taczmeshloader.render.FxPresetRegistry;
 import com.example.taczmeshloader.render.MeshyBatchFlushHandler;
 import com.example.taczmeshloader.render.ShaderStateTracker;
 import com.example.taczmeshloader.tacz.TaczMeshyIntegration;
@@ -50,6 +59,9 @@ public class TacZMeshLoaderMod {
         NeoForge.EVENT_BUS.addListener(CharmCatalog::onAddReloadListeners);
         NeoForge.EVENT_BUS.addListener(KillIconRegistry::onAddReloadListeners);
         NeoForge.EVENT_BUS.register(KillIconServerHandler.INSTANCE);
+        NeoForge.EVENT_BUS.addListener(KillFxRegistry::onAddReloadListeners);
+        NeoForge.EVENT_BUS.register(KillFxServerHandler.INSTANCE);
+        KillFxRegistry.reloadFromGunpacks();
         NeoForge.EVENT_BUS.register(ChargeWeaponServer.class);
         NeoForge.EVENT_BUS.register(ChargeArrowZoneManager.class);
 
@@ -58,10 +70,15 @@ public class TacZMeshLoaderMod {
             modEventBus.addListener(CharmCatalog::onRegisterClientReloadListeners);
             modEventBus.addListener(GunSkinCatalog::onRegisterClientReloadListeners);
             modEventBus.addListener(KillIconRegistry::onRegisterClientReloadListeners);
+            modEventBus.addListener(KillFxRegistry::onRegisterClientReloadListeners);
+            modEventBus.addListener(FxPresetRegistry::onRegisterClientReloadListeners);
             modEventBus.addListener(WeaponCharmItem.ClientRender::registerClientExtensions);
             modEventBus.addListener(SkinCardItem.ClientRender::registerClientExtensions);
+            modEventBus.addListener(KillFxCardItem.ClientRender::registerClientExtensions);
             modEventBus.addListener(KillIconCardItem.ClientRender::registerClientExtensions);
             modEventBus.addListener(KillIconHudOverlay::onRegisterGuiLayers);
+            modEventBus.addListener(KillFxHudOverlay::onRegisterGuiLayers);
+            modEventBus.addListener(KillFxWorldRenderer::onRegisterShaders);
             modEventBus.addListener(ChargeWeaponHudOverlay::onRegisterGuiLayers);
             LOGGER.info("[TML-Fork] Registered TacZ client setup, charm/skin/killicon catalogs, HUD layers & item renderers.");
 
@@ -72,6 +89,8 @@ public class TacZMeshLoaderMod {
             NeoForge.EVENT_BUS.addListener(CharmRefitScreenHook::onScreenRender);
             NeoForge.EVENT_BUS.addListener(MeleeSkinScreen::onKey);
             NeoForge.EVENT_BUS.addListener(KillIconHudOverlay::onClientLogout);
+            NeoForge.EVENT_BUS.addListener(KillFxHudOverlay::onClientLogout);
+            NeoForge.EVENT_BUS.register(KillFxWorldRenderer.INSTANCE);
             NeoForge.EVENT_BUS.register(ChargeWeaponClient.class);
             LOGGER.info("[TML-Fork] Registered unified refit UI hook, melee refit keybind, batch flush handler & shader state tracker.");
         }
@@ -103,6 +122,21 @@ public class TacZMeshLoaderMod {
                 TriggerKillIconPayload.TYPE,
                 TriggerKillIconPayload.STREAM_CODEC,
                 TriggerKillIconPayload::handle
+        );
+        registrar.playToServer(
+                ManageWeaponKillFxPayload.TYPE,
+                ManageWeaponKillFxPayload.STREAM_CODEC,
+                ManageWeaponKillFxPayload::handle
+        );
+        registrar.playToClient(
+                TriggerKillFxPayload.TYPE,
+                TriggerKillFxPayload.STREAM_CODEC,
+                TriggerKillFxPayload::handle
+        );
+        registrar.playToServer(
+                SecondaryFirePayload.TYPE,
+                SecondaryFirePayload.STREAM_CODEC,
+                SecondaryFirePayload::handle
         );
         ChargeWeaponNetwork.register(registrar);
     }
