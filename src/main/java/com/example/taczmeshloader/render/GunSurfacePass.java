@@ -37,6 +37,8 @@ public final class GunSurfacePass {
     private static String readySkin = "";
     private static ResourceLocation readyTexture;
     private static final Matrix4f projection = new Matrix4f();
+    private static final Matrix4f capturedModelView = new Matrix4f();
+    private static final org.joml.Vector3f centerViewScratch = new org.joml.Vector3f();
     public static long draws, skipped;
     private static final Matrix4f opaqueProjectionBackup = new Matrix4f();
     private static boolean opaqueReported;
@@ -253,6 +255,7 @@ public final class GunSurfacePass {
             }
             if (any) {
                 projection.set(RenderSystem.getProjectionMatrix());
+                capturedModelView.set(RenderSystem.getModelViewMatrix());
                 System.arraycopy(viewport, 0, readyViewport, 0, 4);
                 readyFrame = BloomPostProcessor.currentFrameId();
                 readyWorld = Minecraft.getInstance().level;
@@ -295,6 +298,10 @@ public final class GunSurfacePass {
                 }
                 opaqueProjectionBackup.set(RenderSystem.getProjectionMatrix());
                 var sorting = RenderSystem.getVertexSorting();
+                var mvStack = RenderSystem.getModelViewStack();
+                mvStack.pushMatrix();
+                mvStack.set(capturedModelView);
+                RenderSystem.applyModelViewMatrix();
                 try {
                     RenderSystem.setProjectionMatrix(projection, sorting);
                     RenderSystem.enableDepthTest();
@@ -320,6 +327,8 @@ public final class GunSurfacePass {
                                         SurfaceOpaqueQueue.size(), SurfaceOpaqueQueue.pooledRecords());
                     }
                 } finally {
+                    mvStack.popMatrix();
+                    RenderSystem.applyModelViewMatrix();
                     RenderSystem.setProjectionMatrix(opaqueProjectionBackup, sorting);
                 }
             } finally {
@@ -380,10 +389,13 @@ public final class GunSurfacePass {
                     shader.setSampler("SceneColor", scene.color());
                     shader.setSampler("SceneDepth", scene.depth());
                     var c = shader.getUniform("SurfaceObjectCenterView");
-                    if (c != null) c.set(m.deferred.centerView.x, m.deferred.centerView.y, m.deferred.centerView.z);
+                    if (c != null) {
+                        capturedModelView.transformPosition(m.deferred.centerView, centerViewScratch);
+                        c.set(centerViewScratch.x, centerViewScratch.y, centerViewScratch.z);
+                    }
                     var ready = shader.getUniform("SurfaceObjectCenterReady");
                     if (ready != null) ready.set(m.objectCenter == null ? 0 : 1);
-                    m.deferred.draw(projection, shader);
+                    m.deferred.draw(capturedModelView, projection, shader);
                     draws++;
                 }
                 completed = i + 1;
@@ -412,7 +424,7 @@ public final class GunSurfacePass {
         var type = net.minecraft.client.renderer.RenderType.entityTranslucent(texture);
         type.setupRenderState();
         try {
-            m.deferred.draw(projection, RenderSystem.getShader());
+            m.deferred.draw(capturedModelView, projection, RenderSystem.getShader());
             draws++;
         } finally {
             type.clearRenderState();

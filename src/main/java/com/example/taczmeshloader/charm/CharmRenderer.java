@@ -13,6 +13,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
@@ -403,6 +404,10 @@ public final class CharmRenderer {
         if (ctx != ItemDisplayContext.GUI && mc.gameRenderer != null) {
             Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
             if (ctx.firstPerson()) {
+                Matrix4f mv = RenderSystem.getModelViewMatrix();
+                if (mv != null && mv.isFinite()) {
+                    mv.mul(m, m);
+                }
                 scratch.camRotMat.rotation(mc.gameRenderer.getMainCamera().rotation());
                 scratch.camRotMat.mul(m, m);
                 curX = m.m30();
@@ -888,6 +893,10 @@ public final class CharmRenderer {
 
         Matrix4f springMat = scratch.springMat.set(charmSocketPoseMat);
         if (ctx.firstPerson() && mc.gameRenderer != null) {
+            Matrix4f mv = RenderSystem.getModelViewMatrix();
+            if (mv != null && mv.isFinite()) {
+                mv.mul(springMat, springMat);
+            }
             Camera cam = mc.gameRenderer.getMainCamera();
             scratch.camRotMat.rotation(cam.rotation());
             scratch.camRotMat.mul(springMat, springMat);

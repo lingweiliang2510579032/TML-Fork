@@ -1454,9 +1454,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     private void captureFxHandProjection(org.joml.Matrix4f preRenderProjection, org.joml.Matrix4f preRenderModelView) {
         fxHandProjection.set(preRenderProjection);
-        fxHandView.identity();
-        if (polyMeshModel != null && !polyMeshModel.wasCutoutDirectVbo()) {
+        if (preRenderModelView != null && preRenderModelView.isFinite()) {
             fxHandView.set(preRenderModelView);
+        } else {
+            fxHandView.identity();
         }
         fxHandProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
         fxMatchedProjection = false;
@@ -1551,9 +1552,12 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             fxHeldToWorld.transformPosition(result);
             return true;
         }
+        if (fxHandProjectionFrame == com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId()) {
+            fxHandView.transformPosition(result);
+        } else {
+            mc.gameRenderer.getMainCamera().rotation().conjugate(new org.joml.Quaternionf()).transform(result);
+        }
         result.z *= fovScale;
-        result.x = -result.x;
-        result.z = -result.z;
         mc.gameRenderer.getMainCamera().rotation().transform(result);
         return true;
     }
@@ -1566,7 +1570,13 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             result.set(fxProjectionScratch);
             return true;
         }
-        result.scaleLocal(-1f, 1f, -fovScale).rotateLocal(mc.gameRenderer.getMainCamera().rotation());
+        if (fxHandProjectionFrame == com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId()) {
+            fxProjectionScratch.set(fxHandView).mul(result);
+            result.set(fxProjectionScratch);
+        } else {
+            result.rotateLocal(mc.gameRenderer.getMainCamera().rotation().conjugate(new org.joml.Quaternionf()));
+        }
+        result.scaleLocal(1f, 1f, fovScale).rotateLocal(mc.gameRenderer.getMainCamera().rotation());
         return true;
     }
 
@@ -1578,13 +1588,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (itemFov > 0 && levelFov > 0) {
             fovScale = Math.tan(Math.toRadians(itemFov) / 2.0) / Math.tan(Math.toRadians(levelFov) / 2.0);
         }
-        float ox = camSpacePose.m30();
-        float oy = camSpacePose.m31();
-        float oz = (float) (camSpacePose.m32() * fovScale);
-        PoseStack ps = new PoseStack();
-        ps.mulPose(com.mojang.math.Axis.YN.rotationDegrees(cam.getYRot() + 180f));
-        ps.mulPose(com.mojang.math.Axis.XN.rotationDegrees(cam.getXRot()));
-        org.joml.Vector4f v = new org.joml.Matrix4f(ps.last().pose()).transform(new org.joml.Vector4f(ox, oy, oz, 1f));
+        org.joml.Vector3f v = new org.joml.Vector3f(camSpacePose.m30(), camSpacePose.m31(), camSpacePose.m32());
+        if (fxHandProjectionFrame == com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId()) {
+            fxHandView.transformPosition(v);
+        } else {
+            cam.rotation().conjugate(new org.joml.Quaternionf()).transform(v);
+        }
+        v.z *= (float) fovScale;
+        cam.rotation().transform(v);
         return cam.getPosition().add(v.x, v.y, v.z);
     }
 

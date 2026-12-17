@@ -106,6 +106,7 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
     private final NativeHandPlacement handPlacement = new NativeHandPlacement();
     private final NativeShadowFrame shadowFrames = new NativeShadowFrame();
     private final Matrix4f placedLeft = new Matrix4f(), placedRight = new Matrix4f(), sourceBase = new Matrix4f();
+    private final Matrix4f fxMvScratch = new Matrix4f(), fxViewLeftScratch = new Matrix4f(), fxViewRightScratch = new Matrix4f(), fxViewBaseScratch = new Matrix4f();
     private final NativeExternalAction externalClock = new NativeExternalAction();
     private final NativeMaterialTimeline.State materialTimeline = new NativeMaterialTimeline.State();
     private final Matrix4f nativeView = new Matrix4f();
@@ -1074,29 +1075,45 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                                     notificationHolder = null;
                                 }
                             }
+                            fxMvScratch.set(RenderSystem.getModelViewMatrix());
+                            if (!fxMvScratch.isFinite()) {
+                                fxMvScratch.identity();
+                            }
+                            fxMvScratch.mul(placedLeft, fxViewLeftScratch);
+                            fxMvScratch.mul(placedRight, fxViewRightScratch);
+                            fxMvScratch.mul(base, fxViewBaseScratch);
                             if (shadowFrame != null) {
-                                sourceAnchors.bindPlaced(placedLeft, placedRight,
+                                sourceAnchors.bindPlaced(fxViewLeftScratch, fxViewRightScratch,
                                         shadowFrame.rig("left_weapon").bones(), shadowFrame.rig("right_weapon").bones(),
                                         presentation.leftSocket, presentation.rightSocket, presentation.leftMuzzle, presentation.rightMuzzle);
                             } else if (playerThirdPerson || firstPerson) {
-                                sourceAnchors.bindPlaced(placedLeft, placedRight,
+                                sourceAnchors.bindPlaced(fxViewLeftScratch, fxViewRightScratch,
                                         geometry.part("left_weapon").mesh(), geometry.part("right_weapon").mesh(),
                                         presentation.leftSocket, presentation.rightSocket, presentation.leftMuzzle, presentation.rightMuzzle);
                             } else {
-                                sourceAnchors.bind(base, arms, geometry.part("left_weapon").mesh(),
+                                sourceAnchors.bind(fxViewBaseScratch, arms, geometry.part("left_weapon").mesh(),
                                         geometry.part("right_weapon").mesh(), presentation.leftSocket, presentation.rightSocket, presentation.leftMuzzle, presentation.rightMuzzle);
                             }
-                            sourceAnchors.setCarrierContext(base, arms, inspection, inspectionAction, seconds);
+                            sourceAnchors.setCarrierContext(fxViewBaseScratch, arms, inspection, inspectionAction, seconds);
                             if (local && firstPerson) ScorpionTracerAnchors.capture(sourceAnchors, now);
-                            if (local && late) {
-                                try (NativeLatePass.Capture capture = NativeLatePass.begin(this, RenderedHand.stack())) {
-                                    NzmScorpionFx.render(stack, capture.buffers(), sourceAnchors, now);
-                                    capture.enqueue();
+                            var mvStack = RenderSystem.getModelViewStack();
+                            mvStack.pushMatrix();
+                            mvStack.identity();
+                            RenderSystem.applyModelViewMatrix();
+                            try {
+                                if (local && late) {
+                                    try (NativeLatePass.Capture capture = NativeLatePass.begin(this, RenderedHand.stack())) {
+                                        NzmScorpionFx.render(stack, capture.buffers(), sourceAnchors, now);
+                                        capture.enqueue();
+                                    }
+                                } else if (local) {
+                                    NzmScorpionFx.render(stack, buffers, sourceAnchors, now);
+                                } else {
+                                    NzmScorpionFx.renderRemote(holder, stack, buffers, sourceAnchors, now);
                                 }
-                            } else if (local) {
-                                NzmScorpionFx.render(stack, buffers, sourceAnchors, now);
-                            } else {
-                                NzmScorpionFx.renderRemote(holder, stack, buffers, sourceAnchors, now);
+                            } finally {
+                                mvStack.popMatrix();
+                                RenderSystem.applyModelViewMatrix();
                             }
                         }
                         if (!inShadowPass && shadowFrame == null) {

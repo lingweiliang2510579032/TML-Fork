@@ -44,6 +44,7 @@ public final class MeshDissolveLateQueue {
     private static int count = 0;
 
     private static final Matrix4f CAPTURED_PROJECTION = new Matrix4f();
+    private static final Matrix4f CAPTURED_MODEL_VIEW = new Matrix4f();
     private static final int[] CAPTURED_VIEWPORT = new int[4];
     private static final int[] CURRENT_VIEWPORT = new int[4];
     private static final Matrix4f SAVED_PROJECTION = new Matrix4f();
@@ -100,6 +101,7 @@ public final class MeshDissolveLateQueue {
             clear();
             readyFrame = frame;
             CAPTURED_PROJECTION.set(RenderSystem.getProjectionMatrix());
+            CAPTURED_MODEL_VIEW.set(RenderSystem.getModelViewMatrix());
             GL11.glGetIntegerv(GL11.GL_VIEWPORT, CAPTURED_VIEWPORT);
         }
         Entry e;
@@ -172,37 +174,46 @@ public final class MeshDissolveLateQueue {
         SAVED_PROJECTION.set(RenderSystem.getProjectionMatrix());
         VertexSorting savedSorting = RenderSystem.getVertexSorting();
 
+        var mvStack = RenderSystem.getModelViewStack();
         try (SurfaceGlState ignored = new SurfaceGlState()) {
-            RenderSystem.setProjectionMatrix(CAPTURED_PROJECTION, savedSorting);
-            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-            RenderSystem.enableDepthTest();
-            GL11.glDepthFunc(GL11.GL_LEQUAL);
-            RenderSystem.disableCull();
-            RenderSystem.depthMask(true);
+            mvStack.pushMatrix();
+            mvStack.set(CAPTURED_MODEL_VIEW);
+            RenderSystem.applyModelViewMatrix();
+            try {
+                RenderSystem.setProjectionMatrix(CAPTURED_PROJECTION, savedSorting);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                RenderSystem.enableDepthTest();
+                GL11.glDepthFunc(GL11.GL_LEQUAL);
+                RenderSystem.disableCull();
+                RenderSystem.depthMask(true);
 
-            // Pass 1: depth-only pre-pass for non-dissolved opaque parts so inner cores occlude back faces.
-            RenderSystem.colorMask(false, false, false, false);
-            for (int i = 0; i < count; i++) {
-                Entry e = POOL.get(i);
-                if (e.depthOnly && e.mesh != null) {
-                    GL11.glDepthRange(e.depthRange[0], e.depthRange[1]);
-                    MeshDissolveRenderer.drawDepthPrepass(shader, e.mesh, e.pose, e.quantizedLight, e.baseTexture, e.pivot);
+                // Pass 1: depth-only pre-pass for non-dissolved opaque parts so inner cores occlude back faces.
+                RenderSystem.colorMask(false, false, false, false);
+                for (int i = 0; i < count; i++) {
+                    Entry e = POOL.get(i);
+                    if (e.depthOnly && e.mesh != null) {
+                        GL11.glDepthRange(e.depthRange[0], e.depthRange[1]);
+                        MeshDissolveRenderer.drawDepthPrepass(shader, e.mesh, e.pose, e.quantizedLight, e.baseTexture, e.pivot);
+                    }
                 }
-            }
 
-            // Pass 2: dissolved shells & holographic overlays with exact hand depth testing.
-            RenderSystem.colorMask(true, true, true, true);
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            for (int i = 0; i < count; i++) {
-                Entry e = POOL.get(i);
-                if (!e.depthOnly && e.mesh != null && e.layer != null) {
-                    GL11.glDepthRange(e.depthRange[0], e.depthRange[1]);
-                    MeshDissolveRenderer.drawDissolveEntry(
-                            shader, e.mesh, e.pose, e.quantizedLight, e.baseTexture, e.pivot,
-                            e.layer, e.control, e.gridStrength, e.skinId, e.fxTime
-                    );
+                // Pass 2: dissolved shells & holographic overlays with exact hand depth testing.
+                RenderSystem.colorMask(true, true, true, true);
+                RenderSystem.enableBlend();
+                RenderSystem.defaultBlendFunc();
+                for (int i = 0; i < count; i++) {
+                    Entry e = POOL.get(i);
+                    if (!e.depthOnly && e.mesh != null && e.layer != null) {
+                        GL11.glDepthRange(e.depthRange[0], e.depthRange[1]);
+                        MeshDissolveRenderer.drawDissolveEntry(
+                                shader, e.mesh, e.pose, e.quantizedLight, e.baseTexture, e.pivot,
+                                e.layer, e.control, e.gridStrength, e.skinId, e.fxTime
+                        );
+                    }
                 }
+            } finally {
+                mvStack.popMatrix();
+                RenderSystem.applyModelViewMatrix();
             }
         } finally {
             GL11.glDepthRange(savedDepthRange[0], savedDepthRange[1]);

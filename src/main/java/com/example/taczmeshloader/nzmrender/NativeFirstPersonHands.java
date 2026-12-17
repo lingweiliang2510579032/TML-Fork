@@ -2,6 +2,7 @@ package com.example.taczmeshloader.nzmrender;
 
 import com.example.taczmeshloader.render.MeshyBuffers;
 import com.example.taczmeshloader.scorpion.ScorpionState;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.tacz.guns.util.RenderHelper;
 import net.minecraft.client.Minecraft;
@@ -117,39 +118,111 @@ final class NativeFirstPersonHands {
         return true;
     }
 
-    private static void drawInspection(Matrix4f sourceBase, NativeSkeletalMesh carrier, HumanoidArm side,
-                                       String socket, int light, String skin, float weight, NativeCalibration calibration,
-                                       boolean activeInspect, float inspectSeconds, float inspectDuration,
-                                       boolean captureHandDepth) {
+    static Matrix4f currentModelView() {
+        try {
+            Matrix4f mv = RenderSystem.getModelViewMatrix();
+            if (mv != null && mv.isFinite() && Math.abs(mv.determinant3x3()) > 1e-6f) {
+                return new Matrix4f(mv);
+            }
+        } catch (Throwable ignored) {
+            // Headless unit tests run without a GL render system.
+        }
+        return new Matrix4f();
+    }
+
+    static Matrix4f toViewSpace(Matrix4f poseSpace, Matrix4f modelView) {
+        if (poseSpace == null) return null;
+        if (modelView == null || !modelView.isFinite() || Math.abs(modelView.determinant3x3()) <= 1e-6f) {
+            return new Matrix4f(poseSpace);
+        }
+        Matrix4f out = new Matrix4f(modelView).mul(poseSpace);
+        return out.isFinite() ? out : new Matrix4f(poseSpace);
+    }
+
+    static Matrix4f fromViewSpace(Matrix4f viewSpace, Matrix4f modelView) {
+        if (viewSpace == null) return null;
+        if (modelView == null || !modelView.isFinite() || Math.abs(modelView.determinant3x3()) <= 1e-6f) {
+            return new Matrix4f(viewSpace);
+        }
+        Matrix4f inv = new Matrix4f(modelView).invert();
+        if (!inv.isFinite()) return new Matrix4f(viewSpace);
+        Matrix4f out = inv.mul(viewSpace);
+        return out.isFinite() ? out : new Matrix4f(viewSpace);
+    }
+
+    static Matrix4f computeInspectionPose(Matrix4f sourceBase, Matrix4f modelView, NativeSkeletalMesh carrier,
+                                            boolean left, String socket, String skin, float weight,
+                                            NativeCalibration calibration,
+                                            boolean activeInspect, float inspectSeconds, float inspectDuration) {
         Matrix4f boneWorld = carrier.boneWorld(socket);
         if (boneWorld == null) throw new IllegalStateException("NZM carrier lacks inspection socket: " + socket);
-        Matrix4f frame = new Matrix4f(sourceBase).mul(boneWorld);
-        boolean left = side == HumanoidArm.LEFT;
+        Matrix4f viewBase = toViewSpace(sourceBase, modelView);
+        Matrix4f frame = new Matrix4f(viewBase).mul(boneWorld);
         float[] armOffset = calibration.armOffset(skin, left, weight);
         Quaternionf forearmOffset = calibration.forearmOffset(skin, left, weight);
         Matrix4f pose = calibration.inspectionTransform(frame, skin, left, weight);
-        pose = alignShotgunForearm(pose, sourceBase, carrier, armOffset, forearmOffset, left, weight);
+        pose = alignShotgunForearm(pose, viewBase, carrier, armOffset, forearmOffset, left, weight);
         if (activeInspect) {
             Vector3f weaponPos = frame.getTranslation(new Vector3f());
             Matrix4f handBone = carrier.boneWorld(left ? "b_LeftHand" : "b_RightHand");
             if (handBone != null) {
-                Vector3f handPos = sourceBase.transformPosition(
+                Vector3f handPos = viewBase.transformPosition(
                         handBone.m30(), handBone.m31(), handBone.m32(), new Vector3f());
                 if (handPos.distance(weaponPos) > 0.26f) {
-                    return;
+                    return null;
                 }
             }
             pose = stabilizeArmPose(pose, armOffset, left,
                     inspectSeconds, inspectDuration, false, weaponPos, weight);
-            if (pose == null) return;
+            if (pose == null) return null;
             if (inspectDuration > 0f && inspectSeconds > inspectDuration - 0.30f && handBone != null) {
-                Matrix4f handFrame = new Matrix4f(sourceBase).mul(handBone);
+                Matrix4f handFrame = new Matrix4f(viewBase).mul(handBone);
                 Matrix4f normalPose = calibration.handTransform(handFrame, skin, left, weight);
-                normalPose = alignShotgunForearm(normalPose, sourceBase, carrier, armOffset, forearmOffset, left, weight);
+                normalPose = alignShotgunForearm(normalPose, viewBase, carrier, armOffset, forearmOffset, left, weight);
                 float u = smoothstep(inspectDuration - 0.30f, inspectDuration, inspectSeconds);
                 pose = blendAroundContact(pose, normalPose, armOffset, u);
             }
         }
+        return fromViewSpace(pose, modelView);
+    }
+
+    static Matrix4f computeHandPose(Matrix4f sourceBase, Matrix4f modelView, NativeSkeletalMesh carrier,
+                                      boolean left, String bone, String weaponSocket, String skin, float shotgunWeight,
+                                      NativeCalibration calibration,
+                                      boolean activeInspect, float inspectSeconds, float inspectDuration,
+                                      boolean singleSideReloading) {
+        Matrix4f boneWorld = carrier.boneWorld(bone);
+        if (boneWorld == null) throw new IllegalStateException("NZM carrier lacks hand bone: " + bone);
+        Matrix4f viewBase = toViewSpace(sourceBase, modelView);
+        Matrix4f frame = new Matrix4f(viewBase).mul(boneWorld);
+        float[] armOffset = calibration.armOffset(skin, left, shotgunWeight);
+        Quaternionf forearmOffset = calibration.forearmOffset(skin, left, shotgunWeight);
+        Matrix4f transform = calibration.handTransform(frame, skin, left, shotgunWeight);
+        transform = alignShotgunForearm(transform, viewBase, carrier, armOffset, forearmOffset, left, shotgunWeight);
+        if (activeInspect || singleSideReloading) {
+            Vector3f weaponPos = null;
+            if (activeInspect && weaponSocket != null) {
+                Matrix4f wBone = carrier.boneWorld(weaponSocket);
+                if (wBone != null) {
+                    weaponPos = viewBase.transformPosition(
+                            wBone.m30(), wBone.m31(), wBone.m32(), new Vector3f());
+                }
+            }
+            transform = stabilizeArmPose(transform, armOffset,
+                    left, inspectSeconds, inspectDuration, singleSideReloading, weaponPos, shotgunWeight);
+            if (transform == null) return null;
+        }
+        return fromViewSpace(transform, modelView);
+    }
+
+    private static void drawInspection(Matrix4f sourceBase, NativeSkeletalMesh carrier, HumanoidArm side,
+                                       String socket, int light, String skin, float weight, NativeCalibration calibration,
+                                       boolean activeInspect, float inspectSeconds, float inspectDuration,
+                                       boolean captureHandDepth) {
+        boolean left = side == HumanoidArm.LEFT;
+        Matrix4f pose = computeInspectionPose(sourceBase, currentModelView(), carrier, left, socket, skin, weight,
+                calibration, activeInspect, inspectSeconds, inspectDuration);
+        if (pose == null) return;
         drawPose(pose, side, light, captureHandDepth);
     }
 
@@ -157,27 +230,10 @@ final class NativeFirstPersonHands {
                              String bone, String weaponSocket, int light, String skin, float shotgunWeight, NativeCalibration calibration,
                              boolean activeInspect, float inspectSeconds, float inspectDuration,
                              boolean singleSideReloading, boolean captureHandDepth) {
-        Matrix4f boneWorld = carrier.boneWorld(bone);
-        if (boneWorld == null) throw new IllegalStateException("NZM carrier lacks hand bone: " + bone);
-        Matrix4f frame = new Matrix4f(sourceBase).mul(boneWorld);
         boolean left = side == HumanoidArm.LEFT;
-        float[] armOffset = calibration.armOffset(skin, left, shotgunWeight);
-        Quaternionf forearmOffset = calibration.forearmOffset(skin, left, shotgunWeight);
-        Matrix4f transform = calibration.handTransform(frame, skin, left, shotgunWeight);
-        transform = alignShotgunForearm(transform, sourceBase, carrier, armOffset, forearmOffset, left, shotgunWeight);
-        if (activeInspect || singleSideReloading) {
-            Vector3f weaponPos = null;
-            if (activeInspect && weaponSocket != null) {
-                Matrix4f wBone = carrier.boneWorld(weaponSocket);
-                if (wBone != null) {
-                    weaponPos = sourceBase.transformPosition(
-                            wBone.m30(), wBone.m31(), wBone.m32(), new Vector3f());
-                }
-            }
-            transform = stabilizeArmPose(transform, armOffset,
-                    left, inspectSeconds, inspectDuration, singleSideReloading, weaponPos, shotgunWeight);
-            if (transform == null) return;
-        }
+        Matrix4f transform = computeHandPose(sourceBase, currentModelView(), carrier, left, bone, weaponSocket, skin,
+                shotgunWeight, calibration, activeInspect, inspectSeconds, inspectDuration, singleSideReloading);
+        if (transform == null) return;
         // Use the rigid pose at normal 1.0 player-arm scale. Source centimetre scale positions the grip only.
         drawPose(transform, side, light, captureHandDepth);
     }
@@ -279,7 +335,7 @@ final class NativeFirstPersonHands {
         float oz = armOffset != null && armOffset.length >= 3 ? -armOffset[2] : 0f;
         Vector3f wrist = rawPose.transformPosition(new Vector3f(ox, oy, oz));
         Minecraft mc = Minecraft.getInstance();
-        float aspect = mc.getWindow() != null && mc.getWindow().getHeight() > 0
+        float aspect = (mc != null && mc.getWindow() != null && mc.getWindow().getHeight() > 0)
                 ? Math.max(1.7778f, (float) mc.getWindow().getWidth() / mc.getWindow().getHeight())
                 : 1.7778f;
         float tanY = (float) Math.tan(Math.toRadians(22.5));

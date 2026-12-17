@@ -30,9 +30,12 @@ public final class SurfaceDeferredMesh implements AutoCloseable {
     }
     public boolean isReady() { return ready; }
     public void draw(Matrix4f projection, ShaderInstance shader) {
+        draw(identity, projection, shader);
+    }
+    public void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
         if (!ready) return;
         vbo.bind();
-        try { vbo.drawWithShader(identity, projection, shader); } finally { VertexBuffer.unbind(); }
+        try { vbo.drawWithShader(modelView != null ? modelView : identity, projection, shader); } finally { VertexBuffer.unbind(); }
     }
     public void close() { ready = false; if (vbo != null) { vbo.close(); vbo = null; } }
 }

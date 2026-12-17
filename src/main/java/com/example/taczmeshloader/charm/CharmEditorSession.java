@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.charm;
 
 import com.example.taczmeshloader.util.WeaponIdHelper;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -71,8 +72,12 @@ public final class CharmEditorSession {
 
     private static final Matrix4f ORBIT_MAT_SCRATCH = new Matrix4f();
     private static final Matrix4f ORBIT_RES_SCRATCH = new Matrix4f();
+    private static final Matrix4f ORBIT_MV_SCRATCH = new Matrix4f();
+    private static final Matrix4f ORBIT_INV_MV_SCRATCH = new Matrix4f();
     private static final Quaternionf ORBIT_QUAT_SCRATCH = new Quaternionf();
     private static final Matrix3f ORBIT_ROT3_SCRATCH = new Matrix3f();
+    private static final Matrix3f ORBIT_MV3_SCRATCH = new Matrix3f();
+    private static final Matrix3f ORBIT_INV_MV3_SCRATCH = new Matrix3f();
     private static final Matrix3f ORBIT_NRM_RES_SCRATCH = new Matrix3f();
 
     private CharmEditorSession() {}
@@ -293,6 +298,16 @@ public final class CharmEditorSession {
     }
 
     public static void applyFreeOrbitTransform(PoseStack poseStack, float pivotZ) {
+        Matrix4f mv = null;
+        try {
+            mv = RenderSystem.getModelViewMatrix();
+        } catch (Throwable ignored) {
+            // Headless unit tests run without a GL render system.
+        }
+        applyFreeOrbitTransform(poseStack, pivotZ, mv);
+    }
+
+    static void applyFreeOrbitTransform(PoseStack poseStack, float pivotZ, @Nullable Matrix4f modelView) {
         if (!active || !viewOrbitMode || poseStack == null) return;
         ORBIT_QUAT_SCRATCH.identity()
                 .rotateX((float) Math.toRadians(pitchDeg))
@@ -305,12 +320,27 @@ public final class CharmEditorSession {
                 .translate(0f, 0f, -pivotZ);
 
         PoseStack.Pose last = poseStack.last();
-        ORBIT_MAT_SCRATCH.mul(last.pose(), ORBIT_RES_SCRATCH);
-        last.pose().set(ORBIT_RES_SCRATCH);
+        if (modelView != null && modelView.isFinite() && Math.abs(modelView.determinant3x3()) > 1e-6f) {
+            ORBIT_MV_SCRATCH.set(modelView);
+            ORBIT_INV_MV_SCRATCH.set(modelView).invert();
+            ORBIT_MV_SCRATCH.mul(last.pose(), ORBIT_RES_SCRATCH);
+            ORBIT_MAT_SCRATCH.mul(ORBIT_RES_SCRATCH, ORBIT_RES_SCRATCH);
+            ORBIT_INV_MV_SCRATCH.mul(ORBIT_RES_SCRATCH, last.pose());
 
-        ORBIT_ROT3_SCRATCH.set(ORBIT_QUAT_SCRATCH);
-        ORBIT_ROT3_SCRATCH.mul(last.normal(), ORBIT_NRM_RES_SCRATCH);
-        last.normal().set(ORBIT_NRM_RES_SCRATCH);
+            ORBIT_MV3_SCRATCH.set(ORBIT_MV_SCRATCH);
+            ORBIT_INV_MV3_SCRATCH.set(ORBIT_INV_MV_SCRATCH);
+            ORBIT_ROT3_SCRATCH.set(ORBIT_QUAT_SCRATCH);
+            ORBIT_MV3_SCRATCH.mul(last.normal(), ORBIT_NRM_RES_SCRATCH);
+            ORBIT_ROT3_SCRATCH.mul(ORBIT_NRM_RES_SCRATCH, ORBIT_NRM_RES_SCRATCH);
+            ORBIT_INV_MV3_SCRATCH.mul(ORBIT_NRM_RES_SCRATCH, last.normal());
+        } else {
+            ORBIT_MAT_SCRATCH.mul(last.pose(), ORBIT_RES_SCRATCH);
+            last.pose().set(ORBIT_RES_SCRATCH);
+
+            ORBIT_ROT3_SCRATCH.set(ORBIT_QUAT_SCRATCH);
+            ORBIT_ROT3_SCRATCH.mul(last.normal(), ORBIT_NRM_RES_SCRATCH);
+            last.normal().set(ORBIT_NRM_RES_SCRATCH);
+        }
     }
 
     @Nullable

@@ -136,8 +136,12 @@ public final class LrFxSource implements FxParticleSource {
         matchedProjectionFrame = -1;
         handProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
         handProjection.set(RenderSystem.getProjectionMatrix());
-        handView.identity();
-        if (!mesh.wasCutoutDirectVbo()) handView.set(RenderSystem.getModelViewMatrix());
+        Matrix4f curMv = RenderSystem.getModelViewMatrix();
+        if (curMv != null && curMv.isFinite()) {
+            handView.set(curMv);
+        } else {
+            handView.identity();
+        }
         for (var entry : heldPoseSources.entrySet()) if (captured.contains(entry.getValue())) {
             // Calibrated ring-lip offset follows the knife throughout the complete animation.
             Vector3f shift = heldPoseOffsets.get(entry.getKey());
@@ -242,7 +246,8 @@ public final class LrFxSource implements FxParticleSource {
         else result.set(scratch.m30() + x, scratch.m31() + y, scratch.m32() + z);
         if (matchedProjection && heldPoseSources.containsKey(bone))
             heldToWorld.transformPosition(matchedPosition.set(result));
-        result.mul(-1f, 1f, -fovScale);
+        handView.transformPosition(result);
+        result.z *= fovScale;
         mc.gameRenderer.getMainCamera().rotation().transform(result);
         if (matchedProjection && heldPoseSources.containsKey(bone)) result.lerp(matchedPosition, normalPoseWeight);
         // Legacy installed packs specify world-space offsets: apply after camera/FOV conversion.
@@ -254,10 +259,12 @@ public final class LrFxSource implements FxParticleSource {
     @Override public boolean fxBoneWorldPose(String bone, Minecraft mc, float fovScale, Matrix4f result) {
         if (!captured.contains(bone)) return false;
         prepareHeldProjection();
-        result.set(poses.get(bone)).scaleLocal(-1f, 1f, -fovScale)
-                .rotateLocal(mc.gameRenderer.getMainCamera().rotation());
         if (matchedProjection && heldPoseSources.containsKey(bone)) {
             projectionScratch.set(heldToWorld).mul(poses.get(bone));
+        }
+        result.set(handView).mul(poses.get(bone)).scaleLocal(1f, 1f, fovScale)
+                .rotateLocal(mc.gameRenderer.getMainCamera().rotation());
+        if (matchedProjection && heldPoseSources.containsKey(bone)) {
             result.lerp(projectionScratch, normalPoseWeight);
         }
         Vector3f shift = heldWorldOffsets.get(bone);

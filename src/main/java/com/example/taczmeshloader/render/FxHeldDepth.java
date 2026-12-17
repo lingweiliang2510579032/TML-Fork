@@ -200,9 +200,8 @@ public final class FxHeldDepth {
             GL11.glGetDoublev(GL11.GL_DEPTH_RANGE, depthRange);
             if (!(depthRange[1] > depthRange[0])) return;
             // Fallback matrix for sources that do not supply exact captured hand matrices.
-            handFromWorld.set(RenderSystem.getProjectionMatrix());
-            if (!directVbo) handFromWorld.mul(RenderSystem.getModelViewMatrix());
-            handFromWorld.scale(-1f, 1f, -1f/fovScale)
+            handFromWorld.set(RenderSystem.getProjectionMatrix())
+                    .scale(1f, 1f, 1f / fovScale)
                     .rotate(inverseCamera.set(mc.gameRenderer.getMainCamera().rotation()).conjugate());
             if (!handFromWorld.isFinite()) return;
 
