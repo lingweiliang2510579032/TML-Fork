@@ -1,0 +1,51 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "srcalpha",
+    "dstrgb": "1-srcalpha",
+    "srcalpha": "1",
+    "dstalpha": "1-srcalpha"
+  },
+  "vertex": "taczmeshloader:mesh_dissolve",
+  "fragment": "taczmeshloader:mesh_dissolve",
+  "attributes": [
+    "Position",
+    "Color",
+    "UV0",
+    "UV1",
+    "UV2",
+    "Normal"
+  ],
+  "samplers": [
+    { "name": "Sampler0" },
+    { "name": "Sampler1" },
+    { "name": "Sampler2" },
+    { "name": "Sampler3" },
+    { "name": "Sampler4" },
+    { "name": "Sampler5" },
+    { "name": "Sampler6" }
+  ],
+  "uniforms": [
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    { "name": "ColorModulator", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "Light0_Direction", "type": "float", "count": 3, "values": [0.2, 1.0, -0.7] },
+    { "name": "Light1_Direction", "type": "float", "count": 3, "values": [-0.2, 1.0, 0.7] },
+    { "name": "FogStart", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "FogEnd", "type": "float", "count": 1, "values": [100000.0] },
+    { "name": "FogColor", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "SurfaceMcLightingEnabled", "type": "int", "count": 1, "values": [1] },
+    { "name": "BonePivot", "type": "float", "count": 3, "values": [0,0,0] },
+    { "name": "DissolveMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "DissolveSubMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "DissolveParams", "type": "float", "count": 4, "values": [1.0, 0.05, 0.0, 0.3333] },
+    { "name": "CeilParams", "type": "float", "count": 4, "values": [50.0, 2.0, 2.0, 0.1] },
+    { "name": "UvTransform", "type": "float", "count": 4, "values": [1.0, 1.0, 0.0, 0.0] },
+    { "name": "SweepPlane", "type": "float", "count": 4, "values": [0.0, 0.0, 0.0, 0.0] },
+    { "name": "SweepSource", "type": "int", "count": 1, "values": [0] },
+    { "name": "SweepFlags", "type": "float", "count": 4, "values": [1.0, 0.0, 0.0, 0.0] },
+    { "name": "EdgeColor1", "type": "float", "count": 3, "values": [1.0, 1.0, 1.0] },
+    { "name": "EdgeColor2", "type": "float", "count": 3, "values": [1.0, 1.0, 1.0] },
+    { "name": "GridColor", "type": "float", "count": 4, "values": [0.0966, 0.4635, 1.0, 4.0] }
+  ]
+}

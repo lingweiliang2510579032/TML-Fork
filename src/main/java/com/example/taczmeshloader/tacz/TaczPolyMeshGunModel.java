@@ -188,6 +188,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // GUI 描画（Screen#render()）が実行されている「瞬間」だけを検出する
         // （ワールド内の無関係な描画への影響を避けるため）。
         final boolean isGuiLike = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
+        final boolean tmlDissolveFp = transformType.firstPerson() && !isGuiLike && !com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isGloballyInterrupted();
+        final boolean tmlInterrupted = !transformType.firstPerson() || com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isInspectInterrupted(stack);
+        final float tmlInspectSec = tmlInterrupted ? -1.0f : getInspectProgressSeconds(stack);
+        if (tmlInspectSec < 0.0f && (com.example.taczmeshloader.render.dissolve.MeshDissolveContext.getActiveDissolveProgress() > 0.0f || tmlInterrupted)) {
+            com.example.taczmeshloader.render.dissolve.MeshDissolveContext.clearActiveDissolve();
+        }
+        final boolean tmlPushedDissolve = tmlDissolveFp;
+        if (tmlPushedDissolve) {
+            com.example.taczmeshloader.render.dissolve.MeshDissolveContext.pushFpGun(stack, tmlInspectSec, activeSkin);
+        }
+        this.polyMeshModel.tml$beginFrame(tmlDissolveFp, tmlInspectSec, activeSkin);
+        final boolean tmlGunSurface = !isGuiLike && com.example.taczmeshloader.render.GunSurfacePass.begin(this.polyMeshModel, transformType.firstPerson());
         // 【TacZ 1.2.0 サーマル対応】サーマルスコープ使用中は、TacZ がエンティティの描画バッファを
         // ThermalBuffers で包んで熱画像用に頂点を写し取る。VBO で直接描くとこれを通らず
         // 熱画像にメッシュ銃が写らないため、その間だけ通常の描画経路（バッファ経由）で描く。
@@ -232,8 +244,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (AR_TEST_ENABLED && !isGuiLike && alpha >= 1.0F
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
-            renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
-                    red, green, blue, alpha, bufferSource, effectiveTexture);
+            try {
+                renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
+                        red, green, blue, alpha, bufferSource, effectiveTexture);
+            } finally {
+                if (tmlGunSurface) {
+                    com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
+                }
+                this.polyMeshModel.tml$endFrame();
+                if (tmlPushedDissolve) {
+                    com.example.taczmeshloader.render.dissolve.MeshDissolveContext.popFpGunIfActive();
+                }
+            }
             return;
         }
         final boolean shouldRestoreAcceleration = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
@@ -343,6 +365,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
             }
         } finally {
+            if (tmlGunSurface) {
+                com.example.taczmeshloader.render.GunSurfacePass.draw(this.polyMeshModel, poseStack, effectiveTexture, safeLight, stack);
+                com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
+            }
+            this.polyMeshModel.tml$endFrame();
+            if (tmlPushedDissolve) {
+                com.example.taczmeshloader.render.dissolve.MeshDissolveContext.popFpGunIfActive();
+            }
             if (shouldRestoreAcceleration) {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
@@ -687,6 +717,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 applyFxAndShotConfig(this.gunConfig);
                 com.example.taczmeshloader.render.GunFxDepthPolicy.bind(this, this.gunConfig);
                 com.example.taczmeshloader.render.GunLineFx.configure(this.polyMeshModel, rawJson);
+                if (this.gunConfig != null) {
+                    this.polyMeshModel.tml$setDissolveConfig(this.gunConfig.tml$getDissolveConfig());
+                }
                 com.example.taczmeshloader.tacz.InspectAttachmentPolicy.bind(this, this.gunConfig);
                 this.inspectFadePolicy = com.example.taczmeshloader.render.InspectMeshFade.get(this.gunConfig);
                 loadSkinExtras(modelLocation, rawJson);

@@ -69,6 +69,7 @@
     "lrtactical.LrMeleeSkinMixin",
     "lrtactical.LrThrowableSkinMixin",
     "lrtactical.LrDualHandLayerMixin",
+    "lrtactical.LrKnifeImpactMixin",
     "tso.TsoPipLensRendererMixin",
     "tso.BedrockGunModelStencilMixin"
   ],

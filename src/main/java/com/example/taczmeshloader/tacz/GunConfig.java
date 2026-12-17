@@ -29,7 +29,10 @@ import java.util.Map;
  * </ul>
  * A missing (or absent) section simply leaves the matching feature disabled.
  */
-public class GunConfig {
+public class GunConfig implements com.example.taczmeshloader.render.dissolve.GunConfigDissolveAccess {
+    private com.example.taczmeshloader.render.dissolve.MeshDissolveConfig tml$dissolveConfig;
+    @Override public void tml$setDissolveConfig(com.example.taczmeshloader.render.dissolve.MeshDissolveConfig c) { this.tml$dissolveConfig = c; }
+    @Override public com.example.taczmeshloader.render.dissolve.MeshDissolveConfig tml$getDissolveConfig() { return this.tml$dissolveConfig; }
 
     // ---- mesh path: inspect-hide window & first-person FOV ----
     public boolean hideFirstPersonArms = false;
@@ -264,7 +267,9 @@ public class GunConfig {
         if (geoRoot == null || !geoRoot.has("extras")) return null;
         JsonElement ex = geoRoot.get("extras");
         if (ex == null || !ex.isJsonObject()) return null;
-        return parse(ex.getAsJsonObject());
+        GunConfig cfg = parse(ex.getAsJsonObject());
+        if (cfg != null) cfg.tml$setDissolveConfig(com.example.taczmeshloader.render.dissolve.MeshDissolveConfig.fromGeo(geoRoot));
+        return cfg;
     }
 
     // =====================================================================

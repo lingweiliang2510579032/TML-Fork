@@ -1464,6 +1464,7 @@ public final class FxParticles {
 
     /** Called after GameRenderer.renderLevel returns, including Oculus's tail callbacks. */
     public static void renderAfterHand() {
+        com.example.taczmeshloader.render.dissolve.MeshDissolveLateQueue.present();
         diagDrawCalls++;
         if (!afterHandReady) {
             diagDrawNotReady++;

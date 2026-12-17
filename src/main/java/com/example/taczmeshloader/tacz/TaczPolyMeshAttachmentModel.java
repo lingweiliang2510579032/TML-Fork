@@ -525,6 +525,13 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         // 状態では VBO 直接描画が正しく表示されないことが実機で確認されているため、
         // その場合は VBO を無効化する。
         final boolean isGuiLike = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
+        final boolean tmlAttDissolveFp = transformType.firstPerson() && !isGuiLike
+                && !com.example.taczmeshloader.render.dissolve.MeshDissolveContext.isGloballyInterrupted()
+                && com.example.taczmeshloader.render.dissolve.MeshDissolveContext.hasActiveFpGun();
+        this.polyMeshModel.tml$beginFrame(tmlAttDissolveFp,
+                tmlAttDissolveFp ? com.example.taczmeshloader.render.dissolve.MeshDissolveContext.getInspectSeconds() : -1f,
+                (activeSkin != null && !activeSkin.isEmpty()) ? activeSkin : com.example.taczmeshloader.render.dissolve.MeshDissolveContext.getSkinId());
+        try {
         // 【TacZ 1.2.0 サーマル対応】サーマルスコープ使用中は、TacZ がエンティティの描画バッファを
         // ThermalBuffers で包んで熱画像用に頂点を写し取る。VBO で直接描くとこれを通らず
         // 熱画像にメッシュが写らないため、その間だけ通常の描画経路（バッファ経由）で描く。
@@ -613,6 +620,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
         }
+        } finally {
+            this.polyMeshModel.tml$endFrame();
+        }
     }
 
 
@@ -698,6 +708,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 };
 
                 this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                this.polyMeshModel.tml$setDissolveConfig(com.example.taczmeshloader.render.dissolve.MeshDissolveConfig.fromGeo(rawJson));
 
                 AttachmentExtras ex = parseAttachmentExtras(rawJson);
                 this.skinNbtKey = ex.skinNbtKey();

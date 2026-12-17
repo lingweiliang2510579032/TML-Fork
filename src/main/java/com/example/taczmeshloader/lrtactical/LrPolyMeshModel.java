@@ -51,6 +51,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
 
     private PolyMeshModel polyMeshModel;
     private LrFxSource fxSource;
+    private final java.util.Map<String, com.example.taczmeshloader.render.MeleeSurfaceMaterial> surfaceMaterials = new java.util.LinkedHashMap<>();
     private ResourceLocation texture;
     private ResourceLocation baseTexture;
     private ResourceLocation geoLocation;
@@ -192,6 +193,12 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         renderPerBoneTexturesAndGlow(poseStack, bufferSource, activeSkin, light, overlay);
         if (!isGuiLike && ctx.firstPerson() && fxSource != null) {
             fxSource.capture(polyMeshModel);
+        }
+        if (!isGuiLike && ctx.firstPerson() && !surfaceMaterials.isEmpty()) {
+            var mat = surfaceMaterials.getOrDefault(activeSkin, surfaceMaterials.get("base"));
+            if (mat != null) {
+                com.example.taczmeshloader.render.MeleeSurfaceRenderer.capture(polyMeshModel, poseStack, mat, skinStack, skinNbtKey, light);
+            }
         }
 
         if (!isGuiLike) {
@@ -359,6 +366,14 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                         this.fxSource = new LrFxSource(this, rawJson.getAsJsonObject("extras"), this.polyMeshModel);
                     } catch (Exception err) {
                         MESH_LOG.error("[MeshyLoader] Failed to initialize FX source for {}", modelLocation, err);
+                    }
+                }
+                this.surfaceMaterials.clear();
+                if (rawJson.has("extras") && rawJson.get("extras").isJsonObject()) {
+                    try {
+                        this.surfaceMaterials.putAll(com.example.taczmeshloader.render.MeleeSurfaceMaterial.parse(rawJson.getAsJsonObject("extras")));
+                    } catch (RuntimeException invalidSurface) {
+                        MESH_LOG.warn("[MeshyLoader] Invalid melee surface config for {}: {}", modelLocation, invalidSurface.toString());
                     }
                 }
                 loadSkinExtras(modelLocation, rawJson);

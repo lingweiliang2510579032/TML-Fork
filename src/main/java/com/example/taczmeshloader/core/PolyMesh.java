@@ -26,7 +26,9 @@ import java.util.Map;
  * 経由で行われ、{@link com.example.taczmeshloader.render.ShaderStateTracker}
  * がフレーム開始時に差分を検知して通知する。
  */
-public class PolyMesh {
+public class PolyMesh implements com.example.taczmeshloader.render.dissolve.RestPivotHolder {
+    private final float[] tml$restPivot;
+    @Override public float[] tml$getRestPivot() { return this.tml$restPivot; }
 
     // =========================================================
     // ▼ 描画設定トグル ▼
@@ -68,6 +70,7 @@ public class PolyMesh {
     private final int vertexCount;
 
     public PolyMesh(JsonObject meshObj, float texWidth, float texHeight, float[] absPivot) {
+        this.tml$restPivot = (absPivot != null && absPivot.length >= 3) ? new float[]{absPivot[0], absPivot[1], absPivot[2]} : new float[]{0f, 0f, 0f};
         float pivotX = absPivot[0], pivotY = absPivot[1], pivotZ = absPivot[2];
 
         boolean normalizedUvs = meshObj.has("normalized_uvs") && meshObj.get("normalized_uvs").getAsBoolean();

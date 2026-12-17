@@ -19,7 +19,7 @@ import java.util.*;
 import java.util.function.Function;
 
 @OnlyIn(Dist.CLIENT)
-public class PolyMeshModel {
+public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve.PolyMeshDissolveAccess {
     private final IPolyMeshBone root;
     private final Map<String, List<PolyMesh>> meshMap = new HashMap<>();
     private final Set<String> translucentBones = new HashSet<>();
@@ -126,6 +126,7 @@ public class PolyMeshModel {
 
     public PolyMeshModel(IPolyMeshBone root, JsonObject rawJson) {
         this.root = root;
+        this.gunSurfacePlan = com.example.taczmeshloader.render.GunSurfacePlan.parse(rawJson);
         parsePolyMeshes(rawJson);
         for (String name : meshMap.keySet()) {
             if (name.toLowerCase().contains("translucent")) translucentBones.add(name);
@@ -376,7 +377,24 @@ public class PolyMeshModel {
         VertexConsumer vc = buf.getBuffer(renderType);
         Set<String> target = bones != null ? bones : meshMap.keySet();
         if (target.isEmpty()) return;
-        renderSubsetBones(this.root, ps, vc, target, light, overlay, r, g, b, a);
+        if (tml$subsetTexMap == null || !java.util.Objects.equals(tml$subsetTexSkin, tml$dissolveSkinId)) {
+            Map<String, String> raw = getBoneTexturesForSkin(tml$dissolveSkinId);
+            Map<String, ResourceLocation> resolved = new java.util.HashMap<>();
+            if (raw != null) {
+                for (var e : raw.entrySet()) {
+                    ResourceLocation rl = com.example.taczmeshloader.render.dissolve.MeshDissolveConfig.resolveTexture(e.getValue());
+                    if (rl != null) resolved.put(e.getKey(), rl);
+                }
+            }
+            tml$subsetTexMap = resolved;
+            tml$subsetTexSkin = tml$dissolveSkinId;
+        }
+        tml$pushSubsetTextures(tml$subsetTexMap);
+        try {
+            renderSubsetBones(this.root, ps, vc, target, light, overlay, r, g, b, a);
+        } finally {
+            tml$popSubsetTextures();
+        }
     }
 
     private void renderSubsetBones(IPolyMeshBone bone, PoseStack ps, VertexConsumer vc, Set<String> targetBones,
@@ -395,8 +413,12 @@ public class PolyMeshModel {
         if (targetBones.contains(bone.getName()) && !isSkinHidden(bone.getName()) && !isInspectHidden(bone.getName())) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
+                boolean tmlGlow = isGlowBone(bone.getName());
+                ResourceLocation tmlTex = tml$getCurrentBoneTexture(bone.getName());
                 for (PolyMesh mesh : meshes) {
-                    mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+                    if (!com.example.taczmeshloader.render.dissolve.MeshDissolveRenderer.handleBoneMeshDraw(this, bone.getName(), mesh, ps.last().pose(), light, tmlTex, false, tmlGlow)) {
+                        mesh.compileConsumer(ps.last(), vc, light, overlay, r, g, b, a);
+                    }
                 }
             }
         }
@@ -696,6 +718,7 @@ public class PolyMeshModel {
             socketPoseProvider.beginFrame();
         }
         lastCutoutDirectVbo = false;
+        tml$setCutoutFrame(tex, light);
         // 設定でメッシュの影を切っている場合、シェーダーの影の描画では何もしない
         if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
         if (useVBO && (FORCE_CONSUMER_PATH || shaderPackForbidsVbo())) useVBO = false;
@@ -855,7 +878,9 @@ public class PolyMeshModel {
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
                 for (PolyMesh mesh : meshes) {
-                    mesh.drawVBO(ps.last().pose(), actualLight);
+                    if (!com.example.taczmeshloader.render.dissolve.MeshDissolveRenderer.handleBoneMeshDraw(this, bone.getName(), mesh, ps.last().pose(), actualLight, tml$cutoutTex, translucentPass, false)) {
+                        mesh.drawVBO(ps.last().pose(), actualLight);
+                    }
                 }
             }
         }
@@ -913,7 +938,9 @@ public class PolyMeshModel {
                             && mesh.renderAccelerated(ps.last(), buf, actualLight, overlay, r, g, b, a)) {
                         continue;
                     }
-                    mesh.compileConsumer(ps.last(), buf, actualLight, overlay, r, g, b, a);
+                    if (!com.example.taczmeshloader.render.dissolve.MeshDissolveRenderer.handleBoneMeshDraw(this, bone.getName(), mesh, ps.last().pose(), actualLight, tml$cutoutTex, translucentPass, false)) {
+                        mesh.compileConsumer(ps.last(), buf, actualLight, overlay, r, g, b, a);
+                    }
                 }
             }
         }
@@ -1167,5 +1194,101 @@ public class PolyMeshModel {
         for (List<PolyMesh> meshes : meshMap.values()) {
             for (PolyMesh m : meshes) m.close();
         }
+    }
+
+    // --- MeshDissolve direct integration (replaces 1.20.1 self-mixins) ---
+    private com.example.taczmeshloader.render.dissolve.MeshDissolveConfig tml$dissolveConfig;
+    private boolean tml$dissolveFpActive;
+    private float tml$dissolveInspectSec = -1f;
+    private String tml$dissolveSkinId = "base";
+    private boolean tml$dissolveActiveLayer;
+    private ResourceLocation tml$cutoutTex;
+    private int tml$cutoutQuantLight;
+    private Map<String, ResourceLocation> tml$subsetTexMap;
+    private String tml$subsetTexSkin;
+    private final java.util.Deque<Map<String, ResourceLocation>> tml$subsetTexStack = new java.util.ArrayDeque<>();
+    private final java.util.Deque<String> tml$activeBoneStack = new java.util.ArrayDeque<>();
+
+    @Override public void tml$setDissolveConfig(com.example.taczmeshloader.render.dissolve.MeshDissolveConfig c) { this.tml$dissolveConfig = c; }
+    @Override public com.example.taczmeshloader.render.dissolve.MeshDissolveConfig tml$getDissolveConfig() { return this.tml$dissolveConfig; }
+    @Override public void tml$beginFrame(boolean fp, float inspectSec, String skinId) {
+        this.tml$dissolveFpActive = fp;
+        this.tml$dissolveInspectSec = inspectSec;
+        this.tml$dissolveSkinId = skinId == null ? "base" : skinId;
+        this.tml$dissolveActiveLayer = fp && this.tml$dissolveConfig != null && this.tml$dissolveConfig.hasActiveLayer(fp, inspectSec);
+    }
+    @Override public void tml$endFrame() {
+        this.tml$dissolveFpActive = false;
+        this.tml$dissolveInspectSec = -1f;
+        this.tml$dissolveActiveLayer = false;
+        this.tml$cutoutTex = null;
+        this.tml$activeBoneStack.clear();
+        this.tml$subsetTexStack.clear();
+    }
+    @Override public boolean tml$isFirstPersonActive() { return this.tml$dissolveFpActive; }
+    @Override public float tml$getInspectSeconds() { return this.tml$dissolveInspectSec; }
+    @Override public String tml$getSkinId() { return this.tml$dissolveSkinId; }
+    @Override public boolean tml$hasActiveLayerThisFrame() { return this.tml$dissolveActiveLayer; }
+    @Override public void tml$setCutoutFrame(ResourceLocation baseTexture, int quantizedLight) { this.tml$cutoutTex = baseTexture; this.tml$cutoutQuantLight = quantizedLight; }
+    @Override public ResourceLocation tml$getCutoutTexture() { return this.tml$cutoutTex; }
+    @Override public int tml$getCutoutQuantizedLight() { return this.tml$cutoutQuantLight; }
+    @Override public void tml$pushSubsetTextures(Map<String, ResourceLocation> textures) { this.tml$subsetTexStack.push(textures); }
+    @Override public void tml$popSubsetTextures() { if (!this.tml$subsetTexStack.isEmpty()) this.tml$subsetTexStack.pop(); }
+    @Override public ResourceLocation tml$getCurrentBoneTexture(String boneName) {
+        if (boneName != null && !this.tml$subsetTexStack.isEmpty()) {
+            Map<String, ResourceLocation> top = this.tml$subsetTexStack.peek();
+            ResourceLocation rl = top.get(boneName);
+            if (rl != null) return rl;
+        }
+        return this.tml$cutoutTex;
+    }
+    @Override public void tml$pushBone(String boneName) { this.tml$activeBoneStack.push(boneName == null ? "" : boneName); }
+    @Override public void tml$popBone() { if (!this.tml$activeBoneStack.isEmpty()) this.tml$activeBoneStack.pop(); }
+    @Override public String tml$peekBone() { return this.tml$activeBoneStack.isEmpty() ? null : this.tml$activeBoneStack.peek(); }
+
+    public void renderSurfaceSubsetConsumer(PoseStack ps, Set<String> bones, VertexConsumer vc, int light) {
+        if (meshMap.isEmpty() || bones == null || bones.isEmpty()) return;
+        renderSubsetBones(this.root, ps, vc, bones, light, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, 1f, 1f, 1f, 1f);
+    }
+
+    private final com.example.taczmeshloader.render.GunSurfacePlan gunSurfacePlan;
+    public com.example.taczmeshloader.render.GunSurfacePlan getGunSurfacePlan() { return this.gunSurfacePlan; }
+
+    public void renderSurfaceSubsetVbo(PoseStack ps, Set<String> bones, int light) {
+        if (meshMap.isEmpty() || bones == null || bones.isEmpty()) return;
+        renderSurfaceSubsetBonesVbo(this.root, ps, bones, light);
+    }
+
+    private void renderSurfaceSubsetBonesVbo(IPolyMeshBone bone, PoseStack ps, Set<String> bones, int light) {
+        if (!bone.isVisible()) return;
+        String name = bone.getName();
+        if (!meshAncestorBones.contains(name)) return;
+        if (!excludedBones.isEmpty() && excludedBones.contains(name)) return;
+        if (ocularBonesHidden && ocularBones.contains(name)) return;
+        if (ocularRingBonesHidden && ocularRingBones.contains(name)) return;
+        if (divisionBones.contains(name)) return;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        float[] bo = bonePositionOffsets.get(name);
+        if (bo != null && bo.length >= 3) ps.translate(bo[0], bo[1], bo[2]);
+        float[] sc = staticScales.get(name);
+        if (sc != null) ps.scale(sc[0], sc[1], sc[2]);
+        if (bones.contains(name) && !isSkinHidden(name) && !isInspectHidden(name)) {
+            List<PolyMesh> meshes = meshMap.get(name);
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    mesh.ensureUploaded(light);
+                    com.example.taczmeshloader.render.SurfaceOpaqueQueue.drawOrCapture(mesh, ps.last().pose(), light);
+                }
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderSurfaceSubsetBonesVbo(child, ps, bones, light);
+        }
+        ps.popPose();
+    }
+
+    public Map<String, String> getBoneTextures(String skinId) {
+        return getBoneTexturesForSkin(skinId);
     }
 }
