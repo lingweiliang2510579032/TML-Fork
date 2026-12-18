@@ -198,7 +198,7 @@ public class GunKillFxSlot extends Button implements IComponentTooltip {
                 return virtualStack;
             }
             if (inventory != null && slotIndex >= 0 && slotIndex < inventory.getContainerSize()) {
-                return displayStack();
+                return inventory.getItem(slotIndex);
             }
             return ItemStack.EMPTY;
         }

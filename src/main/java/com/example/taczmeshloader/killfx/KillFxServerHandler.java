@@ -129,7 +129,7 @@ public final class KillFxServerHandler {
                 level.dimension().location().toString(),
                 victim.getUUID(),
                 victim instanceof Player,
-                victim.canUsePortal(false),
+                victim.canChangeDimensions(level, level),
                 victim.getType().is(Tags.EntityTypes.BOSSES),
                 victim.getMaxHealth(),
                 victim.hasCustomName(),

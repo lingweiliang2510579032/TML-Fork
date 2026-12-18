@@ -756,14 +756,26 @@ public final class KillFxWorldRenderer {
         }
     }
 
+    static void captureViewMatrices(
+            @Nullable PoseStack poseStack,
+            Matrix4f modelViewMatrix,
+            Matrix4f outViewPose,
+            Matrix4f outModelView) {
+        if (poseStack != null) {
+            outViewPose.set(poseStack.last().pose());
+        } else {
+            outViewPose.identity();
+        }
+        outModelView.set(modelViewMatrix);
+    }
+
     @SubscribeEvent
     public void onRenderLevelStage(RenderLevelStageEvent event) {
         if (com.tacz.guns.compat.iris.IrisCompat.isRenderShadow()) return;
 
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             Camera cam = event.getCamera();
-            capturedViewPose.set(event.getModelViewMatrix());
-            capturedModelView.set(RenderSystem.getModelViewMatrix());
+            captureViewMatrices(event.getPoseStack(), RenderSystem.getModelViewMatrix(), capturedViewPose, capturedModelView);
             capturedProjection.set(RenderSystem.getProjectionMatrix());
             capturedSorting = RenderSystem.getVertexSorting();
             capturedCamPos = cam.getPosition();
