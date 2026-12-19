@@ -1,9 +1,13 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.0`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.1`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
-## 主要修改内容（截至 2026-12-17）
+## 主要修改内容（截至 2026-12-20）
 
+- **1.0.1 新增与完善**：
+  - **原生双持错峰独立换弹与扩容弹匣/弹药配件适配**：`ScorpionState` / `NativeControlPackets`（协议升级至 `v7`）/ `ScorpionEventTimes` / `ScorpionClientView` / `ScorpionClient` / `ScorpionServer` / `NativeGunModel` / `NativeFirstPersonHands` / `ScorpionNativeAudio` 支持单侧打空即时起换与双侧错峰独立换弹（三轨独立换弹音频、独立手臂换弹叠加、HUD「双侧独立换弹」状态）；`ScorpionConfig` 新增 `scaleCapacity` / `effectiveRules` / `effectiveReloadRules` 按 TaCZ 扩容弹匣等比缩放双侧弹容量，`ScorpionAmmoMixin` 拦截 `dropAllAmmo` 同步清零双侧弹药防刷弹，`ScorpionScriptMixin` 保留弹药配件对 `damageAdjust` 的伤害倍率。
+  - **改装界面通用视角回退**：`TaczPolyMeshGunModel` 覆写 `getRefitAttachmentViewPath(AttachmentType)`，缺失单个配件槽专属视角锚点时自动回退至总改装视角 `AttachmentType.NONE`，修复第三方配件改装视角偏出视野的问题。
+  - **TaCZ Addon 兼容与拆解防刷保护**：新增 `TaczAddonCompat` 并同步更新皮肤/挂件/击杀特效/击杀图标栏位与发包校验，兼容 `liberateAttachment` 等配件改装增强并防止拆解刷物品。
 - **1.0.0 新增与完善**：
   - **Brainlayers 拼豆模组软兼容**：零编译期依赖支持将 `brainlayers:bead_artwork` 作为武器挂件安装，支持自动裁剪空边距、`int[]` 与旧版 `byte[]` 像素解码、面剔除 3D 挤出网格、金属挂环居中对齐、2-DOF 阻尼摆锤物理与 `entityCutoutNoCull` 光影兼容渲染，同时在挂件选择器与改装栏支持物品渲染、尺寸提示和搜索筛选。
   - **GeckoLib 4 资源重载兼容**：新增 `GeckoLibResourceFilter`、`GeckoLibCacheMixin` 与 `TmlMixinConfigPlugin` 门控，按包来源（`tacz_resources` / `gunpack.meta.json`）过滤 Bedrock 网格与动画文件，避免 GeckoLib 解析冲突。

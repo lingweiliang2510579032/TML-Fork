@@ -593,6 +593,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         return super.getIronSightPath();
     }
 
+    @Override
+    public List<BedrockPart> getRefitAttachmentViewPath(com.tacz.guns.api.item.attachment.AttachmentType type) {
+        List<BedrockPart> path = super.getRefitAttachmentViewPath(type);
+        if ((path == null || path.isEmpty()) && type != com.tacz.guns.api.item.attachment.AttachmentType.NONE) {
+            return super.getRefitAttachmentViewPath(com.tacz.guns.api.item.attachment.AttachmentType.NONE);
+        }
+        return path;
+    }
+
     private boolean polyPassPending;
     private ItemDisplayContext currentRenderContext = ItemDisplayContext.NONE;
 

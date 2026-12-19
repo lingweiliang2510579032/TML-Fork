@@ -44,6 +44,14 @@ public final class ScorpionClientView {
         public long reloadStartedAtMs() { return times.reloadStartedAtMs(); }
         public long reloadCommitAtMs() { return times.reloadCommitAtMs(); }
         public long reloadEndsAtMs() { return times.reloadEndsAtMs(); }
+        public boolean isSplitReload() { return snapshot.splitReload(); }
+        public boolean sideReloading(ScorpionState.Side side) { return snapshot.sideReloading(side); }
+        public long leftReloadStartedAtMs() { return times.leftReloadStartedAtMs(); }
+        public long leftReloadCommitAtMs() { return times.leftReloadCommitAtMs(); }
+        public long leftReloadEndsAtMs() { return times.leftReloadEndsAtMs(); }
+        public long rightReloadStartedAtMs() { return times.rightReloadStartedAtMs(); }
+        public long rightReloadCommitAtMs() { return times.rightReloadCommitAtMs(); }
+        public long rightReloadEndsAtMs() { return times.rightReloadEndsAtMs(); }
         public long modeChangedAtMs() { return times.modeChangedAtMs(); }
         public boolean reloadCommitted() { return snapshot.reloadCommitted(); }
     }

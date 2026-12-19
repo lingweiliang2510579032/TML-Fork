@@ -585,15 +585,23 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             }
                         }
                     }
+                    boolean splitReload = view != null && view.isSplitReload();
                     if (reloading) {
                         if (local && !inShadowPass) drawSpecialStartedAtMs = -1L;
-                        action = skin.action(mode, "reload_" + view.reloadKind().name().toLowerCase(Locale.ROOT));
-                        float elapsed = Math.max(0, now - view.reloadStartedAtMs());
-                        long duration = Math.max(1, view.reloadEndsAtMs() - view.reloadStartedAtMs());
-                        seconds = elapsed / duration * action.duration();
-                        startedAt = view.reloadStartedAtMs();
-                        msPerSourceSecond = action.duration() > 0 ? duration / action.duration() : 1000f;
-                        loop = false;
+                        if (splitReload) {
+                            action = skin.action(mode, "idle");
+                            seconds = (now - createdAtMs) / 1000f;
+                            startedAt = createdAtMs;
+                            loop = true;
+                        } else {
+                            action = skin.action(mode, "reload_" + view.reloadKind().name().toLowerCase(Locale.ROOT));
+                            float elapsed = Math.max(0, now - view.reloadStartedAtMs());
+                            long duration = Math.max(1, view.reloadEndsAtMs() - view.reloadStartedAtMs());
+                            seconds = elapsed / duration * action.duration();
+                            startedAt = view.reloadStartedAtMs();
+                            msPerSourceSecond = action.duration() > 0 ? duration / action.duration() : 1000f;
+                            loop = false;
+                        }
                     } else {
                         NativePresentation.Action switching = skin.action(mode, "switch");
                         boolean switchWindow = view != null && switching != null && view.modeChangedAtMs() > 0
@@ -844,7 +852,10 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                         copyInto(pose, action.sample(rig, seconds, loop));
                         playing.put(rig, new NativeAnimationPlayback(action, seconds, loop, startedAt, msPerSourceSecond));
                     }
-                    boolean independentReload = reloading && view.binding().control().singleSideAutoReload();
+                    if (splitReload) {
+                        overlaySplitReload(skin, mode, view, now);
+                    }
+                    boolean independentReload = reloading && !splitReload && view.binding().control().singleSideAutoReload();
                     if (independentReload) overlayAvailableIdle(skin, mode, view, now);
                     if (view != null && (independentReload || !reloading && (action == skin.action(mode, "idle") || playingSpecialIdle || playingWalk)))
                         overlayFire(skin, skinId, mode, liveGun, view, now, local);
@@ -867,8 +878,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             }
                             handWeight = handSwitch.select(poseInstance, poseToken, skinId, mode,
                                     poseRevision, isSwitchAction, seconds, action.duration());
-                            String releaseAction = reloading
-                                    ? "reload_" + view.reloadKind().name().toLowerCase(Locale.ROOT)
+                            String releaseAction = splitReload ? "reload_left"
+                                    : reloading ? "reload_" + view.reloadKind().name().toLowerCase(Locale.ROOT)
                                     : (activeInspect ? "inspect" : null);
                             handWeight = presentation.calibration.releaseWeight(skinId, releaseAction, seconds, action.duration(), handWeight);
                             if (playingSprint) {
@@ -880,7 +891,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             resolved.put(rig, geometry.resolvedPose(rig, poses.get(rig), settle > 0f
                                     ? skin.action(mode, "idle").sample(rig, (now - createdAtMs) / 1000f, true) : Map.of(), settle));
                         }
-                        String transitionAction = reloading ? "reload_" + view.reloadKind().name()
+                        String transitionAction = splitReload ? "reload_split"
+                                : reloading ? "reload_" + view.reloadKind().name()
                                 : isSwitchAction ? "switch"
                                 : activeInspect ? "inspect"
                                 : activePutAway ? "put_away"
@@ -1020,8 +1032,9 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                         if (allowFirstPersonHands && local) {
                             Matrix4f handLeftBase = new Matrix4f(base).mul(leftLayout);
                             Matrix4f handRightBase = new Matrix4f(base).mul(rightLayout);
-                            ScorpionState.Target reloadTarget = (view != null && view.binding().control().singleSideAutoReload())
-                                    ? view.reloadKind() : ScorpionState.Target.NONE;
+                            boolean singleSideMode = view != null && view.binding().control().singleSideAutoReload();
+                            boolean reloadLeft = singleSideMode && (view.isSplitReload() || view.reloadKind() == ScorpionState.Target.LEFT);
+                            boolean reloadRight = singleSideMode && (view.isSplitReload() || view.reloadKind() == ScorpionState.Target.RIGHT);
                             if (late) {
                                 final String fInspectAction = inspectionAction;
                                 final String fSkinId = skinId;
@@ -1032,13 +1045,15 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                                 final boolean fActiveInspect = activeInspect;
                                 final float fSeconds = seconds;
                                 final float fInspectDur = inspectDuration;
+                                final boolean fReloadLeft = reloadLeft;
+                                final boolean fReloadRight = reloadRight;
                                 NativeLatePass.deferHands(this, RenderedHand.stack(), () -> {
                                     if (!(fInspectAction != null && NativeFirstPersonHands.renderInspection(
                                             handLeftBase, handRightBase, arms, light, fSkinId, fHandWeight, fCalibration,
                                             fLeftSock, fRightSock, fActiveInspect, fSeconds, fInspectDur, false))) {
                                         NativeFirstPersonHands.render(handLeftBase, handRightBase, arms, light,
                                                 fSkinId, fHandWeight, fCalibration, fLeftSock, fRightSock,
-                                                fActiveInspect, fSeconds, fInspectDur, reloadTarget, false);
+                                                fActiveInspect, fSeconds, fInspectDur, fReloadLeft, fReloadRight, false);
                                     }
                                 });
                             } else {
@@ -1049,7 +1064,7 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                                     NativeFirstPersonHands.render(handLeftBase, handRightBase, arms, light,
                                             skinId, handWeight, presentation.calibration,
                                             presentation.leftSocket, presentation.rightSocket,
-                                            activeInspect, seconds, inspectDuration, reloadTarget, false);
+                                            activeInspect, seconds, inspectDuration, reloadLeft, reloadRight, false);
                                 }
                             }
                         }
@@ -1188,6 +1203,36 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
             return gun.getTag().getCompound("TmlScorpion").getString("Mode");
         }
         return "SMG";
+    }
+
+    private void overlaySplitReload(NativePresentation.Skin skin, String mode,
+                                    ScorpionClientView.View view, long now) {
+        NativePresentation.Action leftAct = skin.action(mode, "reload_left");
+        if (leftAct != null && view.leftReloadEndsAtMs() > 0L) {
+            long lStart = view.leftReloadStartedAtMs();
+            long lDur = Math.max(1L, view.leftReloadEndsAtMs() - lStart);
+            float lElapsed = Math.max(0f, Math.min((float) lDur, (float) (now - lStart)));
+            float lSec = lElapsed / lDur * leftAct.duration();
+            float lMsPerSec = leftAct.duration() > 0f ? lDur / leftAct.duration() : 1000f;
+            NativeSidePose.overlay(poses.get("arms"), leftAct.sample("arms", lSec, false),
+                    ScorpionState.Side.LEFT, false, NativeGunModel::copy);
+            poses.get("left_weapon").clear();
+            copyInto(poses.get("left_weapon"), leftAct.sample("left_weapon", lSec, false));
+            playing.put("left_weapon", new NativeAnimationPlayback(leftAct, lSec, false, lStart, lMsPerSec));
+        }
+        NativePresentation.Action rightAct = skin.action(mode, "reload_right");
+        if (rightAct != null && view.rightReloadEndsAtMs() > 0L) {
+            long rStart = view.rightReloadStartedAtMs();
+            long rDur = Math.max(1L, view.rightReloadEndsAtMs() - rStart);
+            float rElapsed = Math.max(0f, Math.min((float) rDur, (float) (now - rStart)));
+            float rSec = rElapsed / rDur * rightAct.duration();
+            float rMsPerSec = rightAct.duration() > 0f ? rDur / rightAct.duration() : 1000f;
+            NativeSidePose.overlay(poses.get("arms"), rightAct.sample("arms", rSec, false),
+                    ScorpionState.Side.RIGHT, false, NativeGunModel::copy);
+            poses.get("right_weapon").clear();
+            copyInto(poses.get("right_weapon"), rightAct.sample("right_weapon", rSec, false));
+            playing.put("right_weapon", new NativeAnimationPlayback(rightAct, rSec, false, rStart, rMsPerSec));
+        }
     }
 
     private void overlayAvailableIdle(NativePresentation.Skin skin, String mode,

@@ -44,12 +44,29 @@ public abstract class ScorpionScriptMixin {
         // The approved multiplier is per pellet; retain native DAMAGE modifiers without a second 1/N split.
         com.example.taczmeshloader.scorpion.NativeProjectileOrigins.set(bullet, ScorpionScope.origin());
         if (spec != null && !spec.damageAdjust().isEmpty()) {
-            LinkedList<ExtraDamage.DistanceDamagePair> adjusted = new LinkedList<>();
-            for (var entry : spec.damageAdjust()) {
-                adjusted.add(new ExtraDamage.DistanceDamagePair(entry.distance(), entry.damage()));
-            }
             EntityKineticBulletAccessor acc = (EntityKineticBulletAccessor) bullet;
             LinkedList<ExtraDamage.DistanceDamagePair> prev = acc.tml$getDamageAmount();
+            float damageScale = 1.0f;
+            net.minecraft.world.item.ItemStack stack = api.getItemStack();
+            if (prev != null && !prev.isEmpty() && stack.getItem() instanceof com.tacz.guns.api.item.IGun gun) {
+                var gunIndex = com.tacz.guns.api.TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).orElse(null);
+                if (gunIndex != null && gunIndex.getGunData() != null && gunIndex.getGunData().getBulletData() != null) {
+                    var bulletData = gunIndex.getGunData().getBulletData();
+                    float baseFirstDmg = bulletData.getDamageAmount();
+                    var extra = bulletData.getExtraDamage();
+                    if (extra != null && extra.getDamageAdjust() != null && !extra.getDamageAdjust().isEmpty()) {
+                        baseFirstDmg = extra.getDamageAdjust().getFirst().getDamage();
+                    }
+                    float prevFirstDmg = prev.getFirst().getDamage();
+                    if (baseFirstDmg > 0f && Float.isFinite(prevFirstDmg) && prevFirstDmg >= 0f) {
+                        damageScale = prevFirstDmg / baseFirstDmg;
+                    }
+                }
+            }
+            LinkedList<ExtraDamage.DistanceDamagePair> adjusted = new LinkedList<>();
+            for (var entry : spec.damageAdjust()) {
+                adjusted.add(new ExtraDamage.DistanceDamagePair(entry.distance(), entry.damage() * damageScale));
+            }
             float firstDist = adjusted.getFirst().getDistance();
             if (prev != null && !prev.isEmpty() && Float.isFinite(firstDist)) {
                 float prevFirst = prev.getFirst().getDistance();

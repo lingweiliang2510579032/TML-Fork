@@ -5,9 +5,9 @@ import java.util.UUID;
 import static com.example.taczmeshloader.scorpion.ScorpionState.*;
 import static com.example.taczmeshloader.scorpion.ScorpionNetwork.*;
 
-/** Complete version-6 payload codec, independent of channel registration and live resources. */
+/** Complete version-7 payload codec, independent of channel registration and live resources. */
 public final class NativeControlPackets {
-    public static final String PROTOCOL_VERSION = "6";
+    public static final String PROTOCOL_VERSION = "7";
     public static boolean acceptsVersion(String remote) { return PROTOCOL_VERSION.equals(remote); }
     public static void encodeInput(Input m, FriendlyByteBuf b) {
         b.writeResourceLocation(m.gunId()); b.writeVarInt(m.slot()); b.writeUUID(m.instance()); b.writeUUID(m.token());
@@ -35,6 +35,9 @@ public final class NativeControlPackets {
         b.writeEnum(s.reloadTarget()); b.writeLong(s.reloadStartedAt()); b.writeLong(s.reloadCommitAt());
         b.writeLong(s.reloadEndsAt()); b.writeBoolean(s.reloadCommitted()); b.writeLong(s.modeChangedAt());
         b.writeLong(s.modeChangedRevision()); b.writeLong(s.modeLeftShots()); b.writeLong(s.modeRightShots());
+        b.writeBoolean(s.splitReload());
+        b.writeLong(s.leftReloadStartedAt()); b.writeLong(s.leftReloadCommitAt()); b.writeLong(s.leftReloadEndsAt()); b.writeBoolean(s.leftReloadCommitted());
+        b.writeLong(s.rightReloadStartedAt()); b.writeLong(s.rightReloadCommitAt()); b.writeLong(s.rightReloadEndsAt()); b.writeBoolean(s.rightReloadCommitted());
         encodeSpec(m.rules().smg(), b); encodeSpec(m.rules().shotgun(), b);
         b.writeLong(m.rules().reloadCommitMs()); b.writeLong(m.rules().reloadDurationMs()); b.writeEnum(m.rules().allocation());
         b.writeUtf(m.skin(), 64);
@@ -49,7 +52,10 @@ public final class NativeControlPackets {
         Snapshot s = new Snapshot(b.readLong(), b.readEnum(Mode.class), b.readVarInt(), b.readVarInt(),
                 b.readLong(), b.readLong(), b.readLong(), b.readLong(), b.readEnum(Target.class),
                 b.readLong(), b.readLong(), b.readLong(), b.readBoolean(), b.readLong(),
-                b.readLong(), b.readLong(), b.readLong());
+                b.readLong(), b.readLong(), b.readLong(),
+                b.readBoolean(),
+                b.readLong(), b.readLong(), b.readLong(), b.readBoolean(),
+                b.readLong(), b.readLong(), b.readLong(), b.readBoolean());
         Rules rules = new Rules(decodeSpec(b), decodeSpec(b), b.readLong(), b.readLong(), b.readEnum(Allocation.class));
         return new State(entity, owner, slot, instance, token, sequence, now, s, rules, b.readUtf(64), b.readUtf(64),
                 b.readResourceLocation(), b.readUtf(NativeControlIdentity.MAX_ID_LENGTH), b.readBoolean(), b.readBoolean());

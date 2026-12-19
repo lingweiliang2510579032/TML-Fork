@@ -96,8 +96,11 @@ public final class ScorpionClient {
             for (Side side : Side.values()) {
                 if (view.snapshot().shots(side) > old.snapshot().shots(side)) effect(side);
             }
-            if (view.snapshot().reloadStartedAt() != old.snapshot().reloadStartedAt() && view.snapshot().reloading()
-                    && !NzmScorpionFx.ownsSound(equippedStack)) {
+            boolean reloadEventChanged = view.snapshot().reloading()
+                    && (view.snapshot().reloadStartedAt() != old.snapshot().reloadStartedAt()
+                    || (view.snapshot().leftReloadStartedAt() > 0L && view.snapshot().leftReloadStartedAt() != old.snapshot().leftReloadStartedAt())
+                    || (view.snapshot().rightReloadStartedAt() > 0L && view.snapshot().rightReloadStartedAt() != old.snapshot().rightReloadStartedAt()));
+            if (reloadEventChanged && !NzmScorpionFx.ownsSound(equippedStack)) {
                 TimelessAPI.getGunDisplay(mc.player.getMainHandItem()).ifPresent(display -> SoundPlayManager.playReloadSound(mc.player, display, false));
             }
             if (view.mode() != old.mode()) {
@@ -191,10 +194,11 @@ public final class ScorpionClient {
         if (hudText != null) {
             Snapshot old = hudText.snapshot();
             if (old.leftAmmo() == state.leftAmmo() && old.rightAmmo() == state.rightAmmo()
-                    && old.mode() == state.mode() && old.reloadTarget() == state.reloadTarget()) return;
+                    && old.mode() == state.mode() && old.reloadTarget() == state.reloadTarget()
+                    && old.splitReload() == state.splitReload()) return;
         }
         String mode = state.mode() == Mode.SMG ? "冲锋枪" : "霰弹枪";
-        String reload = switch (state.reloadTarget()) {
+        String reload = state.splitReload() ? " · 双侧独立换弹" : switch (state.reloadTarget()) {
             case NONE -> ""; case LEFT -> " · 左侧换弹"; case RIGHT -> " · 右侧换弹"; case BOTH -> " · 双侧换弹";
         };
         hudText = new HudText(state, "左 " + state.leftAmmo() + "  |  右 " + state.rightAmmo(), mode + reload);

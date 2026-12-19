@@ -43,15 +43,62 @@ final class ScorpionNativeAudio implements ScorpionAudioGraph.Sink {
     ScorpionNativeAudio(Player owner){this.owner=owner;}
     private ScorpionAudioGraph graph;
     private ScorpionLegacyShotgun legacyShotgun;
-    private long reloadKey=-1, reloadLocalStart=-1, expired, late, played;
-    private String reloadPlan="";
-    private long reloadLength=1;
+    private final class ReloadTrack {
+        private final String scope;
+        private long key = -1, localStart = -1, length = 1;
+        private String plan = "";
+        private JsonObject active = new JsonObject();
+        ReloadTrack(String scope) { this.scope = scope; }
+        void update(boolean activeFlag, long startedAt, long commitAt, long endsAt,
+                    long localStartedAt, long localEndsAt, String skinId, String modeName,
+                    String targetName, long now) {
+            boolean playingNow = activeFlag && endsAt > 0L && now < localEndsAt;
+            if (playingNow) {
+                if (key != startedAt) {
+                    stop(scope);
+                    timeline.remove(scope);
+                    key = startedAt;
+                    localStart = localStartedAt;
+                    plan = routing.reload(skinId, modeName, targetName);
+                    if (plan.isEmpty()) { resourceFailures++; return; }
+                    length = Math.max(1L, endsAt - startedAt);
+                    long commit = commitAt - startedAt;
+                    active = new JsonObject();
+                    active.add(plan, ScorpionReloadPlan.retime(object(object(data, "reloads"), plan), commit, length));
+                }
+                float seconds = (float) Math.min(length / 1000.0, Math.max(0L, now - localStart) / 1000.0);
+                for (ScorpionSourceTimeline.Event event : timeline.advance(active, scope, plan, seconds, localStart, now, 1000, false)) {
+                    if (event.source().has("audio")) post(str(event.source(), "audio"), event.at(), scope);
+                }
+            } else if (timeline.has(scope)) {
+                if (localStart > 0L && now >= localStart + length - 80L) {
+                    float endSeconds = (float) (length / 1000.0);
+                    for (ScorpionSourceTimeline.Event event : timeline.advance(active, scope, plan, endSeconds, localStart, now, 1000, false)) {
+                        if (event.source().has("audio")) post(str(event.source(), "audio"), event.at(), scope);
+                    }
+                } else {
+                    stop(scope);
+                }
+                timeline.remove(scope);
+                reset();
+            }
+        }
+        void reset() {
+            key = localStart = -1;
+            plan = "";
+            length = 1;
+            active = new JsonObject();
+        }
+    }
+    private final ReloadTrack syncReload = new ReloadTrack("reload");
+    private final ReloadTrack leftReload = new ReloadTrack("reload_left");
+    private final ReloadTrack rightReload = new ReloadTrack("reload_right");
+    private long expired, late, played;
     private long modeUiRevision=-1;
     private long lastShotMs=-10_000L;
     private String lastArmsClip="";
     private long lastArmsStart=-1L;
     private float lastArmsSeconds=0f;
-    private JsonObject activeReload=new JsonObject();
 
     static Map<ResourceLocation, Boolean> preload(ResourceManager rm, String namespace) {
         if (rm == null || namespace == null || namespace.isBlank()) return Map.of();
@@ -287,31 +334,18 @@ final class ScorpionNativeAudio implements ScorpionAudioGraph.Sink {
         if(modeUiRevision>=0&&changedRevision>modeUiRevision&&owner==null&&!str(data,"mode_switch_ui_event").isEmpty())
             graph.post(str(data,"mode_switch_ui_event"),view.modeChangedAtMs(),"mode-ui");
         modeUiRevision=Math.max(modeUiRevision,changedRevision);
-        boolean reload=view.reloadKind()!=ScorpionState.Target.NONE && now<view.reloadEndsAtMs();
-        if(reload) {
-            if(reloadKey!=view.snapshot().reloadStartedAt()) {
-                stop("reload");timeline.remove("reload");reloadKey=view.snapshot().reloadStartedAt();reloadLocalStart=view.reloadStartedAtMs();
-                reloadPlan=routing.reload(view.reloadSkinId(),view.mode().name(),view.reloadKind().name());
-                if(reloadPlan.isEmpty()){resourceFailures++;pump(now);return;}
-                reloadLength=Math.max(1,view.snapshot().reloadEndsAt()-view.snapshot().reloadStartedAt());
-                long commit=view.snapshot().reloadCommitAt()-view.snapshot().reloadStartedAt();
-                activeReload=new JsonObject();activeReload.add(reloadPlan,
-                    ScorpionReloadPlan.retime(object(object(data,"reloads"),reloadPlan),commit,reloadLength));
-            }
-            float seconds=(float)Math.min(reloadLength/1000.0,Math.max(0,now-reloadLocalStart)/1000.0);
-            for(ScorpionSourceTimeline.Event event:timeline.advance(activeReload,"reload",reloadPlan,seconds,
-                    reloadLocalStart,now,1000,false))
-                if(event.source().has("audio"))post(str(event.source(),"audio"),event.at(),"reload");
-        } else if(timeline.has("reload")) {
-            if(reloadLocalStart>0 && now>=reloadLocalStart+reloadLength-80) {
-                float endSeconds=(float)(reloadLength/1000.0);
-                for(ScorpionSourceTimeline.Event event:timeline.advance(activeReload,"reload",reloadPlan,endSeconds,
-                        reloadLocalStart,now,1000,false))
-                    if(event.source().has("audio"))post(str(event.source(),"audio"),event.at(),"reload");
-            } else {
-                stop("reload");
-            }
-            timeline.remove("reload");
+        ScorpionState.Snapshot snap = view.snapshot();
+        if (snap.isSyncBothReload()) {
+            leftReload.update(false, 0L, 0L, 0L, -1L, -1L, view.reloadSkinId(), view.mode().name(), "LEFT", now);
+            rightReload.update(false, 0L, 0L, 0L, -1L, -1L, view.reloadSkinId(), view.mode().name(), "RIGHT", now);
+            syncReload.update(true, snap.reloadStartedAt(), snap.reloadCommitAt(), snap.reloadEndsAt(),
+                    view.reloadStartedAtMs(), view.reloadEndsAtMs(), view.reloadSkinId(), view.mode().name(), "BOTH", now);
+        } else {
+            syncReload.update(false, 0L, 0L, 0L, -1L, -1L, view.reloadSkinId(), view.mode().name(), "BOTH", now);
+            leftReload.update(snap.leftReloadEndsAt() > 0L, snap.leftReloadStartedAt(), snap.leftReloadCommitAt(), snap.leftReloadEndsAt(),
+                    view.leftReloadStartedAtMs(), view.leftReloadEndsAtMs(), view.reloadSkinId(), view.mode().name(), "LEFT", now);
+            rightReload.update(snap.rightReloadEndsAt() > 0L, snap.rightReloadStartedAt(), snap.rightReloadCommitAt(), snap.rightReloadEndsAt(),
+                    view.rightReloadStartedAtMs(), view.rightReloadEndsAtMs(), view.reloadSkinId(), view.mode().name(), "RIGHT", now);
         }
         // Source animation hooks own switch/inspect/equip notifies; source UI cue has its own authority transition.
         pump(now);
@@ -384,7 +418,7 @@ final class ScorpionNativeAudio implements ScorpionAudioGraph.Sink {
     }
     void clear() {
         queue.clear();for(Playing p:playing)Minecraft.getInstance().getSoundManager().stop(p.sound);playing.clear();
-        timeline.clear();reloadKey=reloadLocalStart=-1;modeUiRevision=-1;reloadPlan="";reloadLength=1;activeReload=new JsonObject();if(graph!=null)graph.reset();
+        timeline.clear();syncReload.reset();leftReload.reset();rightReload.reset();modeUiRevision=-1;if(graph!=null)graph.reset();
     }
     void reloadResources() {
         clear();
