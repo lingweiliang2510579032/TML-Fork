@@ -57,11 +57,41 @@ public final class ScorpionState {
                            long leftShotAt, long rightShotAt, long leftShots, long rightShots,
                            Target reloadTarget, long reloadStartedAt, long reloadCommitAt,
                            long reloadEndsAt, boolean reloadCommitted, long modeChangedAt,
-                           long modeChangedRevision, long modeLeftShots, long modeRightShots) {
+                           long modeChangedRevision, long modeLeftShots, long modeRightShots,
+                           boolean splitReload,
+                           long leftReloadStartedAt, long leftReloadCommitAt, long leftReloadEndsAt, boolean leftReloadCommitted,
+                           long rightReloadStartedAt, long rightReloadCommitAt, long rightReloadEndsAt, boolean rightReloadCommitted) {
+        public Snapshot(long revision, Mode mode, int leftAmmo, int rightAmmo,
+                        long leftShotAt, long rightShotAt, long leftShots, long rightShots,
+                        Target reloadTarget, long reloadStartedAt, long reloadCommitAt,
+                        long reloadEndsAt, boolean reloadCommitted, long modeChangedAt,
+                        long modeChangedRevision, long modeLeftShots, long modeRightShots) {
+            this(revision, mode, leftAmmo, rightAmmo, leftShotAt, rightShotAt, leftShots, rightShots,
+                    reloadTarget, reloadStartedAt, reloadCommitAt, reloadEndsAt, reloadCommitted,
+                    modeChangedAt, modeChangedRevision, modeLeftShots, modeRightShots,
+                    false,
+                    reloadTarget == Target.LEFT ? reloadStartedAt : 0L,
+                    reloadTarget == Target.LEFT ? reloadCommitAt : 0L,
+                    reloadTarget == Target.LEFT ? reloadEndsAt : 0L,
+                    reloadTarget == Target.LEFT && reloadCommitted,
+                    reloadTarget == Target.RIGHT ? reloadStartedAt : 0L,
+                    reloadTarget == Target.RIGHT ? reloadCommitAt : 0L,
+                    reloadTarget == Target.RIGHT ? reloadEndsAt : 0L,
+                    reloadTarget == Target.RIGHT && reloadCommitted);
+        }
         public int ammo(Side side) { return side == Side.LEFT ? leftAmmo : rightAmmo; }
         public long shotAt(Side side) { return side == Side.LEFT ? leftShotAt : rightShotAt; }
         public long shots(Side side) { return side == Side.LEFT ? leftShots : rightShots; }
         public boolean reloading() { return reloadTarget != Target.NONE; }
+        public boolean isSyncBothReload() { return reloadTarget == Target.BOTH && !splitReload; }
+        public boolean reloading(Side side) {
+            return reloadTarget == Target.BOTH
+                    || (reloadTarget == Target.LEFT && side == Side.LEFT)
+                    || (reloadTarget == Target.RIGHT && side == Side.RIGHT);
+        }
+        public boolean sideReloading(Side side) {
+            return isSyncBothReload() || (side == Side.LEFT ? leftReloadEndsAt > 0L : rightReloadEndsAt > 0L);
+        }
     }
 
     private int leftAmmo, rightAmmo;
@@ -73,6 +103,12 @@ public final class ScorpionState {
     private int needLeft, needRight;
     private Allocation allocation;
     private boolean committed, extracting, cancelAfterExtraction, extractionFailed;
+    private boolean splitReload;
+    private boolean leftRelActive, rightRelActive;
+    private long leftRelStart, leftRelCommit, leftRelEnd;
+    private long rightRelStart, rightRelCommit, rightRelEnd;
+    private boolean leftRelCommitted, rightRelCommitted;
+    private int leftRelNeed, rightRelNeed;
 
     /** Adopts existing ammunition without creating a second copy of the legacy magazine. */
     public ScorpionState(int existingTotal) {
@@ -96,7 +132,10 @@ public final class ScorpionState {
     public Snapshot snapshot() {
         return new Snapshot(revision, mode, leftAmmo, rightAmmo, leftShotAt, rightShotAt,
                 leftShots, rightShots, reloadTarget, reloadStartedAt, reloadCommitAt,
-                reloadEndsAt, committed, modeChangedAt, modeChangedRevision, modeLeftShots, modeRightShots);
+                reloadEndsAt, committed, modeChangedAt, modeChangedRevision, modeLeftShots, modeRightShots,
+                splitReload,
+                leftRelActive ? leftRelStart : 0L, leftRelActive ? leftRelCommit : 0L, leftRelActive ? leftRelEnd : 0L, leftRelActive && leftRelCommitted,
+                rightRelActive ? rightRelStart : 0L, rightRelActive ? rightRelCommit : 0L, rightRelActive ? rightRelEnd : 0L, rightRelActive && rightRelCommitted);
     }
 
     /** Detached observation, including current reload/animation fields. Never a save grant. */
@@ -109,7 +148,59 @@ public final class ScorpionState {
         copy.needLeft = needLeft; copy.needRight = needRight; copy.allocation = allocation;
         copy.committed = committed; copy.extracting = extracting;
         copy.cancelAfterExtraction = cancelAfterExtraction; copy.extractionFailed = extractionFailed;
+        copy.splitReload = splitReload;
+        copy.leftRelActive = leftRelActive; copy.rightRelActive = rightRelActive;
+        copy.leftRelStart = leftRelStart; copy.leftRelCommit = leftRelCommit; copy.leftRelEnd = leftRelEnd;
+        copy.rightRelStart = rightRelStart; copy.rightRelCommit = rightRelCommit; copy.rightRelEnd = rightRelEnd;
+        copy.leftRelCommitted = leftRelCommitted; copy.rightRelCommitted = rightRelCommitted;
+        copy.leftRelNeed = leftRelNeed; copy.rightRelNeed = rightRelNeed;
         return copy;
+    }
+
+    private boolean isSyncBothActive() {
+        return reloadTarget == Target.BOTH && !splitReload && !leftRelActive && !rightRelActive;
+    }
+
+    private void clearLeftRel() {
+        leftRelActive = false; leftRelStart = leftRelCommit = leftRelEnd = 0L;
+        leftRelCommitted = false; leftRelNeed = 0;
+    }
+
+    private void clearRightRel() {
+        rightRelActive = false; rightRelStart = rightRelCommit = rightRelEnd = 0L;
+        rightRelCommitted = false; rightRelNeed = 0;
+    }
+
+    private void syncAggregateReloadFields() {
+        if (leftRelActive && rightRelActive) {
+            splitReload = true;
+            reloadTarget = Target.BOTH;
+            reloadStartedAt = Math.min(leftRelStart, rightRelStart);
+            reloadCommitAt = (!leftRelCommitted && !rightRelCommitted)
+                    ? Math.min(leftRelCommit, rightRelCommit)
+                    : (!leftRelCommitted ? leftRelCommit : rightRelCommit);
+            reloadEndsAt = Math.max(leftRelEnd, rightRelEnd);
+            committed = leftRelCommitted && rightRelCommitted;
+        } else if (leftRelActive) {
+            splitReload = false;
+            reloadTarget = Target.LEFT;
+            reloadStartedAt = leftRelStart;
+            reloadCommitAt = leftRelCommit;
+            reloadEndsAt = leftRelEnd;
+            committed = leftRelCommitted;
+        } else if (rightRelActive) {
+            splitReload = false;
+            reloadTarget = Target.RIGHT;
+            reloadStartedAt = rightRelStart;
+            reloadCommitAt = rightRelCommit;
+            reloadEndsAt = rightRelEnd;
+            committed = rightRelCommitted;
+        } else {
+            splitReload = false;
+            reloadTarget = Target.NONE;
+            reloadStartedAt = reloadCommitAt = reloadEndsAt = 0L;
+            committed = false;
+        }
     }
 
     /** Explicit mode policy is mandatory; no semantic choice is inferred from the ABI slot name. */
@@ -125,9 +216,9 @@ public final class ScorpionState {
         ModeSpec spec = rules.forMode(mode);
         NativeShotPolicy.Projection projection = NativeShotPolicy.project(spec, policy, ammo(side), consumeAmmo, onGround);
         long previous = side == Side.LEFT ? leftShotAt : rightShotAt;
-        boolean reloadAllowsShot = reloadTarget == Target.NONE || independentReload
-                && (reloadTarget == Target.LEFT && side == Side.RIGHT
-                    || reloadTarget == Target.RIGHT && side == Side.LEFT);
+        boolean sideBusy = (reloadTarget == Target.BOTH && !splitReload)
+                || (side == Side.LEFT ? leftRelActive : rightRelActive);
+        boolean reloadAllowsShot = reloadTarget == Target.NONE || (independentReload && !sideBusy);
         return reloadAllowsShot && !extracting && !extractionFailed && (previous < 0 || now - previous >= spec.intervalMs())
                 && projection.ammoEligible();
     }
@@ -161,14 +252,60 @@ public final class ScorpionState {
         if (extractionFailed || extracting || reloadTarget != Target.NONE || !rules.reloadConfigured()) return false;
         if (target == Target.NONE) return false;
         int capacity = rules.forMode(mode).capacity();
-        int left = target == Target.LEFT || target == Target.BOTH ? Math.max(0, capacity - leftAmmo) : 0;
-        int right = target == Target.RIGHT || target == Target.BOTH ? Math.max(0, capacity - rightAmmo) : 0;
-        if (target == Target.LEFT && left == 0 || target == Target.RIGHT && right == 0
-                || target == Target.BOTH && (left == 0 || right == 0)) return false;
+        if (target == Target.LEFT) {
+            int left = Math.max(0, capacity - leftAmmo);
+            if (left == 0) return false;
+            clearRightRel();
+            leftRelActive = true; leftRelNeed = left; leftRelCommitted = false;
+            leftRelStart = now; leftRelCommit = now + rules.reloadCommitMs(); leftRelEnd = now + rules.reloadDurationMs();
+            needLeft = left; needRight = 0; allocation = rules.allocation();
+            syncAggregateReloadFields();
+            revision++;
+            return true;
+        }
+        if (target == Target.RIGHT) {
+            int right = Math.max(0, capacity - rightAmmo);
+            if (right == 0) return false;
+            clearLeftRel();
+            rightRelActive = true; rightRelNeed = right; rightRelCommitted = false;
+            rightRelStart = now; rightRelCommit = now + rules.reloadCommitMs(); rightRelEnd = now + rules.reloadDurationMs();
+            needLeft = 0; needRight = right; allocation = rules.allocation();
+            syncAggregateReloadFields();
+            revision++;
+            return true;
+        }
+        int left = Math.max(0, capacity - leftAmmo);
+        int right = Math.max(0, capacity - rightAmmo);
+        if (left == 0 || right == 0) return false;
+        clearLeftRel(); clearRightRel();
+        splitReload = false;
         needLeft = left; needRight = right;
-        reloadTarget = target; allocation = rules.allocation(); committed = false;
+        reloadTarget = Target.BOTH; allocation = rules.allocation(); committed = false;
         reloadStartedAt = now; reloadCommitAt = now + rules.reloadCommitMs();
         reloadEndsAt = now + rules.reloadDurationMs(); revision++;
+        return true;
+    }
+
+    /** Start an independent reload on the opposite side while a single-side reload is already running. */
+    public boolean startSecondarySideReload(Rules rules, long now, Side side) {
+        java.util.Objects.requireNonNull(side, "side");
+        if (extractionFailed || extracting || !rules.reloadConfigured() || isSyncBothActive()) return false;
+        if (side == Side.LEFT && leftRelActive || side == Side.RIGHT && rightRelActive) return false;
+        int capacity = rules.forMode(mode).capacity();
+        int deficit = Math.max(0, capacity - ammo(side));
+        if (deficit == 0) return false;
+        if (side == Side.LEFT) {
+            leftRelActive = true; leftRelNeed = deficit; leftRelCommitted = false;
+            leftRelStart = now; leftRelCommit = now + rules.reloadCommitMs(); leftRelEnd = now + rules.reloadDurationMs();
+            needLeft = deficit;
+        } else {
+            rightRelActive = true; rightRelNeed = deficit; rightRelCommitted = false;
+            rightRelStart = now; rightRelCommit = now + rules.reloadCommitMs(); rightRelEnd = now + rules.reloadDurationMs();
+            needRight = deficit;
+        }
+        allocation = rules.allocation();
+        syncAggregateReloadFields();
+        revision++;
         return true;
     }
 
@@ -177,35 +314,97 @@ public final class ScorpionState {
         if (extractionFailed) throw new IllegalStateException("Uncertain reserve extraction; no retry permitted");
         if (extracting || reloadTarget == Target.NONE) return false;
         boolean changed = false;
-        if (!committed && now >= reloadCommitAt) {
-            int needed = needLeft + needRight;
-            // Reserve at-most-once before invoking external inventory code. An exceptional provider
-            // may already have removed inventory; the owning Session must quarantine, never retry.
-            committed = true; extracting = true;
-            int obtained;
-            try { obtained = extractReserve.applyAsInt(needed); }
-            catch (RuntimeException | Error failure) { extractionFailed = true; extracting = false; throw failure; }
-            if (obtained < 0 || obtained > needed) { extractionFailed = true; extracting = false; throw new IllegalStateException("Reserve extraction outside requested range"); }
-            int left;
-            if (allocation == Allocation.LEFT_FIRST) left = Math.min(needLeft, obtained);
-            else if (allocation == Allocation.RIGHT_FIRST) left = Math.max(0, obtained - needRight);
-            else {
-                left = (int) ((long) obtained * needLeft / needed);
-                // The odd remaining round goes left; neither side receives more than its frozen deficit.
-                left = Math.max(left, obtained - needRight);
-                if (left < needLeft && obtained - left > 0 && (long) obtained * needLeft % needed != 0) left++;
+        if (isSyncBothActive()) {
+            if (!committed && now >= reloadCommitAt) {
+                int needed = needLeft + needRight;
+                // Reserve at-most-once before invoking external inventory code. An exceptional provider
+                // may already have removed inventory; the owning Session must quarantine, never retry.
+                committed = true; extracting = true;
+                int obtained;
+                try { obtained = extractReserve.applyAsInt(needed); }
+                catch (RuntimeException | Error failure) { extractionFailed = true; extracting = false; throw failure; }
+                if (obtained < 0 || obtained > needed) { extractionFailed = true; extracting = false; throw new IllegalStateException("Reserve extraction outside requested range"); }
+                int left;
+                if (allocation == Allocation.LEFT_FIRST) left = Math.min(needLeft, obtained);
+                else if (allocation == Allocation.RIGHT_FIRST) left = Math.max(0, obtained - needRight);
+                else {
+                    left = (int) ((long) obtained * needLeft / needed);
+                    // The odd remaining round goes left; neither side receives more than its frozen deficit.
+                    left = Math.max(left, obtained - needRight);
+                    if (left < needLeft && obtained - left > 0 && (long) obtained * needLeft % needed != 0) left++;
+                }
+                leftAmmo += left; rightAmmo += obtained - left;
+                extracting = false; revision++; changed = true;
+                if (cancelAfterExtraction) { cancelAfterExtraction = false; cancelReload(); return true; }
             }
-            leftAmmo += left; rightAmmo += obtained - left;
-            extracting = false; revision++; changed = true;
-            if (cancelAfterExtraction) { cancelAfterExtraction = false; cancelReload(); }
+            if (now >= reloadEndsAt) { reloadTarget = Target.NONE; splitReload = false; reloadStartedAt = reloadCommitAt = reloadEndsAt = 0L; committed = false; revision++; changed = true; }
+            return changed;
         }
-        if (now >= reloadEndsAt) { reloadTarget = Target.NONE; revision++; changed = true; }
+        if (leftRelActive) {
+            if (!leftRelCommitted && now >= leftRelCommit) {
+                int needed = leftRelNeed;
+                leftRelCommitted = true; extracting = true;
+                int obtained;
+                try { obtained = extractReserve.applyAsInt(needed); }
+                catch (RuntimeException | Error failure) { extractionFailed = true; extracting = false; throw failure; }
+                if (obtained < 0 || obtained > needed) { extractionFailed = true; extracting = false; throw new IllegalStateException("Reserve extraction outside requested range"); }
+                leftAmmo += obtained;
+                extracting = false; changed = true;
+                if (cancelAfterExtraction) { cancelAfterExtraction = false; cancelReload(); return true; }
+            }
+            if (now >= leftRelEnd) {
+                clearLeftRel();
+                changed = true;
+            }
+        }
+        if (rightRelActive) {
+            if (!rightRelCommitted && now >= rightRelCommit) {
+                int needed = rightRelNeed;
+                rightRelCommitted = true; extracting = true;
+                int obtained;
+                try { obtained = extractReserve.applyAsInt(needed); }
+                catch (RuntimeException | Error failure) { extractionFailed = true; extracting = false; throw failure; }
+                if (obtained < 0 || obtained > needed) { extractionFailed = true; extracting = false; throw new IllegalStateException("Reserve extraction outside requested range"); }
+                rightAmmo += obtained;
+                extracting = false; changed = true;
+                if (cancelAfterExtraction) { cancelAfterExtraction = false; cancelReload(); return true; }
+            }
+            if (now >= rightRelEnd) {
+                clearRightRel();
+                changed = true;
+            }
+        }
+        if (changed) {
+            syncAggregateReloadFields();
+            revision++;
+        }
         return changed;
     }
 
     public void cancelReload() {
         if (extracting) { cancelAfterExtraction = true; return; }
-        if (reloadTarget != Target.NONE) { reloadTarget = Target.NONE; revision++; }
+        if (reloadTarget != Target.NONE || leftRelActive || rightRelActive || splitReload) {
+            clearLeftRel();
+            clearRightRel();
+            splitReload = false;
+            reloadTarget = Target.NONE;
+            reloadStartedAt = reloadCommitAt = reloadEndsAt = 0L;
+            committed = false;
+            revision++;
+        }
+    }
+
+    /** Clears both side magazines after TaCZ drops all native ammo during magazine/ammo-mod refit or unload. */
+    public boolean clearAmmo() {
+        boolean hadReload = reloadTarget != Target.NONE || leftRelActive || rightRelActive || splitReload;
+        cancelReload();
+        boolean changed = hadReload || leftAmmo != 0 || rightAmmo != 0;
+        if (leftAmmo != 0 || rightAmmo != 0) {
+            leftAmmo = 0;
+            rightAmmo = 0;
+            revision++;
+        }
+        return changed;
     }
 
     public boolean toggleMode(long now) {

@@ -1,6 +1,6 @@
 # TML-Fork (MC 1.21.1 NeoForge)
 
-面向 Minecraft `1.21.1`（NeoForge）的 TaCZ 高精度三角网格模型与挂件系统扩展模组（当前版本 **`1.0.0`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.21.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.21.1`（NeoForge）的 TaCZ 高精度三角网格模型、原生骨骼武器渲染与挂件系统扩展模组（当前版本 **`1.0.1`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.21.1` 分支独立维护，与 `1.20.1` Forge 版（`main` 分支）保持完整功能对齐。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
 > **Minecraft 1.20.1 Forge 版本**请切换至 [`main`](../../tree/main) 分支。
 
@@ -9,23 +9,31 @@
 - **Minecraft**：`1.21.1`
 - **NeoForge**：`21.1.x`（构建基准 `21.1.233`）
 - **TaCZ**：官方 NeoForge `1.2.0` 及以上
-- **LRTactical**（可选）：`1.21.1` 移植版
-- **可选模组兼容**：Iris 光影、Accelerated Rendering、GeckoLib 4（资源过滤保护）、Brainlayers 拼豆模组（软兼容）
+- **LRTactical**（可选）：`0.4.4` 与 `1.2.1.1` 移植版双版本兼容
+- **可选模组兼容**：Iris 光影、Accelerated Rendering、TaCZ Addon（`liberateAttachment` 等改装增强）、GeckoLib 4（资源过滤保护）、Brainlayers 拼豆模组（软兼容）
 
 ## 主要功能
 
-- **高精度网格与渲染底座**：继承上游 `1.21.1` 官方 TaCZ `1.2.0` 适配（`MultiBufferSource` 管线、`IrisCompat`、`MeshyBuffers`、Accelerated Rendering 及 TSO 兼容），扩展 `IPolyMeshBone` / `PolyMeshModel` 骨骼姿态捕获（`SocketPoseProvider`）。
+- **高精度网格与渲染底座**：继承上游 `1.21.1` 官方 TaCZ `1.2.0` 适配（`MultiBufferSource` 管线、`IrisCompat`、`MeshyBuffers`、Accelerated Rendering 及 TSO 兼容），扩展 `IPolyMeshBone` / `PolyMeshModel` 骨骼姿态捕获（`SocketPoseProvider`）、TaCZ 改装视角回退（无配件镜头锚点时自动回退至主改装视角 `AttachmentType.NONE`）以及透明/水体材质深度渲染修复。
 - **武器挂饰 / 玩偶系统与 3D 挂件编辑器**：
   - 数据驱动 `tml/charms/*.json` 扫描与双端 `CustomPacketPayload` 网络同步（`ManageGunCharmPayload`、`UpdateGunCharmTransformPayload`），基于 `DataComponents.CUSTOM_DATA`（`TmlItemData`）无注册表耦合存取；
   - 接入 TaCZ 改装界面（Z 键），内置战术风格挂件选择器（`CharmPickerScreen`，含分类/类型/搜索与生存模式背包筛选）及实时 3D 挂件编辑器（`CharmEditorScreen`，360° 自由视口、XYZ Gizmo、7 轴精细调节、镜像、物理预设、动画预览与 JSON 导出）；
-  - 支持 `TaczPolyMeshGunModel`（常规与 AR 路径）及原版/第三方 `BedrockGunModel`（`BedrockGunModelCharmMixin`）。
+  - 支持 `TaczPolyMeshGunModel`（常规与 AR 路径）、`NativeGunModel` 原生双持武器及原版/第三方 `BedrockGunModel`（`BedrockGunModelCharmMixin`）。
+- **原生骨骼双持武器渲染、控制、音频与特效管线（`NativeGunModel` / `scorpion` / `nzmfx`）**：
+  - 完整移植原生双持武器骨骼驱动、第一人称与第三人称手臂融合校正、原生检视/彩蛋材质时间线、粒子与音频事件总线；
+  - 支持单侧自动换弹与**左右错峰独立换弹**（协议版本 `v7`：任意一侧打空换弹期间另一侧可继续射击并在打空或手动按 R 后各自独立启动换弹、双轨音频与独立手臂动画叠加）；
+  - 支持 TaCZ 扩容弹匣比例换算双侧容量、改装/卸弹同步清零双侧弹药，以及弹药配件伤害倍率等比保留；
+  - 完整支持 10 套高精度枪包/刀包资源体系的运行时适配与渲染优化。
+- **击杀终结特效（KillFX）与击杀图标（KillIcon）系统**：
+  - 完整支持数据驱动 3D 击杀终结特效配置、改装栏位装配（`GunKillFxSlot` / `GunKillIconSlot`）、服务端触发同步与客户端世界空间渲染（修复 1.21.1 视角矩阵与维度切换检查兼容性）。
+- **自定义表面材质与特色特效管线**：
+  - 支持武器表面着色器增强（Surface / Dissolve / Starflow）、准镜切镜循环（AimCycle）、近战刀痕（KnifeMarks）以及 LRTactical 刀模 Mixin 双版本兼容。
 - **Brainlayers 拼豆模组软兼容**：零编译期依赖支持 `brainlayers:bead_artwork`，自动裁剪外围空边距、兼容 `int[]` 与旧版 `byte[]` 像素、面剔除 3D 挤出网格、金属挂环顶行自适应居中、2-DOF 阻尼摆锤物理及 `entityCutoutNoCull` 光影兼容渲染。
 - **GeckoLib 4 资源重载兼容**：`TmlMixinConfigPlugin`（按 `LoadingModList` 与字节码探测器门控可选 Mixin，不阻断核心 TaCZ Mixin）配合 `GeckoLibResourceFilter` / `GeckoLibCacheMixin`（通过 `ResourceManager` 包装器过滤，兼容 GeckoLib 4.9.x 全系），按包来源（`tacz_resources` / `gunpack.meta.json`）过滤 Bedrock 网格与动画文件。
 - **跨版本枪包运行与转换兼容**：
   - `DrawContextMixin` + `DrawProfileCompat` 补齐 `getDrawAnimation()` / `getDrawDurationSeconds()`，避免同步切枪状态机 Lua 脚本空值崩溃；
   - 注册 `skin_card`、`killfx_card`、`killicon_card` 兼容物品与图标（保留配方与存档数据，消除缺物品报错）；
-  - `UniversalPackConverterMixin` 将单文件转换 JSON 上限提升至 `128 MiB`，`LegacyItemStackUpgraderMixin` 自动将配方结果大写 `"Count"` 规范化为小写 `"count"`；
-  - 移除无效 `refmap` 声明消除 NeoForge 启动告警。
+  - `UniversalPackConverterMixin` 将单文件转换 JSON 上限提升至 `128 MiB`，`LegacyItemStackUpgraderMixin` 自动将配方结果大写 `"Count"` 规范化为小写 `"count"`。
 
 ## 从源码构建
 
@@ -33,7 +41,7 @@
 
 ```powershell
 .\gradlew.bat build --no-daemon
-# 产物位于 build/libs/TML-Fork-neoforge-1.21.1-1.0.0.jar
+# 产物位于 build/libs/TML-Fork-neoforge-1.21.1-1.0.1.jar
 ```
 
 ## 许可协议

@@ -77,11 +77,19 @@ final class NativeFirstPersonHands {
                        String leftSocket, String rightSocket,
                        boolean activeInspect, float inspectSeconds, float inspectDuration,
                        ScorpionState.Target reloadKind, boolean captureHandDepth) {
+        render(leftBase, rightBase, carrier, light, skin, shotgunWeight, calibration,
+                leftSocket, rightSocket, activeInspect, inspectSeconds, inspectDuration,
+                reloadKind == ScorpionState.Target.LEFT, reloadKind == ScorpionState.Target.RIGHT, captureHandDepth);
+    }
+
+    static void render(Matrix4f leftBase, Matrix4f rightBase, NativeSkeletalMesh carrier, int light, String skin,
+                       float shotgunWeight, NativeCalibration calibration,
+                       String leftSocket, String rightSocket,
+                       boolean activeInspect, float inspectSeconds, float inspectDuration,
+                       boolean reloadLeft, boolean reloadRight, boolean captureHandDepth) {
         Objects.requireNonNull(calibration, "calibration");
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
-        boolean reloadLeft = reloadKind == ScorpionState.Target.LEFT;
-        boolean reloadRight = reloadKind == ScorpionState.Target.RIGHT;
         draw(leftBase, carrier, HumanoidArm.LEFT, "b_LeftHand", leftSocket, light, skin, shotgunWeight, calibration,
                 activeInspect, inspectSeconds, inspectDuration, reloadLeft, captureHandDepth);
         draw(rightBase, carrier, HumanoidArm.RIGHT, "b_RightHand", rightSocket, light, skin, shotgunWeight, calibration,

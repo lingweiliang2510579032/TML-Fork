@@ -116,6 +116,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         super(pojo, version);
     }
 
+    @Override
+    public List<BedrockPart> getRefitAttachmentViewPath(com.tacz.guns.api.item.attachment.AttachmentType type) {
+        List<BedrockPart> path = super.getRefitAttachmentViewPath(type);
+        if ((path == null || path.isEmpty()) && type != com.tacz.guns.api.item.attachment.AttachmentType.NONE) {
+            return super.getRefitAttachmentViewPath(com.tacz.guns.api.item.attachment.AttachmentType.NONE);
+        }
+        return path;
+    }
+
     /**
      * 【TacZ 1.2.0（公式 NeoForge 版）対応】上書きする render を「最終的に必ず通る」11 引数版に変更。
      *

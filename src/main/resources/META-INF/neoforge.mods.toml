@@ -25,12 +25,12 @@ side="BOTH"
 
 [[mods]]
 modId="taczmeshloader"
-version="1.0.0"
+version="1.0.1"
 authors = "VellEagle, yuye"
 displayName="TML-Fork"
 displayURL = "https://github.com/lingweiliang2510579032/TML-Fork"
 logoFile = "tmllogo.png"
-description='''TML-Fork for NeoForge 1.21.1: extends TacZ Mesh Loader with weapon charms/dolls, interactive 3D charm editor, Brainlayers bead artwork compat, and GeckoLib resource filtering.'''
+description='''TML-Fork for NeoForge 1.21.1: extends TacZ Mesh Loader with weapon charms/dolls, interactive 3D charm editor, Brainlayers bead artwork compat, GeckoLib 4 resource filtering, native skeletal dual-wield weapon rendering/audio/control, KillFX/KillIcon, custom surface/dissolve/starflow/knife-marks shaders, and LRTactical compatibility.'''
 
 [[mixins]]
 config = "taczmeshloader.mixins.json"

@@ -2,16 +2,22 @@ package com.example.taczmeshloader.scorpion;
 
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.entity.ReloadState;
+import com.tacz.guns.api.event.common.GunReloadEvent;
 import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.api.item.gun.FireMode;
 import com.tacz.guns.entity.shooter.ShooterDataHolder;
 import com.tacz.guns.item.ModernKineticGunScriptAPI;
 import com.tacz.guns.resource.pojo.data.gun.Bolt;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import com.example.taczmeshloader.util.TmlItemData;
+import net.neoforged.fml.LogicalSide;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -164,7 +170,15 @@ public final class ScorpionServer {
         try {
             switch (m.action()) {
                 case HELD, FIRE_LEFT, FIRE_RIGHT -> { } // Packets cannot spend server due slots.
-                case RELOAD -> IGunOperator.fromLivingEntity(player).reload();
+                case RELOAD -> {
+                    Snapshot snap = s.state.snapshot();
+                    if (s.binding.control().singleSideAutoReload() && snap.reloading() && !snap.isSyncBothReload()) {
+                        Side other = snap.sideReloading(Side.LEFT) ? Side.RIGHT : Side.LEFT;
+                        trySecondarySideReloadInsideAction(s, other);
+                    } else {
+                        IGunOperator.fromLivingEntity(player).reload();
+                    }
+                }
                 case MODE -> { if (!s.state.snapshot().reloading()) IGunOperator.fromLivingEntity(player).fireSelect(); }
                 case CANCEL -> { stopTriggers(s); IGunOperator.fromLivingEntity(player).cancelReload(); }
             }
@@ -180,9 +194,9 @@ public final class ScorpionServer {
     public static boolean startReload(LivingEntity shooter, ItemStack stack) {
         Session s = find(shooter, stack);
         if (s == null || !actionAllowed(shooter)) return false;
-        String skin = skin(stack); Rules rules = s.binding.rules();
+        String skin = skin(stack);
         Target target = requestedReloadTarget(s);
-        Rules timing = s.binding.reloadRules(skin, s.state.snapshot().mode(), target);
+        Rules timing = ScorpionConfig.effectiveReloadRules(stack, s.binding, skin, s.state.snapshot().mode(), target);
         if (target == Target.NONE || timing == null || !s.state.startReload(timing, ScorpionClock.nowMillis(), target)) return false;
         if (s.binding.control().singleSideAutoReload() && target != Target.BOTH) stopReloadSide(s, target);
         else stopTriggers(s); s.reloadSkin = skin; s.reloadRules = timing; return true;
@@ -191,7 +205,7 @@ public final class ScorpionServer {
         Session s = find(shooter, stack);
         if (s == null || s.state.snapshot().reloading()) return false;
         Target target = requestedReloadTarget(s);
-        if (target == Target.NONE || s.binding.reloadRules(skin(stack), s.state.snapshot().mode(), target) == null) return false;
+        if (target == Target.NONE || ScorpionConfig.effectiveReloadRules(stack, s.binding, skin(stack), s.state.snapshot().mode(), target) == null) return false;
         if (!enter(s)) return false;
         boolean allowed;
         try {
@@ -213,9 +227,16 @@ public final class ScorpionServer {
             if (s.valid() && s.holderOwned() && snapshot.reloading()) {
                 result.setStateType(snapshot.reloadCommitted() ? ReloadState.StateType.TACTICAL_RELOAD_FINISHING : ReloadState.StateType.TACTICAL_RELOAD_FEEDING);
                 result.setCountDown(Math.max(0, (snapshot.reloadCommitted() ? snapshot.reloadEndsAt() : snapshot.reloadCommitAt()) - now));
-            } else if (s.valid() && !snapshot.reloading() && s.binding.control().singleSideAutoReload()) {
-                // Re-arm any held trigger side so continuous alternating fire resumes cleanly without re-pressing.
-                int resumed = s.requestedHeld & ~s.releaseRequired;
+            }
+            if (s.valid() && s.binding.control().singleSideAutoReload()) {
+                // Re-arm any non-reloading held trigger side so continuous fire resumes immediately.
+                int resumed = s.held;
+                for (Side side : Side.values()) {
+                    int bit = 1 << side.ordinal();
+                    if (!snapshot.sideReloading(side) && (s.requestedHeld & bit) != 0 && (s.releaseRequired & bit) == 0) {
+                        resumed |= bit;
+                    }
+                }
                 if (resumed != s.held) {
                     s.held = resumed;
                     s.cadence.held(resumed, now);
@@ -263,9 +284,11 @@ public final class ScorpionServer {
     static void sync(Session s) {
         if (s.actionDepth != 0 || !s.valid()) return;
         Snapshot snapshot = s.state.snapshot(); String skin = skin(s.stack);
+        Rules effectiveRules = snapshot.reloading() && s.reloadRules != null
+                ? s.reloadRules : ScorpionConfig.effectiveRules(s.stack, s.binding);
         ScorpionNetwork.sendToTrackingAndSelf(s.player,
                 new ScorpionNetwork.State(s.player.getId(), s.player.getUUID(), s.slot, s.instance, s.token, s.gate.lastSequence(),
-                        ScorpionClock.nowMillis(), snapshot, snapshot.reloading() && s.reloadRules != null ? s.reloadRules : s.binding.rules(),
+                        ScorpionClock.nowMillis(), snapshot, effectiveRules,
                         skin, snapshot.reloading() ? s.reloadSkin : skin, s.binding.gunId(), s.binding.profile(),
                         s.binding.control().nativeClientAutomatic(Mode.SMG), s.binding.control().nativeClientAutomatic(Mode.SHOTGUN)));
         s.sentRevision = snapshot.revision();
@@ -281,7 +304,7 @@ public final class ScorpionServer {
         s.releaseRequired |= s.held; s.held = s.semiConsumed = 0; s.cadence.clear(); s.triggerEpoch[0]++; s.triggerEpoch[1]++;
     }
     private static Target requestedReloadTarget(Session s) {
-        if (s.automaticTarget == Target.NONE) return s.state.reloadTarget(s.binding.rules());
+        if (s.automaticTarget == Target.NONE) return s.state.reloadTarget(ScorpionConfig.effectiveRules(s.stack, s.binding));
         if (s.automaticCancelled || s.cancelRequested || !s.binding.control().singleSideAutoReload()
                 || s.state.snapshot().modeChangedRevision() != s.automaticModeRevision) return Target.NONE;
         if (s.automaticTarget == Target.BOTH) {
@@ -304,35 +327,97 @@ public final class ScorpionServer {
                 inputMask, side, consumes, before, after);
         if (target != Target.NONE) s.pendingAutoReload |= 1 << side.ordinal();
     }
-    /** Adjust only the automatic target's native cooldown, without modifying holder timestamps. */
+    /** Zero shoot-cooldown gate for managed reloads so empty or manual reloads start immediately. */
     public static long automaticReloadCooldown(LivingEntity shooter, ShooterDataHolder holder, long original) {
         Session s = ACTION.get();
-        if (s == null || s.player != shooter || s.data != holder || s.automaticTarget == Target.NONE) return original;
-        if (!s.valid() || requestedReloadTarget(s) == Target.NONE) return -1;
-        if (original < 0) return original;
-        long refShot = s.automaticTarget == Target.BOTH
-                ? Math.max(s.nativeShot[0], s.nativeShot[1])
-                : s.nativeShot[(s.automaticTarget == Target.LEFT ? Side.LEFT : Side.RIGHT).ordinal()];
-        long value = refShot < 0 ? 0L : NativeSingleSideReload.cooldown(original, holder.shootTimestamp, refShot);
-        s.retryAutoReload = value > 0;
-        return value;
+        if (s == null || s.player != shooter || s.data != holder) return original;
+        if (!s.valid()) return -1;
+        if (s.automaticTarget != Target.NONE) {
+            if (requestedReloadTarget(s) == Target.NONE) return -1;
+            if (original < 0) return original;
+            s.retryAutoReload = false;
+            return 0L;
+        }
+        return original > 0 ? 0L : original;
     }
-    static boolean shouldWaitForOtherSideEmpty(int requestedHeld, Side emptySide,
-                                               int otherAmmo, int ammoCost, long intervalMs,
-                                               long emptiedAt, long otherShotAt, long now) {
-        if (otherAmmo <= 0 || otherAmmo > ammoCost || emptiedAt < 0 || now < emptiedAt) return false;
-        int otherBit = 1 << (emptySide == Side.LEFT ? Side.RIGHT.ordinal() : Side.LEFT.ordinal());
-        long grace = Math.max(120L, Math.min(intervalMs / 2L, 250L));
-        long window = intervalMs + grace;
-        boolean otherHeld = (requestedHeld & otherBit) != 0;
-        boolean recentTandem = otherShotAt >= 0 && Math.abs(emptiedAt - otherShotAt) <= window;
-        if (!otherHeld && !recentTandem) return false;
-        long anchor = otherShotAt >= 0 ? Math.max(emptiedAt, otherShotAt) : emptiedAt;
-        return now - anchor < window;
+    /** Synchronizes dual-side ammo after TaCZ drops native magazine ammo on extended mag refit/unload. */
+    public static void onDropAllAmmo(Player player, ItemStack stack) {
+        if (player == null || stack == null || stack.isEmpty()) return;
+        Session s = SESSIONS.get(player.getUUID());
+        if (s != null && s.stack == stack && s.owns() && !s.failed && !s.initializing && !s.retiring) {
+            boolean changed = s.state.clearAmmo();
+            clearReloadHolder(s);
+            s.reloadRules = null;
+            s.pendingAutoReload = 0;
+            if (!ScorpionItems.saveOwned(s.stack, s.state)) {
+                poison(s, new IllegalStateException("DropAllAmmo save lost ownership"));
+                return;
+            }
+            if (changed) sync(s);
+            return;
+        }
+        CompoundTag existingRoot = TmlItemData.getTag(stack);
+        if (existingRoot != null && existingRoot.contains("TmlScorpion", Tag.TAG_COMPOUND)) {
+            TmlItemData.updateTag(stack, root -> {
+                if (root.contains("TmlScorpion", Tag.TAG_COMPOUND)) {
+                    CompoundTag tag = root.getCompound("TmlScorpion");
+                    if (tag.contains("Left", Tag.TAG_INT) || tag.contains("Right", Tag.TAG_INT)) {
+                        tag.putInt("Left", 0);
+                        tag.putInt("Right", 0);
+                        tag.putLong("Revision", tag.getLong("Revision") + 1L);
+                    }
+                }
+            });
+        }
+    }
+    private static boolean trySecondarySideReloadInsideAction(Session s, Side side) {
+        Snapshot snap = s.state.snapshot();
+        if (!s.valid() || s.cancelRequested || !s.binding.control().singleSideAutoReload()
+                || !snap.reloading() || snap.isSyncBothReload() || snap.sideReloading(side)) return false;
+        ModernKineticGunScriptAPI checkApi = api(s);
+        if (checkApi.useInventoryAmmo() || (checkApi.isReloadingNeedConsumeAmmo() && !checkApi.hasAmmoToConsume())) return false;
+        Target target = side == Side.LEFT ? Target.LEFT : Target.RIGHT;
+        String skin = skin(s.stack);
+        Rules timing = ScorpionConfig.effectiveReloadRules(s.stack, s.binding, skin, snap.mode(), target);
+        if (timing == null) return false;
+        if (s.state.ammo(side) >= timing.forMode(snap.mode()).capacity()) return false;
+        if (NeoForge.EVENT_BUS.post(new GunReloadEvent(s.player, s.stack, LogicalSide.SERVER)).isCanceled()) return false;
+        if (!s.valid()) return false;
+        if (!s.state.startSecondarySideReload(timing, ScorpionClock.nowMillis(), side)) return false;
+        stopReloadSide(s, target);
+        s.reloadSkin = skin;
+        s.reloadRules = timing;
+        s.data.reloadStateType = ReloadState.StateType.TACTICAL_RELOAD_FEEDING;
+        return true;
+    }
+    private static void startSecondarySideReload(Session s, Side side) {
+        if (!s.valid() || s.actionDepth != 0 || !enter(s)) return;
+        Session previous = ACTION.get();
+        ACTION.set(s);
+        boolean started = false;
+        try {
+            started = trySecondarySideReloadInsideAction(s, side);
+        } catch (RuntimeException | Error failure) {
+            poison(s, failure);
+            throw failure;
+        } finally {
+            if (previous == null) ACTION.remove(); else ACTION.set(previous);
+            try {
+                if (s.owns() && !ScorpionItems.saveOwned(s.stack, s.state)) {
+                    throw new IllegalStateException("Secondary reload save lost ownership");
+                }
+            } catch (RuntimeException | Error failure) {
+                poison(s, failure);
+                throw failure;
+            } finally {
+                leave(s);
+            }
+        }
+        if (started) sync(s);
     }
     private static void tryAutomaticReload(Session s) {
-        if (!s.valid() || s.actionDepth != 0 || s.state.snapshot().reloading() || s.data.reloadStateType.isReloading()
-                || !s.binding.control().singleSideAutoReload()) return;
+        if (!s.valid() || s.actionDepth != 0 || !s.binding.control().singleSideAutoReload()) return;
+        Snapshot snap = s.state.snapshot();
         if (s.pendingAutoReload == 0) {
             ModernKineticGunScriptAPI checkApi = api(s);
             boolean hasReserve = !checkApi.useInventoryAmmo()
@@ -340,13 +425,26 @@ public final class ScorpionServer {
             if (hasReserve) {
                 for (Side side : Side.values()) {
                     int bit = 1 << side.ordinal();
-                    if ((s.requestedHeld & bit) != 0 && s.state.ammo(side) == 0) {
+                    if ((s.requestedHeld & bit) != 0 && s.state.ammo(side) == 0 && !snap.sideReloading(side)) {
                         s.pendingAutoReload |= bit;
                     }
                 }
             }
             if (s.pendingAutoReload == 0) return;
         }
+        if (snap.reloading()) {
+            if (!snap.isSyncBothReload()) {
+                Side other = snap.sideReloading(Side.LEFT) ? Side.RIGHT : Side.LEFT;
+                int otherBit = 1 << other.ordinal();
+                if (!snap.sideReloading(other) && s.state.ammo(other) == 0
+                        && ((s.pendingAutoReload & otherBit) != 0 || (s.requestedHeld & otherBit) != 0)) {
+                    s.pendingAutoReload &= ~otherBit;
+                    startSecondarySideReload(s, other);
+                }
+            }
+            return;
+        }
+        if (s.data.reloadStateType.isReloading()) return;
         boolean leftEmpty = s.state.ammo(Side.LEFT) == 0;
         boolean rightEmpty = s.state.ammo(Side.RIGHT) == 0;
         Target autoTarget;
@@ -355,22 +453,17 @@ public final class ScorpionServer {
             s.pendingAutoReload = 0;
             autoTarget = Target.BOTH;
             retryBits = 3;
+        } else if ((s.pendingAutoReload & 1) != 0 && leftEmpty) {
+            s.pendingAutoReload &= ~1;
+            autoTarget = Target.LEFT;
+            retryBits = 1;
+        } else if ((s.pendingAutoReload & 2) != 0 && rightEmpty) {
+            s.pendingAutoReload &= ~2;
+            autoTarget = Target.RIGHT;
+            retryBits = 2;
         } else {
-            Side side = (s.pendingAutoReload & 1) != 0 ? Side.LEFT : Side.RIGHT;
-            int bit = 1 << side.ordinal();
-            s.pendingAutoReload &= ~bit;
-            if (s.state.ammo(side) != 0) return;
-            Side other = side == Side.LEFT ? Side.RIGHT : Side.LEFT;
-            Snapshot snap = s.state.snapshot();
-            ModeSpec spec = s.binding.rules().forMode(snap.mode());
-            long now = ScorpionClock.nowMillis();
-            if (shouldWaitForOtherSideEmpty(s.requestedHeld, side, snap.ammo(other), spec.ammoCost(),
-                    spec.intervalMs(), snap.shotAt(side), snap.shotAt(other), now)) {
-                s.pendingAutoReload |= bit;
-                return;
-            }
-            autoTarget = side == Side.LEFT ? Target.LEFT : Target.RIGHT;
-            retryBits = bit;
+            s.pendingAutoReload = 0;
+            return;
         }
         if (!enter(s)) return;
         Session previous = ACTION.get(); ACTION.set(s);
