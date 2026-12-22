@@ -2,9 +2,15 @@ package com.example.taczmeshloader.scorpion;
 
 import com.example.taczmeshloader.util.TmlItemData;
 import com.tacz.guns.api.TimelessAPI;
+import com.tacz.guns.api.entity.IGunOperator;
+import com.tacz.guns.api.entity.ReloadState;
 import com.tacz.guns.api.item.IGun;
+import com.tacz.guns.api.item.gun.AbstractGunItem;
+import com.tacz.guns.api.item.gun.FireMode;
+import com.tacz.guns.resource.modifier.custom.RpmModifier;
 import com.tacz.guns.resource.pojo.data.gun.GunData;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -16,6 +22,11 @@ import static com.example.taczmeshloader.scorpion.ScorpionState.*;
  * Declaration validity is not permission to acquire a session or write ammunition.
  */
 public final class ScorpionConfig {
+    public static final double MIN_TIME_SCALE = 0.20;
+    public static final double MAX_TIME_SCALE = 5.0;
+    public static final long MIN_SCALED_INTERVAL_MS = 10L;
+    public static final long MAX_SCALED_INTERVAL_MS = 60000L;
+
     public enum Status { ABSENT, INVALID, VALID }
     public enum Failure { INVALID_DECLARATION, UNREPRESENTABLE_SPREAD, INVALID_GUN_ID }
 
@@ -158,6 +169,187 @@ public final class ScorpionConfig {
         if (timing == null) return null;
         Rules firing = effectiveRules(stack, binding);
         return new Rules(firing.smg(), firing.shotgun(), timing.commitMs(), timing.durationMs(), firing.allocation());
+    }
+
+    /** Scales a shot interval while honoring safety bounds without TaCZ's 1200 RPM clamp. */
+    public static long scaleIntervalMs(long baseIntervalMs, double intervalRatio) {
+        if (!Double.isFinite(intervalRatio) || intervalRatio <= 0.0) {
+            return baseIntervalMs;
+        }
+        double clamped = Math.max(MIN_TIME_SCALE, Math.min(MAX_TIME_SCALE, intervalRatio));
+        if (Math.abs(clamped - 1.0) < 1e-6) {
+            return baseIntervalMs;
+        }
+        long floor = Math.min(baseIntervalMs, MIN_SCALED_INTERVAL_MS);
+        long scaled = Math.round((double) baseIntervalMs * clamped);
+        return Math.max(Math.max(1L, floor), Math.min(MAX_SCALED_INTERVAL_MS, scaled));
+    }
+
+    /**
+     * Computes the shot-interval ratio (1.0 / RPM multiplier) from native TaCZ RPM hooks and
+     * registered {@link DualWieldCompatApi.RpmScaleProvider}s when {@code sync_external_rpm} is enabled.
+     */
+    public static double externalRpmIntervalRatio(LivingEntity shooter, ItemStack stack, Binding binding, Mode mode) {
+        if (binding == null || !binding.control().externalAmmoHooks().syncExternalRpm()) {
+            return 1.0;
+        }
+        FireMode fireMode = FireMode.AUTO;
+        if (stack != null && !stack.isEmpty() && stack.getItem() instanceof IGun gun) {
+            try {
+                FireMode resolved = gun.getFireMode(stack);
+                if (resolved != null) fireMode = resolved;
+            } catch (Throwable ignored) {}
+        }
+        int baseRpm = binding.source().getRoundsPerMinute(fireMode);
+        if (baseRpm <= 0) {
+            baseRpm = binding.source().getRoundsPerMinute();
+        }
+        double rpmMultiplier = 1.0;
+        if (baseRpm > 0 && stack != null && !stack.isEmpty() && stack.getItem() instanceof AbstractGunItem agi) {
+            try {
+                int itemRpm = agi.getRPM(stack);
+                if (itemRpm > 0 && itemRpm != baseRpm) {
+                    rpmMultiplier *= (double) itemRpm / (double) baseRpm;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (baseRpm > 0 && shooter != null) {
+            try {
+                IGunOperator op = IGunOperator.fromLivingEntity(shooter);
+                if (op != null && op.getCacheProperty() != null) {
+                    Integer cachedRpm = op.getCacheProperty().getCache(RpmModifier.ID);
+                    if (cachedRpm != null && cachedRpm > 0 && cachedRpm != baseRpm) {
+                        rpmMultiplier *= (double) cachedRpm / (double) baseRpm;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        double apiMult = DualWieldCompatApi.evaluateRpmMultiplier(shooter, stack, mode);
+        if (Double.isFinite(apiMult) && apiMult > 0.0) {
+            rpmMultiplier *= apiMult;
+        }
+        if (!Double.isFinite(rpmMultiplier) || rpmMultiplier <= 0.0) {
+            return 1.0;
+        }
+        return Math.max(MIN_TIME_SCALE, Math.min(MAX_TIME_SCALE, 1.0 / rpmMultiplier));
+    }
+
+    /**
+     * Returns firing rules with interval scaled for external RPM modifiers when {@code sync_external_rpm}
+     * is enabled; returns the exact {@code binding.rules()} reference when disabled or unchanged.
+     */
+    public static Rules effectiveFiringRules(LivingEntity shooter, ItemStack stack, Binding binding) {
+        Rules base = binding.rules();
+        if (!binding.control().externalAmmoHooks().syncExternalRpm()) {
+            return base;
+        }
+        return withScaledIntervals(shooter, stack, binding, base);
+    }
+
+    /** Returns Rules with both extended-mag capacity scaling and optional external RPM interval scaling. */
+    public static Rules effectiveRules(LivingEntity shooter, ItemStack stack, Binding binding) {
+        Rules capRules = effectiveRules(stack, binding);
+        if (!binding.control().externalAmmoHooks().syncExternalRpm()) {
+            return capRules;
+        }
+        return withScaledIntervals(shooter, stack, binding, capRules);
+    }
+
+    private static Rules withScaledIntervals(LivingEntity shooter, ItemStack stack, Binding binding, Rules base) {
+        ModeSpec smg = base.smg();
+        ModeSpec sg = base.shotgun();
+        long smgInterval = scaleIntervalMs(smg.intervalMs(), externalRpmIntervalRatio(shooter, stack, binding, Mode.SMG));
+        long sgInterval = scaleIntervalMs(sg.intervalMs(), externalRpmIntervalRatio(shooter, stack, binding, Mode.SHOTGUN));
+        if (smgInterval == smg.intervalMs() && sgInterval == sg.intervalMs()) {
+            return base;
+        }
+        ModeSpec smgScaled = new ModeSpec(smg.capacity(), smgInterval, smg.pellets(), smg.ammoCost(),
+                smg.spread(), smg.damageMultiplier(), smg.automatic(), smg.damageAdjust());
+        ModeSpec sgScaled = new ModeSpec(sg.capacity(), sgInterval, sg.pellets(), sg.ammoCost(),
+                sg.spread(), sg.damageMultiplier(), sg.automatic(), sg.damageAdjust());
+        return new Rules(smgScaled, sgScaled, base.reloadCommitMs(), base.reloadDurationMs(), base.allocation());
+    }
+
+    /** Validates that shot rules match frozen binding rules (or interval-only derivation when opted in). */
+    public static boolean isDerivedFiringRules(Rules candidate, Binding binding) {
+        if (candidate == null || binding == null) return false;
+        Rules base = binding.rules();
+        if (candidate == base) return true;
+        if (!binding.control().externalAmmoHooks().syncExternalRpm()) return false;
+        return candidate.reloadCommitMs() == base.reloadCommitMs()
+                && candidate.reloadDurationMs() == base.reloadDurationMs()
+                && candidate.allocation() == base.allocation()
+                && sameNonIntervalSpec(candidate.smg(), base.smg())
+                && sameNonIntervalSpec(candidate.shotgun(), base.shotgun());
+    }
+
+    private static boolean sameNonIntervalSpec(ModeSpec a, ModeSpec b) {
+        return a.capacity() == b.capacity()
+                && a.pellets() == b.pellets()
+                && a.ammoCost() == b.ammoCost()
+                && Float.compare(a.spread(), b.spread()) == 0
+                && Float.compare(a.damageMultiplier(), b.damageMultiplier()) == 0
+                && a.automatic() == b.automatic()
+                && a.damageAdjust().equals(b.damageAdjust());
+    }
+
+    /** Scales reload commit/duration while maintaining {@code 1 <= commit <= duration <= 60000}. */
+    public static NativeDualControl.ReloadTiming scaleReloadTiming(NativeDualControl.ReloadTiming base, double timeScale) {
+        if (!Double.isFinite(timeScale) || timeScale <= 0.0) {
+            return base;
+        }
+        double clamped = Math.max(MIN_TIME_SCALE, Math.min(MAX_TIME_SCALE, timeScale));
+        if (Math.abs(clamped - 1.0) < 1e-6) {
+            return base;
+        }
+        long commit = Math.max(1L, Math.min(60000L, Math.round((double) base.commitMs() * clamped)));
+        long duration = Math.max(commit, Math.min(60000L, Math.round((double) base.durationMs() * clamped)));
+        return new NativeDualControl.ReloadTiming(commit, duration);
+    }
+
+    /** Probes whether a third-party Mixin rescales {@link ReloadState#setCountDown(long)}. */
+    public static double probeReloadCountdownScale() {
+        try {
+            ReloadState probe = new ReloadState();
+            probe.setStateType(ReloadState.StateType.TACTICAL_RELOAD_FEEDING);
+            probe.setCountDown(10000L);
+            long out = probe.getCountDown();
+            if (out > 0L && out != 10000L) {
+                return Math.max(MIN_TIME_SCALE, Math.min(MAX_TIME_SCALE, (double) out / 10000.0));
+            }
+        } catch (Throwable ignored) {}
+        return 1.0;
+    }
+
+    /** Computes combined reload duration scale from external hooks when opted in. */
+    public static double externalReloadTimeScale(LivingEntity shooter, ItemStack stack, Binding binding,
+                                                 Mode mode, Target target, double sessionLuaScale) {
+        if (binding == null) return 1.0;
+        NativeDualControl.ExternalAmmoHooks hooks = binding.control().externalAmmoHooks();
+        boolean syncReload = hooks.syncExternalReloadSpeed();
+        boolean luaApi = hooks.luaAmmoApi();
+        if (!syncReload && !luaApi) return 1.0;
+        double scale = 1.0;
+        if (syncReload) {
+            scale *= probeReloadCountdownScale();
+            scale *= DualWieldCompatApi.evaluateReloadTimeScale(shooter, stack, mode, target);
+        }
+        if ((syncReload || luaApi) && Double.isFinite(sessionLuaScale) && sessionLuaScale > 0.0) {
+            scale *= sessionLuaScale;
+        }
+        if (!Double.isFinite(scale) || scale <= 0.0) return 1.0;
+        return Math.max(MIN_TIME_SCALE, Math.min(MAX_TIME_SCALE, scale));
+    }
+
+    /** Reload timing scaled by optional external reload-speed hooks and extended-mag capacities. */
+    public static Rules effectiveReloadRules(LivingEntity shooter, ItemStack stack, Binding binding,
+                                             String skin, Mode mode, Target target, double sessionLuaScale) {
+        var timing = binding.control().reloadTiming(skin, mode, target);
+        if (timing == null) return null;
+        double scale = externalReloadTimeScale(shooter, stack, binding, mode, target, sessionLuaScale);
+        NativeDualControl.ReloadTiming scaled = scaleReloadTiming(timing, scale);
+        Rules firing = effectiveRules(shooter, stack, binding);
+        return new Rules(firing.smg(), firing.shotgun(), scaled.commitMs(), scaled.durationMs(), firing.allocation());
     }
 
     private ScorpionConfig() {}

@@ -17,12 +17,38 @@ public final class NativeDualControl {
     private static final String ROOT = "tml_dual_control";
     private static final Pattern PROFILE = Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
     private static final Set<String> CONTROL_KEYS = Set.of("schema", "profile", "modes",
-            "damage_model", "short_reserve_allocation", "reload_timings", "state_policy", "single_side_auto_reload");
+            "damage_model", "short_reserve_allocation", "reload_timings", "state_policy", "single_side_auto_reload",
+            "external_ammo_hooks");
+    private static final Set<String> EXTERNAL_HOOK_KEYS = Set.of(
+            "respect_consume_ammo", "sync_external_ammo_delta",
+            "sync_external_rpm", "sync_external_reload_speed", "lua_ammo_api");
     private static final Set<String> MODE_KEYS = Set.of("capacity", "interval_ms", "pellets",
             "ammo_cost", "spread", "damage_multiplier", "automatic", "damage_adjust",
             "airborne_spread_multiplier", "last_volley", "native_client_automatic");
 
     public enum LastVolley { FULL_COST, REMAINING_LIMITED }
+    public enum RefundTarget { PROJECTILE_SIDE, LAST_FIRED, LEFT, RIGHT, LOWEST, BALANCED }
+
+    public record ExternalAmmoHooks(
+            boolean respectConsumeAmmo,
+            boolean syncExternalAmmoDelta,
+            boolean syncExternalRpm,
+            boolean syncExternalReloadSpeed,
+            boolean luaAmmoApi) {
+        public static final ExternalAmmoHooks DISABLED = new ExternalAmmoHooks(false, false, false, false, false);
+
+        public ExternalAmmoHooks(boolean respectConsumeAmmo, boolean syncExternalAmmoDelta, boolean luaAmmoApi) {
+            this(respectConsumeAmmo, syncExternalAmmoDelta, false, false, luaAmmoApi);
+        }
+
+        public boolean allowsExternalConsumeOverride() {
+            return respectConsumeAmmo || luaAmmoApi;
+        }
+
+        public boolean allowsExternalShotDelta() {
+            return respectConsumeAmmo || syncExternalAmmoDelta || luaAmmoApi;
+        }
+    }
 
     public record StatePolicy(boolean adoptUnprofiledV1) {}
 
@@ -55,11 +81,12 @@ public final class NativeDualControl {
     private final ModePolicy smgPolicy;
     private final ModePolicy shotgunPolicy;
     private final Map<ReloadKey, ReloadTiming> reloadTimings;
+    private final ExternalAmmoHooks externalAmmoHooks;
 
     private NativeDualControl(String profile, Rules rules, ModePolicy smgPolicy,
                               ModePolicy shotgunPolicy, StatePolicy statePolicy, boolean singleSideAutoReload,
                               boolean smgNativeClientAutomatic, boolean shotgunNativeClientAutomatic,
-                              Map<ReloadKey, ReloadTiming> timings) {
+                              Map<ReloadKey, ReloadTiming> timings, ExternalAmmoHooks externalAmmoHooks) {
         this.profile = profile;
         this.statePolicy = statePolicy;
         this.singleSideAutoReload = singleSideAutoReload;
@@ -69,6 +96,7 @@ public final class NativeDualControl {
         this.smgPolicy = smgPolicy;
         this.shotgunPolicy = shotgunPolicy;
         this.reloadTimings = Map.copyOf(timings);
+        this.externalAmmoHooks = Objects.requireNonNull(externalAmmoHooks, "externalAmmoHooks");
     }
 
     /** Null/missing root means absent; a present invalid declaration throws IllegalArgumentException.
@@ -113,15 +141,19 @@ public final class NativeDualControl {
         ParsedMode shotgun = mode(required(modes, "SHOTGUN", path + ".modes"), path + ".modes.SHOTGUN");
         Map<ReloadKey, ReloadTiming> timings = timings(required(control, "reload_timings", path),
                 path + ".reload_timings");
+        ExternalAmmoHooks externalAmmoHooks = control.containsKey("external_ammo_hooks")
+                ? externalAmmoHooks(control.get("external_ammo_hooks"), path + ".external_ammo_hooks")
+                : ExternalAmmoHooks.DISABLED;
         return new NativeDualControl(profile, new Rules(smg.spec(), shotgun.spec(), 0, 0, allocation),
                 smg.policy(), shotgun.policy(), statePolicy, singleSideAutoReload,
-                smg.nativeClientAutomatic(), shotgun.nativeClientAutomatic(), timings);
+                smg.nativeClientAutomatic(), shotgun.nativeClientAutomatic(), timings, externalAmmoHooks);
     }
 
     public int schema() { return 1; }
     public String profile() { return profile; }
     public StatePolicy statePolicy() { return statePolicy; }
     public boolean singleSideAutoReload() { return singleSideAutoReload; }
+    public ExternalAmmoHooks externalAmmoHooks() { return externalAmmoHooks; }
     public boolean nativeClientAutomatic(Mode mode) {
         Objects.requireNonNull(mode, "mode");
         return mode == Mode.SMG ? smgNativeClientAutomatic : shotgunNativeClientAutomatic;
@@ -198,6 +230,38 @@ public final class NativeDualControl {
             prev = dist;
         }
         return List.copyOf(out);
+    }
+
+    private static ExternalAmmoHooks externalAmmoHooks(Object raw, String path) {
+        Map<?, ?> values = table(raw, path, EXTERNAL_HOOK_KEYS);
+        boolean respectConsume = optionalBoolean(values, "respect_consume_ammo", path, false);
+        boolean syncDelta = optionalBoolean(values, "sync_external_ammo_delta", path, false);
+        boolean syncRpm = optionalBoolean(values, "sync_external_rpm", path, false);
+        boolean syncReloadSpeed = optionalBoolean(values, "sync_external_reload_speed", path, false);
+        boolean luaApi = optionalBoolean(values, "lua_ammo_api", path, false);
+        return new ExternalAmmoHooks(respectConsume, syncDelta, syncRpm, syncReloadSpeed, luaApi);
+    }
+
+    private static boolean optionalBoolean(Map<?, ?> map, String key, String path, boolean defaultValue) {
+        if (!map.containsKey(key)) return defaultValue;
+        Object value = map.get(key);
+        if (!(value instanceof Boolean flag)) {
+            throw bad(path + "." + key, "require Boolean");
+        }
+        return flag;
+    }
+
+    public static RefundTarget parseRefundTarget(String raw) {
+        if (raw == null) return null;
+        return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "projectile_side", "projectile" -> RefundTarget.PROJECTILE_SIDE;
+            case "last_fired", "last" -> RefundTarget.LAST_FIRED;
+            case "left" -> RefundTarget.LEFT;
+            case "right" -> RefundTarget.RIGHT;
+            case "lowest" -> RefundTarget.LOWEST;
+            case "balanced" -> RefundTarget.BALANCED;
+            default -> null;
+        };
     }
 
     private static Map<ReloadKey, ReloadTiming> timings(Object raw, String path) {

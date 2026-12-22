@@ -40,7 +40,9 @@ public final class ScorpionScope {
         return shoot(session, side, rules, -1, () -> true, action);
     }
     static <T> T shoot(ScorpionServer.Session session, Side side, Rules rules, long due, BooleanSupplier lease, Supplier<T> action) {
-        if (rules != session.binding.rules()) throw new IllegalArgumentException("Shot rules must be the frozen binding rules");
+        if (!ScorpionConfig.isDerivedFiringRules(rules, session.binding)) {
+            throw new IllegalArgumentException("Shot rules must be the frozen binding rules");
+        }
         if (!session.valid() || session.actionDepth != 0) return null;
         Shot shot = new Shot(session, side, rules, due, lease);
         return shot.projection.ammoEligible() ? projected(shot, action) : null;
@@ -110,6 +112,11 @@ public final class ScorpionScope {
         Shot shot = CURRENT.get();
         return shot != null && shot.session.stack == stack && shot.session.owns() ? shot.rules.forMode(shot.mode) : null;
     }
+    public static boolean externalConsumeAllowed(ItemStack stack) {
+        Shot shot = CURRENT.get();
+        return shot != null && shot.session.stack == stack && shot.session.owns()
+                && shot.session.binding.control().externalAmmoHooks().allowsExternalConsumeOverride();
+    }
     public static void nativeFireEvent(boolean cancelled) {
         Shot shot = CURRENT.get(); if (shot != null && !cancelled) shot.fired = true;
     }
@@ -133,14 +140,40 @@ public final class ScorpionScope {
                     // Qualification may already be retired; the exact old state still owns this bounded action.
                     if (!s.owns()) throw new IllegalStateException("Shot accounting ownership lost");
                     int after = total(s);
+                    boolean externalAllowed = s.binding.control().externalAmmoHooks().allowsExternalShotDelta();
                     if (shot.fired && (completed || after < before)) {
-                        if (consume && after != before - 1) throw new IllegalStateException("Native callback did not consume exactly one round");
-                        if (!consume && after != before) throw new IllegalStateException("Non-consuming native callback spent ammunition");
-                        int remaining = consume ? shot.preparedAmmo - shot.projection.ammoCost() : shot.preparedAmmo;
-                        s.state.recordNativeShot(shot.side, remaining, fireTime);
-                        setTotal(shot, remaining);
-                        ScorpionServer.confirmedShot(s, shot.side, shot.inputMask, consume, shot.preparedAmmo, remaining);
-                    } else if (after != before) throw new IllegalStateException("Native ammunition changed without a confirmed shot");
+                        if (externalAllowed) {
+                            int cap = ScorpionConfig.effectiveRules(s.stack, s.binding).forMode(shot.mode).capacity();
+                            int delta = after - before;
+                            int remaining;
+                            boolean spentRound;
+                            if (delta == -1 && consume) {
+                                remaining = Math.max(0, shot.preparedAmmo - shot.projection.ammoCost());
+                                spentRound = true;
+                            } else if (delta < -1 && consume) {
+                                remaining = Math.max(0, shot.preparedAmmo + delta);
+                                spentRound = true;
+                            } else if (delta > 0) {
+                                remaining = Math.min(cap, shot.preparedAmmo + delta);
+                                spentRound = false;
+                            } else {
+                                remaining = shot.preparedAmmo;
+                                spentRound = false;
+                            }
+                            s.state.recordExternalShotOutcome(shot.side, remaining, cap, fireTime);
+                            setTotal(shot, remaining);
+                            ScorpionServer.confirmedShot(s, shot.side, shot.inputMask, spentRound, shot.preparedAmmo, remaining);
+                        } else {
+                            if (consume && after != before - 1) throw new IllegalStateException("Native callback did not consume exactly one round");
+                            if (!consume && after != before) throw new IllegalStateException("Non-consuming native callback spent ammunition");
+                            int remaining = consume ? shot.preparedAmmo - shot.projection.ammoCost() : shot.preparedAmmo;
+                            s.state.recordNativeShot(shot.side, remaining, fireTime);
+                            setTotal(shot, remaining);
+                            ScorpionServer.confirmedShot(s, shot.side, shot.inputMask, consume, shot.preparedAmmo, remaining);
+                        }
+                    } else if (after != before && !externalAllowed) {
+                        throw new IllegalStateException("Native ammunition changed without a confirmed shot");
+                    }
                 }
             });
             return false; // One actual callback only; no native burst retry.

@@ -58,6 +58,9 @@ public final class ScorpionServer {
         Throwable failure;
         String reloadSkin = "base";
         Rules reloadRules;
+        double luaReloadTimeScale = 1.0;
+        long nativeReloadOriginMs = -1L;
+        long appliedExternalReloadShiftMs = 0L;
         Session(ServerPlayer player, ItemStack stack, ScorpionConfig.Binding binding, ScorpionState state) {
             this.player = player; this.stack = stack; this.item = stack.getItem(); this.binding = binding; this.state = state;
             // Reject an unrepresentable airborne configuration before any item grant or native write.
@@ -160,6 +163,8 @@ public final class ScorpionServer {
                 || m.slot() != s.slot || !s.instance.equals(m.instance()) || !s.token.equals(m.token()) || (m.heldMask() & ~3) != 0) return;
         long now = ScorpionClock.nowMillis();
         if (!s.gate.accept(m.sequence(), m.timestamp(), s.data.baseTimestamp, ScorpionClock.toTaczMillis(now))) return;
+        reconcileExternalAmmo(s);
+        if (!s.valid()) return;
         s.requestedHeld = m.heldMask();
         int released = s.held & ~m.heldMask(); s.releaseRequired &= m.heldMask();
         int down = m.heldMask() & ~s.releaseRequired;
@@ -196,16 +201,24 @@ public final class ScorpionServer {
         if (s == null || !actionAllowed(shooter)) return false;
         String skin = skin(stack);
         Target target = requestedReloadTarget(s);
-        Rules timing = ScorpionConfig.effectiveReloadRules(stack, s.binding, skin, s.state.snapshot().mode(), target);
+        Rules timing = ScorpionConfig.effectiveReloadRules(shooter, stack, s.binding, skin, s.state.snapshot().mode(), target, s.luaReloadTimeScale);
         if (target == Target.NONE || timing == null || !s.state.startReload(timing, ScorpionClock.nowMillis(), target)) return false;
         if (s.binding.control().singleSideAutoReload() && target != Target.BOTH) stopReloadSide(s, target);
-        else stopTriggers(s); s.reloadSkin = skin; s.reloadRules = timing; return true;
+        else stopTriggers(s);
+        s.reloadSkin = skin; s.reloadRules = timing;
+        long origin = s.data.reloadTimestamp > 0L ? s.data.reloadTimestamp : com.example.taczmeshloader.compat.TaczClockCompat.nowMillis();
+        s.nativeReloadOriginMs = origin; s.appliedExternalReloadShiftMs = 0L;
+        return true;
     }
     public static boolean canReload(LivingEntity shooter, ItemStack stack) {
         Session s = find(shooter, stack);
         if (s == null || s.state.snapshot().reloading()) return false;
+        if (s.actionDepth == 0) {
+            reconcileExternalAmmo(s);
+            if (!s.valid() || s.state.snapshot().reloading()) return false;
+        }
         Target target = requestedReloadTarget(s);
-        if (target == Target.NONE || ScorpionConfig.effectiveReloadRules(stack, s.binding, skin(stack), s.state.snapshot().mode(), target) == null) return false;
+        if (target == Target.NONE || ScorpionConfig.effectiveReloadRules(shooter, stack, s.binding, skin(stack), s.state.snapshot().mode(), target, s.luaReloadTimeScale) == null) return false;
         if (!enter(s)) return false;
         boolean allowed;
         try {
@@ -216,12 +229,21 @@ public final class ScorpionServer {
     }
     public static ReloadState tickReload(LivingEntity shooter, ItemStack stack) {
         Session s = find(shooter, stack);
-        if (s == null || s.actionDepth != 0 || !enter(s)) return new ReloadState();
+        if (s == null || s.actionDepth != 0) return new ReloadState();
+        reconcileExternalAmmo(s);
+        if (!s.valid() || !enter(s)) return new ReloadState();
         ReloadState result = new ReloadState();
         try {
             ModernKineticGunScriptAPI api = api(s); long now = ScorpionClock.nowMillis();
+            if (s.binding.control().externalAmmoHooks().syncExternalReloadSpeed()
+                    && s.state.snapshot().reloading() && s.nativeReloadOriginMs > 0L) {
+                applyExternalNativeReloadShift(s, api);
+            }
             // Depth covers the *whole* extraction call and State's subsequent accounting.
             s.state.tickReload(now, needed -> api.isReloadingNeedConsumeAmmo() ? api.consumeAmmoFromPlayer(needed) : needed);
+            if (!s.state.snapshot().reloading()) {
+                s.nativeReloadOriginMs = -1L; s.appliedExternalReloadShiftMs = 0L;
+            }
             if (!s.owns() || !ScorpionItems.saveOwned(stack, s.state)) throw new IllegalStateException("Reload save lost ownership");
             Snapshot snapshot = s.state.snapshot();
             if (s.valid() && s.holderOwned() && snapshot.reloading()) {
@@ -257,6 +279,7 @@ public final class ScorpionServer {
         if (!s.owns() || s.actionDepth != 0) return;
         try {
             s.state.cancelReload(); s.cancelRequested = false;
+            s.nativeReloadOriginMs = -1L; s.appliedExternalReloadShiftMs = 0L;
             clearReloadHolder(s);
             if (!ScorpionItems.saveOwned(s.stack, s.state)) throw new IllegalStateException("Cancel save lost ownership");
         } catch (RuntimeException | Error failure) { poison(s, failure); throw failure; }
@@ -285,7 +308,7 @@ public final class ScorpionServer {
         if (s.actionDepth != 0 || !s.valid()) return;
         Snapshot snapshot = s.state.snapshot(); String skin = skin(s.stack);
         Rules effectiveRules = snapshot.reloading() && s.reloadRules != null
-                ? s.reloadRules : ScorpionConfig.effectiveRules(s.stack, s.binding);
+                ? s.reloadRules : ScorpionConfig.effectiveRules(s.player, s.stack, s.binding);
         ScorpionNetwork.sendToTrackingAndSelf(s.player,
                 new ScorpionNetwork.State(s.player.getId(), s.player.getUUID(), s.slot, s.instance, s.token, s.gate.lastSequence(),
                         ScorpionClock.nowMillis(), snapshot, effectiveRules,
@@ -348,6 +371,7 @@ public final class ScorpionServer {
             boolean changed = s.state.clearAmmo();
             clearReloadHolder(s);
             s.reloadRules = null;
+            s.nativeReloadOriginMs = -1L; s.appliedExternalReloadShiftMs = 0L;
             s.pendingAutoReload = 0;
             if (!ScorpionItems.saveOwned(s.stack, s.state)) {
                 poison(s, new IllegalStateException("DropAllAmmo save lost ownership"));
@@ -378,7 +402,7 @@ public final class ScorpionServer {
         if (checkApi.useInventoryAmmo() || (checkApi.isReloadingNeedConsumeAmmo() && !checkApi.hasAmmoToConsume())) return false;
         Target target = side == Side.LEFT ? Target.LEFT : Target.RIGHT;
         String skin = skin(s.stack);
-        Rules timing = ScorpionConfig.effectiveReloadRules(s.stack, s.binding, skin, snap.mode(), target);
+        Rules timing = ScorpionConfig.effectiveReloadRules(s.player, s.stack, s.binding, skin, snap.mode(), target, s.luaReloadTimeScale);
         if (timing == null) return false;
         if (s.state.ammo(side) >= timing.forMode(snap.mode()).capacity()) return false;
         if (NeoForge.EVENT_BUS.post(new GunReloadEvent(s.player, s.stack, LogicalSide.SERVER)).isCanceled()) return false;
@@ -387,6 +411,12 @@ public final class ScorpionServer {
         stopReloadSide(s, target);
         s.reloadSkin = skin;
         s.reloadRules = timing;
+        if (s.nativeReloadOriginMs <= 0L) {
+            long taczNow = com.example.taczmeshloader.compat.TaczClockCompat.nowMillis();
+            if (s.data.reloadTimestamp <= 0L) s.data.reloadTimestamp = taczNow;
+            s.nativeReloadOriginMs = s.data.reloadTimestamp;
+            s.appliedExternalReloadShiftMs = 0L;
+        }
         s.data.reloadStateType = ReloadState.StateType.TACTICAL_RELOAD_FEEDING;
         return true;
     }
@@ -487,6 +517,8 @@ public final class ScorpionServer {
     private static boolean fireDue(Session s, Side side, Rules rules, long due) {
         int bit = 1 << side.ordinal(); long now = ScorpionClock.nowMillis(), epoch = s.triggerEpoch[side.ordinal()];
         if (!s.valid() || s.actionDepth != 0 || (s.held & bit) == 0 || now < due || now - due > ScorpionCadence.MAX_LAG_MS) return false;
+        reconcileExternalAmmo(s);
+        if (!s.valid() || s.actionDepth != 0 || (s.held & bit) == 0) return false;
         var operator = IGunOperator.fromLivingEntity(s.player);
         if (!s.state.canShoot(side, rules, s.binding.policy(s.state.snapshot().mode()), due, operator.consumesAmmoOrNot(), s.player.onGround(), s.binding.control().singleSideAutoReload())) return false;
         long serial = s.state.snapshot().shots(side);
@@ -558,8 +590,12 @@ public final class ScorpionServer {
         }
         long now = ScorpionClock.nowMillis();
         if (now < owner.lastInput || now - owner.lastInput > 1000) stopTriggers(owner);
-        Session current = owner; Rules rules = owner.binding.rules();
+        reconcileExternalAmmo(owner);
+        if (!owner.valid()) return;
+        Session current = owner; Rules rules = ScorpionConfig.effectiveFiringRules(player, owner.stack, owner.binding);
         owner.cadence.tick(player.tickCount, now, rules, owner.state.snapshot(), (side, due) -> fireDue(current, side, rules, due));
+        if (!owner.valid()) return;
+        reconcileExternalAmmo(owner);
         if (!owner.valid()) return;
         tryAutomaticReload(owner);
         if (!owner.valid()) return;
@@ -568,6 +604,178 @@ public final class ScorpionServer {
     @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         Session s = HOLDERS.get(event.getEntity().getUUID()); if (s != null) retire(s);
         if (s == null || !HOLDERS.containsKey(s.player.getUUID())) RETIRED_TICK.remove(event.getEntity().getUUID());
+    }
+    static boolean reconcileExternalAmmo(Session s) {
+        if (s == null || s.actionDepth != 0 || !s.valid()) return false;
+        if (!s.binding.control().externalAmmoHooks().syncExternalAmmoDelta()) return false;
+        int cap = ScorpionConfig.effectiveRules(s.stack, s.binding).forMode(s.state.snapshot().mode()).capacity();
+        ScorpionItems.ReconcileResult res = ScorpionItems.reconcileExternalNativeAmmo(s.stack, s.state, cap);
+        if (!res.sawDelta()) return false;
+        if (!enter(s)) return false;
+        try {
+            if (s.state.ammo(Side.LEFT) > 0) s.pendingAutoReload &= ~1;
+            if (s.state.ammo(Side.RIGHT) > 0) s.pendingAutoReload &= ~2;
+            if (!s.owns() || !ScorpionItems.saveOwned(s.stack, s.state)) {
+                throw new IllegalStateException("External ammo reconcile save lost ownership");
+            }
+        } catch (RuntimeException | Error failure) {
+            poison(s, failure);
+            throw failure;
+        } finally {
+            leave(s);
+        }
+        if (res.applied() != 0) sync(s);
+        return res.applied() != 0;
+    }
+    private static int refundAmmoLocked(Session s, NativeDualControl.RefundTarget target, int amount, Side preferredSide) {
+        if (s == null || s.actionDepth != 0 || amount <= 0 || !enter(s)) return 0;
+        int added = 0;
+        try {
+            int cap = ScorpionConfig.effectiveRules(s.stack, s.binding).forMode(s.state.snapshot().mode()).capacity();
+            added = s.state.refundAmmo(target, amount, cap, preferredSide);
+            if (added > 0 && (!s.owns() || !ScorpionItems.saveOwned(s.stack, s.state))) {
+                throw new IllegalStateException("Refund save lost ownership");
+            }
+        } catch (RuntimeException | Error failure) {
+            poison(s, failure);
+            throw failure;
+        } finally {
+            leave(s);
+        }
+        if (added > 0) sync(s);
+        return added;
+    }
+    private static void applyExternalNativeReloadShift(Session s, ModernKineticGunScriptAPI api) {
+        long apiElapsed;
+        try {
+            apiElapsed = api.getReloadTime();
+        } catch (Throwable ignored) {
+            return;
+        }
+        long rawElapsed = Math.max(0L, com.example.taczmeshloader.compat.TaczClockCompat.nowMillis() - s.nativeReloadOriginMs);
+        long desiredShift = Math.max(-48000L, Math.min(60000L, apiElapsed - rawElapsed));
+        long delta = desiredShift - s.appliedExternalReloadShiftMs;
+        if (Math.abs(delta) >= 15L && s.state.shiftActiveReloadClock(delta)) {
+            s.appliedExternalReloadShiftMs += delta;
+        }
+    }
+    static double externalGetRpmScale(LivingEntity shooter, ItemStack stack) {
+        if (shooter == null || shooter.level().isClientSide() || stack == null || stack.isEmpty()) return 1.0;
+        Session s = find(shooter, stack);
+        if (s == null || !s.binding.control().externalAmmoHooks().syncExternalRpm()) return 1.0;
+        double ratio = ScorpionConfig.externalRpmIntervalRatio(shooter, stack, s.binding, s.state.snapshot().mode());
+        return ratio > 0.0 && Double.isFinite(ratio) ? (1.0 / ratio) : 1.0;
+    }
+    static double externalGetReloadTimeScale(LivingEntity shooter, ItemStack stack) {
+        if (shooter == null || shooter.level().isClientSide() || stack == null || stack.isEmpty()) return 1.0;
+        Session s = find(shooter, stack);
+        if (s == null) return 1.0;
+        return ScorpionConfig.externalReloadTimeScale(shooter, stack, s.binding, s.state.snapshot().mode(), Target.BOTH, s.luaReloadTimeScale);
+    }
+    static boolean externalAdvanceReload(LivingEntity shooter, ItemStack stack, long bonusMs) {
+        if (!(shooter instanceof ServerPlayer player) || stack == null || stack.isEmpty() || bonusMs == 0L) return false;
+        Session s = find(player, stack);
+        if (s == null || s.actionDepth != 0 || !s.binding.control().externalAmmoHooks().syncExternalReloadSpeed()) return false;
+        return shiftReloadLocked(s, bonusMs);
+    }
+    private static boolean shiftReloadLocked(Session s, long bonusMs) {
+        if (s == null || s.actionDepth != 0 || bonusMs == 0L || !s.state.snapshot().reloading() || !enter(s)) return false;
+        boolean changed;
+        try {
+            changed = s.state.shiftActiveReloadClock(bonusMs);
+            if (changed && (!s.owns() || !ScorpionItems.saveOwned(s.stack, s.state))) {
+                throw new IllegalStateException("Reload shift save lost ownership");
+            }
+        } catch (RuntimeException | Error failure) {
+            poison(s, failure);
+            throw failure;
+        } finally {
+            leave(s);
+        }
+        if (changed) sync(s);
+        return changed;
+    }
+    public static boolean luaIsManaged(LivingEntity shooter, ItemStack stack) {
+        return shooter != null && stack != null && !stack.isEmpty() && ScorpionItems.isScorpion(stack);
+    }
+    public static String luaGetMode(LivingEntity shooter, ItemStack stack) {
+        if (shooter == null || stack == null || stack.isEmpty()) return "";
+        if (!shooter.level().isClientSide()) {
+            Session s = find(shooter, stack);
+            if (s != null) return s.state.snapshot().mode().name();
+        }
+        CompoundTag root = TmlItemData.getTag(stack);
+        if (root != null && root.contains("TmlScorpion", Tag.TAG_COMPOUND)) {
+            return root.getCompound("TmlScorpion").getString("Mode");
+        }
+        return "";
+    }
+    public static int luaGetAmmo(LivingEntity shooter, ItemStack stack, String side) {
+        if (shooter == null || shooter.level().isClientSide() || stack == null || stack.isEmpty()) return -1;
+        Session s = find(shooter, stack);
+        if (s == null) return -1;
+        Snapshot snap = s.state.snapshot();
+        String key = side == null ? "total" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (key) {
+            case "left" -> snap.leftAmmo();
+            case "right" -> snap.rightAmmo();
+            case "total", "both" -> snap.leftAmmo() + snap.rightAmmo();
+            default -> -1;
+        };
+    }
+    public static int luaGetCapacity(LivingEntity shooter, ItemStack stack, String side) {
+        if (shooter == null || shooter.level().isClientSide() || stack == null || stack.isEmpty()) return -1;
+        Session s = find(shooter, stack);
+        if (s == null) return -1;
+        int cap = ScorpionConfig.effectiveRules(s.stack, s.binding).forMode(s.state.snapshot().mode()).capacity();
+        String key = side == null ? "left" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (key) {
+            case "left", "right" -> cap;
+            case "total", "both" -> cap * 2;
+            default -> -1;
+        };
+    }
+    public static boolean luaIsReloading(LivingEntity shooter, ItemStack stack, String side) {
+        if (shooter == null || shooter.level().isClientSide() || stack == null || stack.isEmpty()) return false;
+        Session s = find(shooter, stack);
+        if (s == null) return false;
+        Snapshot snap = s.state.snapshot();
+        String key = side == null ? "any" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (key) {
+            case "left" -> snap.sideReloading(Side.LEFT);
+            case "right" -> snap.sideReloading(Side.RIGHT);
+            case "both" -> snap.sideReloading(Side.LEFT) && snap.sideReloading(Side.RIGHT);
+            default -> snap.reloading();
+        };
+    }
+    public static int luaRefundAmmo(LivingEntity shooter, ItemStack stack, String target, int amount) {
+        if (!(shooter instanceof ServerPlayer player) || stack == null || stack.isEmpty() || amount <= 0) return 0;
+        Session s = find(player, stack);
+        if (s == null || s.actionDepth != 0) return 0;
+        if (!s.binding.control().externalAmmoHooks().luaAmmoApi()) return 0;
+        NativeDualControl.RefundTarget parsed = NativeDualControl.parseRefundTarget(target);
+        if (parsed == null) return 0;
+        return refundAmmoLocked(s, parsed, amount, null);
+    }
+    public static double luaGetRpmScale(LivingEntity shooter, ItemStack stack) {
+        return externalGetRpmScale(shooter, stack);
+    }
+    public static double luaGetReloadTimeScale(LivingEntity shooter, ItemStack stack) {
+        return externalGetReloadTimeScale(shooter, stack);
+    }
+    public static boolean luaSetReloadTimeScale(LivingEntity shooter, ItemStack stack, double scale) {
+        if (!(shooter instanceof ServerPlayer player) || stack == null || stack.isEmpty()) return false;
+        if (!Double.isFinite(scale) || scale <= 0.0) return false;
+        Session s = find(player, stack);
+        if (s == null || !s.binding.control().externalAmmoHooks().luaAmmoApi()) return false;
+        s.luaReloadTimeScale = Math.max(ScorpionConfig.MIN_TIME_SCALE, Math.min(ScorpionConfig.MAX_TIME_SCALE, scale));
+        return true;
+    }
+    public static boolean luaAdvanceReload(LivingEntity shooter, ItemStack stack, long bonusMs) {
+        if (!(shooter instanceof ServerPlayer player) || stack == null || stack.isEmpty() || bonusMs == 0L) return false;
+        Session s = find(player, stack);
+        if (s == null || s.actionDepth != 0 || !s.binding.control().externalAmmoHooks().luaAmmoApi()) return false;
+        return shiftReloadLocked(s, bonusMs);
     }
     @SubscribeEvent public static void stopping(ServerStoppingEvent event) { drainRetirements(); }
     private static void drainRetirements() {
