@@ -235,6 +235,115 @@ public final class ScorpionState {
         revision++;
     }
 
+    /** Opt-in external-ammo shot outcome; clamps within [0, maxCapacity] without bypassing ownership. */
+    public void recordExternalShotOutcome(Side side, int nativeRemaining, int maxCapacity, long now) {
+        if (maxCapacity < 0 || nativeRemaining < 0 || nativeRemaining > maxCapacity) {
+            throw new IllegalArgumentException("External shot outcome outside capacity bounds");
+        }
+        if (side == Side.LEFT) { leftAmmo = nativeRemaining; leftShotAt = now; leftShots++; }
+        else { rightAmmo = nativeRemaining; rightShotAt = now; rightShots++; }
+        revision++;
+    }
+
+    /**
+     * Controlled ammo refund guarded against concurrent reload commits and over-capacity writes.
+     * Returns the exact number of rounds actually added to the authoritative ledger.
+     */
+    public int refundAmmo(NativeDualControl.RefundTarget target, int amount, int maxCapacity, Side preferredSide) {
+        java.util.Objects.requireNonNull(target, "target");
+        if (extractionFailed || extracting || amount <= 0 || maxCapacity <= 0 || isSyncBothActive()) return 0;
+        boolean leftEligible = !leftRelActive && leftAmmo < maxCapacity;
+        boolean rightEligible = !rightRelActive && rightAmmo < maxCapacity;
+        if (!leftEligible && !rightEligible) return 0;
+        int added = 0;
+        switch (target) {
+            case LEFT -> {
+                if (leftEligible) {
+                    added = Math.min(amount, maxCapacity - leftAmmo);
+                    leftAmmo += added;
+                }
+            }
+            case RIGHT -> {
+                if (rightEligible) {
+                    added = Math.min(amount, maxCapacity - rightAmmo);
+                    rightAmmo += added;
+                }
+            }
+            case PROJECTILE_SIDE, LAST_FIRED -> {
+                Side chosen = target == NativeDualControl.RefundTarget.PROJECTILE_SIDE && preferredSide != null
+                        ? preferredSide
+                        : (rightShotAt > leftShotAt ? Side.RIGHT : Side.LEFT);
+                if (chosen == Side.LEFT && leftEligible) {
+                    added = Math.min(amount, maxCapacity - leftAmmo);
+                    leftAmmo += added;
+                } else if (chosen == Side.RIGHT && rightEligible) {
+                    added = Math.min(amount, maxCapacity - rightAmmo);
+                    rightAmmo += added;
+                }
+            }
+            case LOWEST -> {
+                Side chosen;
+                if (leftEligible && rightEligible) {
+                    chosen = leftAmmo <= rightAmmo ? Side.LEFT : Side.RIGHT;
+                } else {
+                    chosen = leftEligible ? Side.LEFT : Side.RIGHT;
+                }
+                if (chosen == Side.LEFT) {
+                    added = Math.min(amount, maxCapacity - leftAmmo);
+                    leftAmmo += added;
+                } else {
+                    added = Math.min(amount, maxCapacity - rightAmmo);
+                    rightAmmo += added;
+                }
+            }
+            case BALANCED -> {
+                int remaining = amount;
+                while (remaining > 0) {
+                    boolean canL = !leftRelActive && leftAmmo < maxCapacity;
+                    boolean canR = !rightRelActive && rightAmmo < maxCapacity;
+                    if (!canL && !canR) break;
+                    if (canL && (!canR || leftAmmo <= rightAmmo)) {
+                        leftAmmo++;
+                    } else {
+                        rightAmmo++;
+                    }
+                    added++;
+                    remaining--;
+                }
+            }
+        }
+        if (added > 0) revision++;
+        return added;
+    }
+
+    /**
+     * Reconciles a signed external native magazine delta into eligible non-reloading sides.
+     * Positive deltas fill lowest-first up to maxCapacity; negative deltas drain highest-first down to 0.
+     * Returns the exact signed delta applied to the authoritative ledger.
+     */
+    public int applyExternalDelta(int delta, int maxCapacity) {
+        if (delta == 0 || extractionFailed || extracting || maxCapacity <= 0 || isSyncBothActive()) return 0;
+        if (delta > 0) {
+            return refundAmmo(NativeDualControl.RefundTarget.BALANCED, delta, maxCapacity, null);
+        }
+        int remaining = delta == Integer.MIN_VALUE ? Integer.MAX_VALUE : -delta;
+        int removed = 0;
+        while (remaining > 0) {
+            boolean canL = !leftRelActive && leftAmmo > 0;
+            boolean canR = !rightRelActive && rightAmmo > 0;
+            if (!canL && !canR) break;
+            if (canR && (!canL || rightAmmo >= leftAmmo)) {
+                rightAmmo--;
+            } else {
+                leftAmmo--;
+            }
+            removed++;
+            remaining--;
+        }
+        if (removed > 0) revision++;
+        return -removed;
+    }
+
     public int ammo(Side side) { return side == Side.LEFT ? leftAmmo : rightAmmo; }
     public Target reloadTarget(Rules rules) {
         int capacity = rules.forMode(mode).capacity();
@@ -379,6 +488,60 @@ public final class ScorpionState {
             revision++;
         }
         return changed;
+    }
+
+    /**
+     * Shifts active reload commit/end deadlines without modifying {@code startedAt}, so client
+     * reload audio tracks keyed on {@code startedAt} stay continuous without restarting.
+     * Positive {@code deltaMs} accelerates (pulls deadlines earlier); negative {@code deltaMs}
+     * decelerates (pushes deadlines later).
+     */
+    public boolean shiftActiveReloadClock(long deltaMs) {
+        if (deltaMs == 0L || extractionFailed || extracting || reloadTarget == Target.NONE) return false;
+        long clamped = Math.max(-60000L, Math.min(60000L, deltaMs));
+        if (isSyncBothActive()) {
+            long[] shifted = shiftTrack(reloadStartedAt, reloadCommitAt, reloadEndsAt, committed, clamped);
+            if (shifted[0] == reloadCommitAt && shifted[1] == reloadEndsAt) return false;
+            reloadCommitAt = shifted[0];
+            reloadEndsAt = shifted[1];
+            revision++;
+            return true;
+        }
+        boolean changed = false;
+        if (leftRelActive) {
+            long[] shifted = shiftTrack(leftRelStart, leftRelCommit, leftRelEnd, leftRelCommitted, clamped);
+            if (shifted[0] != leftRelCommit || shifted[1] != leftRelEnd) {
+                leftRelCommit = shifted[0];
+                leftRelEnd = shifted[1];
+                changed = true;
+            }
+        }
+        if (rightRelActive) {
+            long[] shifted = shiftTrack(rightRelStart, rightRelCommit, rightRelEnd, rightRelCommitted, clamped);
+            if (shifted[0] != rightRelCommit || shifted[1] != rightRelEnd) {
+                rightRelCommit = shifted[0];
+                rightRelEnd = shifted[1];
+                changed = true;
+            }
+        }
+        if (changed) {
+            syncAggregateReloadFields();
+            revision++;
+        }
+        return changed;
+    }
+
+    private static long[] shiftTrack(long start, long commit, long end, boolean isCommitted, long delta) {
+        if (delta > 0L) {
+            long newEnd = Math.max(start + 1L, end - delta);
+            long newCommit = isCommitted ? Math.min(commit, newEnd) : Math.max(start + 1L, Math.min(newEnd, commit - delta));
+            return new long[]{newCommit, newEnd};
+        }
+        long add = -delta;
+        long maxEnd = start + 60000L;
+        long newEnd = Math.min(maxEnd, end + add);
+        long newCommit = isCommitted ? commit : Math.min(newEnd, commit + add);
+        return new long[]{newCommit, newEnd};
     }
 
     public void cancelReload() {

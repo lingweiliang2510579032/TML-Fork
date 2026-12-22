@@ -15,8 +15,39 @@ import static com.example.taczmeshloader.scorpion.ScorpionState.*;
 /** Standard server-thread TaCZ NBT only. Observation never grants ammunition write permission. */
 public final class ScorpionItems {
     private static final String KEY = "TmlScorpion";
-    private record SaveIdentity(ItemStack stack, Item item, ResourceLocation gunId,
-                                UUID instance, String profile, UUID lease, ScorpionState state) {}
+    private static final class SaveIdentity {
+        final ItemStack stack;
+        final Item item;
+        final ResourceLocation gunId;
+        final UUID instance;
+        final String profile;
+        final UUID lease;
+        final ScorpionState state;
+        int lastMirroredTotal = -1;
+
+        SaveIdentity(ItemStack stack, Item item, ResourceLocation gunId,
+                     UUID instance, String profile, UUID lease, ScorpionState state) {
+            this.stack = stack;
+            this.item = item;
+            this.gunId = gunId;
+            this.instance = instance;
+            this.profile = profile;
+            this.lease = lease;
+            this.state = state;
+        }
+
+        ItemStack stack() { return stack; }
+        Item item() { return item; }
+        ResourceLocation gunId() { return gunId; }
+        UUID instance() { return instance; }
+        String profile() { return profile; }
+        UUID lease() { return lease; }
+        ScorpionState state() { return state; }
+    }
+
+    record ReconcileResult(boolean sawDelta, int applied) {
+        static final ReconcileResult NONE = new ReconcileResult(false, 0);
+    }
     private static final Map<ScorpionState, SaveIdentity> BY_STATE = new IdentityHashMap<>();
     private static final Map<ItemStack, SaveIdentity> BY_STACK = new IdentityHashMap<>();
     // Also retains failed handoffs: an uncertain write must never reopen native fire or acquisition.
@@ -193,6 +224,26 @@ public final class ScorpionItems {
         gun.setCurrentAmmoCount(owner.stack(), total - (chamber ? 1 : 0));
         if (!owns(owner.stack(), owner.state())) throw bad("Native chamber ownership lost");
         gun.setBulletInBarrel(owner.stack(), chamber);
+        owner.lastMirroredTotal = total;
+    }
+    /**
+     * Reads server-side native magazine writes performed between shots (e.g., enchantments,
+     * potions, attachments) and applies the signed delta safely within [0, maxCapacity].
+     */
+    static ReconcileResult reconcileExternalNativeAmmo(ItemStack stack, ScorpionState state, int maxCapacity) {
+        SaveIdentity owner = BY_STATE.get(state);
+        if (owner == null || !owns(stack, state) || owner.lastMirroredTotal < 0) return ReconcileResult.NONE;
+        int current;
+        try {
+            current = nativeTotal(stack);
+        } catch (IllegalArgumentException ignored) {
+            return ReconcileResult.NONE;
+        }
+        int delta = current - owner.lastMirroredTotal;
+        if (delta == 0) return ReconcileResult.NONE;
+        int applied = state.applyExternalDelta(delta, maxCapacity);
+        owner.lastMirroredTotal = current;
+        return new ReconcileResult(true, applied);
     }
     public static void save(ItemStack stack, ScorpionState state) { saveOwned(stack, state); }
     static boolean saveOwned(ItemStack stack, ScorpionState state) {

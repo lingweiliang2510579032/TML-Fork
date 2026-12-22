@@ -1,8 +1,11 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.1`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.2`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
-## 主要修改内容（截至 2026-12-20）
+## 主要修改内容（截至 2026-12-22）
+
+- **1.0.2 新增与完善**：
+  - **双持第三方兼容扩展接口（默认全关，零玩法改动）**：`NativeDualControl` 的 `external_ammo_hooks` 新增 `respect_consume_ammo`、`sync_external_ammo_delta`、`sync_external_rpm`、`sync_external_reload_speed`、`lua_ammo_api`（默认均 `false`）；`ScorpionItems` / `ScorpionState` / `ScorpionServer` / `ScorpionScope` 支持原生弹量增减差值同步（`applyExternalDelta`）与免耗弹放行；`ScorpionConfig` / `ScorpionGunDataMixin` 支持按比例同步外部射速修改（联合读取 `AbstractGunItem.getRPM`、`RpmModifier.ID` 与注册 Provider，绕过 `1200 RPM` 钳制）；`ScorpionState` / `ScorpionServer` 支持同步双换弹与左右独立交错换弹的起换时长缩放与运行期时间轴推进（`shiftActiveReloadClock`，不改动 `startedAt` 以保持音轨连贯）；新增零反射公共扩展接口 `DualWieldCompatApi` 与 `DualWieldLuaApi` 扩展方法。
 
 - **1.0.1 新增与完善**：
   - **原生双持错峰独立换弹与扩容弹匣/弹药配件适配**：`ScorpionState` / `NativeControlPackets`（协议升级至 `v7`）/ `ScorpionEventTimes` / `ScorpionClientView` / `ScorpionClient` / `ScorpionServer` / `NativeGunModel` / `NativeFirstPersonHands` / `ScorpionNativeAudio` 支持单侧打空即时起换与双侧错峰独立换弹（三轨独立换弹音频、独立手臂换弹叠加、HUD「双侧独立换弹」状态）；`ScorpionConfig` 新增 `scaleCapacity` / `effectiveRules` / `effectiveReloadRules` 按 TaCZ 扩容弹匣等比缩放双侧弹容量，`ScorpionAmmoMixin` 拦截 `dropAllAmmo` 同步清零双侧弹药防刷弹，`ScorpionScriptMixin` 保留弹药配件对 `damageAdjust` 的伤害倍率。

@@ -22,7 +22,7 @@ public abstract class ScorpionGunDataMixin {
             ScorpionState.Mode selected;
             try { selected = ScorpionState.Mode.valueOf(savedMode); }
             catch (IllegalArgumentException invalid) { return; }
-            spec = binding.rules().forMode(selected);
+            spec = ScorpionConfig.effectiveFiringRules(shooter, stack, binding).forMode(selected);
         }
         cir.setReturnValue(spec.intervalMs());
     }

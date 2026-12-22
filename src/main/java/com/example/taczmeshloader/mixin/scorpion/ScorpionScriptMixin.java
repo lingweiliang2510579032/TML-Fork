@@ -1,6 +1,8 @@
 package com.example.taczmeshloader.mixin.scorpion;
+import com.example.taczmeshloader.scorpion.DualWieldLuaApi;
 import com.example.taczmeshloader.scorpion.ScorpionScope;
 import com.example.taczmeshloader.scorpion.ScorpionItems;
+import com.example.taczmeshloader.scorpion.ScorpionServer;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.entity.EntityKineticBullet;
@@ -16,7 +18,57 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.LinkedList;
 import java.util.function.BooleanSupplier;
 @Mixin(value = ModernKineticGunScriptAPI.class, priority = 900, remap = false)
-public abstract class ScorpionScriptMixin {
+public abstract class ScorpionScriptMixin implements DualWieldLuaApi {
+    @Override
+    public boolean tmlIsDualManaged() {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaIsManaged(api.getShooter(), api.getItemStack());
+    }
+    @Override
+    public String tmlGetDualMode() {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaGetMode(api.getShooter(), api.getItemStack());
+    }
+    @Override
+    public int tmlGetDualAmmo(String side) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaGetAmmo(api.getShooter(), api.getItemStack(), side);
+    }
+    @Override
+    public int tmlGetDualCapacity(String side) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaGetCapacity(api.getShooter(), api.getItemStack(), side);
+    }
+    @Override
+    public boolean tmlIsDualReloading(String side) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaIsReloading(api.getShooter(), api.getItemStack(), side);
+    }
+    @Override
+    public int tmlRefundDualAmmo(String target, int amount) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaRefundAmmo(api.getShooter(), api.getItemStack(), target, amount);
+    }
+    @Override
+    public double tmlGetDualRpmScale() {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaGetRpmScale(api.getShooter(), api.getItemStack());
+    }
+    @Override
+    public double tmlGetDualReloadTimeScale() {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaGetReloadTimeScale(api.getShooter(), api.getItemStack());
+    }
+    @Override
+    public boolean tmlSetDualReloadTimeScale(double scale) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaSetReloadTimeScale(api.getShooter(), api.getItemStack(), scale);
+    }
+    @Override
+    public boolean tmlAdvanceDualReload(long bonusMs) {
+        var api = (ModernKineticGunScriptAPI) (Object) this;
+        return ScorpionServer.luaAdvanceReload(api.getShooter(), api.getItemStack(), bonusMs);
+    }
     @Inject(method = "shootOnce", at = @At("HEAD"), cancellable = true)
     private void tml$damage(boolean consume, CallbackInfo ci) {
         var api = (ModernKineticGunScriptAPI) (Object) this;
@@ -27,7 +79,9 @@ public abstract class ScorpionScriptMixin {
     @ModifyVariable(method = "shootOnce", at = @At("HEAD"), argsOnly = true)
     private boolean tml$nativeConsumption(boolean original) {
         var api = (ModernKineticGunScriptAPI) (Object) this;
-        return ScorpionScope.spec(api.getItemStack()) == null ? original : IGunOperator.fromLivingEntity(api.getShooter()).consumesAmmoOrNot();
+        if (ScorpionScope.spec(api.getItemStack()) == null) return original;
+        boolean nativeConsume = IGunOperator.fromLivingEntity(api.getShooter()).consumesAmmoOrNot();
+        return ScorpionScope.externalConsumeAllowed(api.getItemStack()) ? (original && nativeConsume) : nativeConsume;
     }
     @ModifyArg(
             method = "shootOnce",

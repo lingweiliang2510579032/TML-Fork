@@ -1,6 +1,6 @@
 # TML-Fork
 
-面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.1`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.2`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
 > **Minecraft 1.21.1 NeoForge 版本**请切换至 [`1.21.1`](../../tree/1.21.1) 分支。
 >
@@ -21,7 +21,7 @@
 - **数据驱动特效系统**：支持公告板粒子、光束、运动拖尾与 3D 网格粒子，内置生命周期曲线、序列帧、阻力/吸引子、皮肤与 NBT 过滤及按需 HDR 泛光后处理。
 - **外观改装、3D 挂件与拼豆兼容**：武器多皮肤（含瞄具联动换皮、逐皮肤机瞄视角骨覆盖与第一人称骨骼偏移）、全武器物理摆动挂饰与可动玩偶（自动按骨骼层级追踪枪身动画骨骼防悬空、双面半透明挂件渲染、游戏内实时 3D 挂件编辑器、战术风格图鉴筛选及生存模式背包筛选）、**Brainlayers 拼豆作品（`brainlayers:bead_artwork`）软兼容挂件渲染**（面剔除 3D 挤出网格、金属挂环居中、2-DOF 阻尼摆锤物理与光影兼容）、3D 终结击杀特效（KillFX）与 HUD 击杀图标（KillIcon）。
 - **兼容性与稳定性增强**：**GeckoLib 4 资源重载过滤器**（按包来源过滤 `tacz_resources` / `gunpack.meta.json` 内的 Bedrock 网格与动画文件，避免 GeckoLib 解析冲突）、**TaCZ Addon 兼容**（`liberateAttachment` 等配件改装增强下的配件拆解防刷保护）、通用改装视角回退（`getRefitAttachmentViewPath` 缺失配件视角锚点时自动回退至 `AttachmentType.NONE`）、上游冲突早期检测及可选 Mixin 门控。
-- **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制（支持左右错峰独立换弹 `v7` 协议、三轨换弹音频、TaCZ 扩容弹匣双侧容量比例换算、`dropAllAmmo` 卸弹同步清零与弹药配件伤害倍率保留）、第一人称 FOV 调节、数据驱动近战双形态按键切换（`tml_mode_switch`）与近战充能/范围技能（含墙面与地面空间撕裂 `void_rift` / 斩痕裂隙 `cleave_crater` 着地特效、`ground_impact_style` 刀痕样式与不透明深度发光 `glow.opaque`），以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
+- **进阶玩法支持**：数据驱动蓄力多弹种武器引擎（含元素区域效果与带耐久上限的 3D 可回收弹药）、腰射连发与切枪拉栓上膛参数、双持原生骨架动画控制（支持左右错峰独立换弹 `v7` 协议、三轨换弹音频、TaCZ 扩容弹匣双侧容量比例换算、`dropAllAmmo` 卸弹同步清零与弹药配件伤害倍率保留，并提供默认关闭的 `external_ammo_hooks` 兼容开关、零反射 `DualWieldCompatApi` 与 `DualWieldLuaApi` 扩展接口）、第一人称 FOV 调节、数据驱动近战双形态按键切换（`tml_mode_switch`）与近战充能/范围技能（含墙面与地面空间撕裂 `void_rift` / 斩痕裂隙 `cleave_crater` 着地特效、`ground_impact_style` 刀痕样式与不透明深度发光 `glow.opaque`），以及游戏内模组配置界面（`Mod -> TML-Fork -> 配置`）。
 
 ## 配套枪包制作与优化脚本
 
