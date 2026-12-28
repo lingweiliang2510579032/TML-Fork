@@ -1,0 +1,70 @@
+# 修改声明（MC 1.21.1 NeoForge 分支）
+
+本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.4`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
+
+## 主要修改内容
+
+### `1.0.4`（2026-12-28）
+
+- **同步非实验性渲染/玩法扩展并完善公开配置参考**：
+  - 同步 `.tmesh` 磁盘预烘焙缓存（`PolyMeshDiskCache`）、粒子网格 VBO 缓存（`FxMeshVboCache`）、权重蒙皮网格（`WeightedPolyMesh` / `WeightedSkin`）、原版手持物品阴影 GPU 路由（`NativeVanillaHeldItemShadowMixin`）与 Iris 扩展顶点格式法线修正（`PolyMesh` / `OculusStateGuard`）；
+  - 同步 `FxPreHandDepth` / `FxHeldDepth` / `FxSceneCapture` / `BloomPostProcessor` 渲染管线稳定性修复（含防误清主 FBO `GL_DRAW_BUFFER0`）；
+  - 同步独立外挂皮肤扩展包（`TmlSkinAddonRegistry`）、近战换模/主动技能/冲刺按键与吸血系统（`MeleeModeRegistry` / `MeleeSkillRegistry` / `LrMeleeRushKey` / `MeleeLifestealRegistry` / `LrMelee*Mixin`）、第一人称手部视野过渡（`FirstPersonFovClient`）以及武器扩展物理（`gunext/` 含 `GunExtBouncePhysics` / `GunExtHomingPhysics` 与 `GunExt*Mixin`）；
+  - 更新 `build.gradle.kts`、`META-INF/neoforge.mods.toml`（版本升至 `1.0.4` 并规范署名）、中英文语言键（近战主动技能/冲刺就绪），精简重构公开配置参考（[docs/GUNPACK_GUIDE.md](docs/GUNPACK_GUIDE.md)）与特效与材质配置参考（[docs/FX_GUIDE.md](docs/FX_GUIDE.md)）；
+  - 公开分支维持纯净发布策略，不含任何测试脚手架或实验性纹理压缩类。
+
+### `1.0.3`（2026-12-24）
+
+- **跨形态皮肤共用、投掷物击杀图标与充能扩容同步**：
+  - 投掷物支持改装击杀图标槽位（`KillIconCardItem` / `KillIconServerHandler` / `ManageWeaponKillIconPayload`）；
+  - 沿 `tml_mode_switch` 配对支持跨形态皮肤卡共用与创意模式标签页去重；
+  - `tml_auto_recharge` 充能武器装配通用扩容弹匣后自动同步上限与 HUD 充能格数。
+
+### `1.0.2`（2026-12-22）
+
+- **双持第三方兼容扩展接口（默认全关，零玩法改动）**：
+  - `NativeDualControl`：`external_ammo_hooks` 新增 5 个默认 `false` 的可选开关：`respect_consume_ammo`、`sync_external_ammo_delta`、`sync_external_rpm`、`sync_external_reload_speed`、`lua_ammo_api`。
+  - `ScorpionItems` / `ScorpionState` / `ScorpionServer` / `ScorpionScope`：支持非投影窗口的原生弹量增减差值同步（`applyExternalDelta`）与免耗弹放行，严格钳制单侧弹容并避让换弹侧。
+  - `ScorpionConfig` / `ScorpionGunDataMixin`：支持按比例同步外部射速修改（联合读取 `AbstractGunItem.getRPM`、`RpmModifier.ID` 与注册 Provider，绕过 `1200 RPM` 钳制，仅允许派生 `interval_ms`）。
+  - `ScorpionState` / `ScorpionServer`：支持同步双换弹与左右独立交错换弹的起换时长缩放与运行期时间轴推进（`shiftActiveReloadClock`，不改动 `startedAt` 以保持客户端音轨连贯）。
+  - `DualWieldCompatApi`（新增）与 `DualWieldLuaApi` / `ScorpionScriptMixin`：提供零反射 Java Provider 注册与受控 Lua 扩展方法（`tmlIsDualManaged`、`tmlGetDualMode`、`tmlGetDualAmmo`、`tmlGetDualCapacity`、`tmlIsDualReloading`、`tmlRefundDualAmmo`、`tmlGetDualRpmScale`、`tmlGetDualReloadTimeScale`、`tmlSetDualReloadTimeScale`、`tmlAdvanceDualReload`）。
+- **构建与元数据更新**：
+  - 更新 `build.gradle.kts` 与 `META-INF/neoforge.mods.toml` 版本至 `1.0.2`。
+
+### `1.0.1`（2026-12-20）
+
+- **原生双持武器错峰独立换弹与扩容弹匣/弹药配件适配**：
+  - `ScorpionState` / `NativeControlPackets`（协议升级至 `v7`）/ `ScorpionEventTimes` / `ScorpionClientView` / `ScorpionClient`：新增左右侧独立换弹时间轴（`splitReload`、`leftReload*`、`rightReload*`），支持单侧打空换弹期间另一侧继续射击并独立触发二次换弹，HUD 同步显示「双侧独立换弹」状态。
+  - `ScorpionServer` / `ScorpionConfig` / `ScorpionAmmoMixin` / `ScorpionScriptMixin`：
+    - 支持通过 `AttachmentDataUtils.getAmmoCountWithAttachment` 按 TaCZ 扩容弹匣比例动态换算双侧弹容量（`scaleCapacity` / `effectiveRules` / `effectiveReloadRules`）；
+    - 拦截 `AbstractGunItem#dropAllAmmo` 并在 NeoForge 1.21.1 上通过 `TmlItemData.updateTag` 同步清零双侧弹药，避免改装卸弹后残留虚空子弹；
+    - 保留弹药配件对距衰伤害表（`damageAdjust`）的等比倍率缩放；
+    - 适配 NeoForge `NeoForge.EVENT_BUS.post(new GunReloadEvent(..., LogicalSide.SERVER)).isCanceled()` 取消语义，归零托管换弹的射击冷却门控以消除换弹延迟。
+  - `NativeGunModel` / `NativeFirstPersonHands` / `ScorpionNativeAudio`：新增 `overlaySplitReload` 左右侧双轨换弹动画叠加、`ReloadTrack` 三轨独立音频路由（`syncReload` / `leftReload` / `rightReload`）以及左右手独立换弹姿态参数。
+- **改装界面视角回退保护**：
+  - `TaczPolyMeshGunModel` 覆写 `getRefitAttachmentViewPath(AttachmentType)`，当武器未定义特定配件视角锚点时自动回退至 `AttachmentType.NONE`，修复第三方模组（如 TaCZ Addon 开启 `liberateAttachment`）打开配件改装时的视角异常。
+- **构建与元数据更新**：
+  - 更新 `build.gradle.kts` 产物名为 `TML-Fork-neoforge-1.21.1-1.0.1.jar`，更新 `META-INF/neoforge.mods.toml` 版本号与功能描述。
+
+### `1.0.0`（2026-12-17 – 2026-12-18）
+
+- **全量 1.21.1 功能对齐（与 `1.20.1` Forge 版同步）**：
+  - 完整移植原生骨骼双持武器渲染、第一/第三人称手臂姿态、控制协议、音频事件与粒子特效管线（`nzmrender` / `nzmfx` / `scorpion`），修复第一人称模型视口矩阵、手臂跟随与开火位移异常。
+  - 完整移植击杀终结特效（KillFX）与击杀图标（KillIcon）系统，修复 1.21.1 世界渲染相机矩阵双重旋转（`KillFxWorldRenderer`）、改装栏位递归栈溢出（`GunKillFxSlot`）及 `canChangeDimensions` 维度检查（`KillFxServerHandler`）。
+  - 完整移植自定义武器表面材质着色器（Surface / Dissolve / Starflow）、准镜切镜循环（AimCycle）、近战刀痕（KnifeMarks）与透明材质深度渲染修复。
+  - 适配 LRTactical `0.4.4` 与 `1.2.1.1` 双版本刀模 Mixin 字段与构造差异。
+- **挂件与玩偶系统移植（适配 NeoForge 1.21.1 + 官方 TaCZ 1.2.0）**：
+  - 新增 `TmlItemData`（`DataComponents.CUSTOM_DATA` 桥接）、`WeaponIdHelper`、`ModItems`（`weapon_charm` 物品与创造栏页签）、`CharmDefinition`、`CharmCatalog`、`CharmSocketConfig`、`CharmTransform`、`CharmLogic`、`CharmPresetStore`、`CharmUiStyle`。
+  - 新增 NeoForge `CustomPacketPayload` 同步包 `ManageGunCharmPayload` 与 `UpdateGunCharmTransformPayload`。
+  - 新增客户端界面与渲染：`WeaponCharmItem`（`RegisterClientExtensionsEvent` 自定义图标渲染与异步解码）、`GunCharmSlot`、`CharmRefitScreenHook`、`CharmPickerScreen`、`CharmEditorSession`、`CharmEditorScreen`、`CharmRenderer`（含 `IrisCompat` 与 `MeshyBuffers` 适配）及中英文语言文件。
+  - 接线 `IPolyMeshBone`、`PolyMeshModel`（新增 `SocketPoseProvider`、`beginFrame()`、`computeBonePose` 与 `renderAllPolyMeshesConsumer`）、`TaczPolyMeshGunModel`（常规与 AR 路径）、`BedrockGunModelCharmMixin`、`CharmEditorCameraMixin` 与 `TacZMeshLoaderMod`。
+- **Brainlayers 拼豆模组软兼容**：
+  - 新增 `BrainlayersCharmCompat`（零编译期依赖，反射读取调色板并带 16 色回退表）与 `BrainlayersBeadClient`（面剔除 3D 挤出网格、金属挂环顶行自适应居中对齐、`entityCutoutNoCull` 光影兼容渲染）。
+- **GeckoLib 4 资源重载兼容与 Mixin 门控**：
+  - 新增 `GeckoLibResourceFilter`（含 `FilteringResourceManager` 包装器，支持 `listResources` 与 `listResourceStacks`）、`GeckoLibCacheMixin`（在 `loadResources` 入口包装 `ResourceManager`，兼容 GeckoLib 4.9.x 全系）与 `TmlMixinConfigPlugin`（核心 TaCZ Mixin 默认放行，可选/版本特定 Mixin 通过 `LoadingModList` 与字节码探测安全门控）。
+- **跨版本枪包运行与转换器兼容**：
+  - 新增 `DrawProfileCompat` 与 `DrawContextMixin`：在 `GunAnimationStateContext` 补齐 `getDrawAnimation()` / `getDrawDurationSeconds()`，避免状态机 Lua 脚本 `attempt to call a nil value` 崩溃。
+  - 新增 `TmlCompatCardItem` 并在 `ModItems` 注册 `skin_card`、`killfx_card`、`killicon_card` 兼容物品及对应模型/贴图/中英文语言键，消除配方与存档缺物品报错。
+  - 新增通用 Mixin `UniversalPackConverterMixin`（单文件 JSON 转换上限 `16 MiB` → `128 MiB`）与 `LegacyItemStackUpgraderMixin`（自动将 `"Count"` 规范化为 `"count"`），并移除 `taczmeshloader.mixins.json` 中无效的 `refmap` 声明。
+- **合规与构建元数据**：
+  - 声明 `GPL-3.0-only` 协议、`tacz` 双端依赖（`side="BOTH"`），附带 `LICENSE.txt`、`CREDITS.txt` 与 `THIRD_PARTY_NOTICES.md`。
