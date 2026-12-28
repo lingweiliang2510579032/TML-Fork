@@ -81,10 +81,6 @@ public final class WeightedPolyMesh extends PolyMesh {
         return (byte) ((int) (c * 127.0f) & 0xFF);
     }
 
-    private static float clamp01(float v) {
-        return v < 0f ? 0f : (v > 1f ? 1f : v);
-    }
-
     private boolean updateSkinOnly() {
         try {
             if (capturedPose == null) skin.updatePalette();
@@ -299,7 +295,7 @@ public final class WeightedPolyMesh extends PolyMesh {
                 GL30.glVertexAttribI4i(uIdx, unpackLightU(light), unpackLightV(light), 0, 1);
             }
             if (cIdx >= 0) {
-                GL20.glVertexAttrib4f(cIdx, cr, cg, cb, ca);
+                GL20.glVertexAttrib4f(cIdx, PolyMesh.clamp01(cr), PolyMesh.clamp01(cg), PolyMesh.clamp01(cb), PolyMesh.clamp01(ca));
             }
             vb.drawWithShader(pose, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
             if (cIdx >= 0 && (cr != 1f || cg != 1f || cb != 1f || ca != 1f)) {
@@ -336,8 +332,9 @@ public final class WeightedPolyMesh extends PolyMesh {
 
     /** Same attributes used by both real dynamic VBO uploads; package access for capture tests. */
     void fillDynamicBuffer(VertexConsumer output, int light, float r, float g, float b, float a) {
+        float cr = PolyMesh.clamp01(r), cg = PolyMesh.clamp01(g), cb = PolyMesh.clamp01(b), ca = PolyMesh.clamp01(a);
         for (int i = 0; i < getVertexCount(); i++) {
-            output.vertex(bakedX[i], bakedY[i], bakedZ[i]).color(r, g, b, a)
+            output.vertex(bakedX[i], bakedY[i], bakedZ[i]).color(cr, cg, cb, ca)
                     .uv(bakedU[i], bakedV[i]).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light)
                     .normal(bakedNX[i], bakedNY[i], bakedNZ[i]).endVertex();
         }
@@ -362,11 +359,12 @@ public final class WeightedPolyMesh extends PolyMesh {
 
     private void emit(PoseStack.Pose pose, VertexConsumer consumer, int light, int overlay,
                       float r, float g, float b, float a, float u, float v, boolean triangles) {
+        float cr = PolyMesh.clamp01(r), cg = PolyMesh.clamp01(g), cb = PolyMesh.clamp01(b), ca = PolyMesh.clamp01(a);
         boolean expand = !triangles;
         int n = expand ? getVertexCount() / 3 * 4 : getVertexCount();
         for (int output = 0; output < n; output++) {
             int i = expand ? output / 4 * 3 + Math.min(output % 4, 2) : output;
-            consumer.vertex(pose.pose(), bakedX[i], bakedY[i], bakedZ[i]).color(r, g, b, a)
+            consumer.vertex(pose.pose(), bakedX[i], bakedY[i], bakedZ[i]).color(cr, cg, cb, ca)
                     .uv(bakedU[i] + u, bakedV[i] + v).overlayCoords(overlay).uv2(light)
                     .normal(pose.normal(), bakedNX[i], bakedNY[i], bakedNZ[i]).endVertex();
         }

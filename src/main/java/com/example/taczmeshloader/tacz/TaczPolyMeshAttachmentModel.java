@@ -135,6 +135,45 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     // A private immediate source submits only this mesh, preserving the shared gun/FX queues.
     private static final MultiBufferSource.BufferSource STENCIL_MESH_BUFFERS =
             MultiBufferSource.immediate(new BufferBuilder(65536));
+
+    private static final class RenderCallContext {
+        final float alpha;
+        @Nullable final MultiBufferSource bufferSource;
+
+        RenderCallContext(float alpha, @Nullable MultiBufferSource bufferSource) {
+            this.alpha = Float.isNaN(alpha) ? 1.0f : Math.max(0.0f, Math.min(1.0f, alpha));
+            this.bufferSource = bufferSource;
+        }
+    }
+
+    private static final ThreadLocal<RenderCallContext> ACTIVE_CALL_CONTEXT = new ThreadLocal<>();
+    private static final @Nullable Class<?> THERMAL_BUFFERS_CLASS = resolveThermalBuffersClass();
+    private static final @Nullable java.lang.reflect.Method OCULUS_HAND_BUFFER_METHOD = resolveOculusHandBufferMethod();
+
+    private static @Nullable Class<?> resolveThermalBuffersClass() {
+        try {
+            return Class.forName("com.tacz.guns.client.renderer.scope.ScopeThermalRenderer$ThermalBuffers");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static @Nullable java.lang.reflect.Method resolveOculusHandBufferMethod() {
+        try {
+            return com.tacz.guns.compat.oculus.OculusCompat.class.getMethod("getHandBufferSource");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isOculusHandBuffer(MultiBufferSource buffer) {
+        if (OCULUS_HAND_BUFFER_METHOD == null || buffer == null) return false;
+        try {
+            return buffer == OCULUS_HAND_BUFFER_METHOD.invoke(null);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
     private boolean customPolyOcularPass;
     private ResourceLocation stencilPassTexture;
     /** geo.json 中带 poly_mesh 的骨名（ADS 时整镜 mesh 排除用，封闭式镜体不能遮挡瞄准视野） */
@@ -340,7 +379,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
      */
     private void renderPolyMeshThroughStencilHole(
             PoseStack poseStack,
-            MultiBufferSource.BufferSource bufferSource,
+            MultiBufferSource bufferSource,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
 
@@ -358,12 +397,13 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         RenderSystem.stencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
 
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-        bufferSource.endBatch(RenderType.entityCutoutNoCull(tex));
-        bufferSource.endBatch(RenderType.entityCutout(tex));
+        flushPolyCutout(bufferSource, tex);
 
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-            bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
+            if (bufferSource == STENCIL_MESH_BUFFERS || !com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(tex));
+            }
         }
 
         RenderSystem.stencilFunc(GL11.GL_ALWAYS, 0, 0xFF);
@@ -384,8 +424,8 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
      * <p>只在**非开镜合成**路径调用：开镜时镜筒是"模板 != 1"画出来的，星流层没有模板约束，
      * 若在开镜时叠加会把星云糊到整个观察孔上。</p>
      */
-    private void renderStarflowPass(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource,
-                                    int light, int overlay, float alphaScale, boolean useAdsAlpha) {
+    private void renderStarflowPass(PoseStack poseStack, MultiBufferSource bufferSource,
+                                    int light, int overlay, float alphaScale, boolean useAdsAlpha, boolean useVBO) {
         if (polyMeshModel == null || !polyMeshModel.hasStarflowBones()) return;
         boolean on = sfEnabled;
         String tex = sfTexture;
@@ -415,11 +455,11 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         RenderType rt = com.example.taczmeshloader.render.MeshyRenderTypes.starflow(t);
         // 与枪身同款：偏移走纹理矩阵 + 走 VBO（即时模式每帧重吐顶点，既贵又会与本体互闪）
         com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowOffset(u, v);
-        if (!polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, al, u, v)) {
+        if (!useVBO || !polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, al, u, v)) {
             // 兜底：即时模式（偏移已走纹理矩阵 ⇒ 顶点 UV 偏移必须传 0，否则双重偏移）
             polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, al, 0f, 0f);
             if (bufferSource == STENCIL_MESH_BUFFERS || !com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                bufferSource.endBatch(rt);
+                com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, rt);
             }
         }
     }
@@ -430,9 +470,11 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         }
     }
 
-    private void flushPolyCutout(MultiBufferSource.BufferSource bufferSource, ResourceLocation tex) {
-        bufferSource.endBatch(RenderType.entityCutoutNoCull(tex));
-        bufferSource.endBatch(RenderType.entityCutout(tex));
+    private void flushPolyCutout(MultiBufferSource bufferSource, ResourceLocation tex) {
+        if (bufferSource == STENCIL_MESH_BUFFERS || !com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+            com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityCutoutNoCull(tex));
+            com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityCutout(tex));
+        }
     }
 
     /** 只渲染 BedrockPart 路径上的 cube 几何（等价 vanilla renderTempPart）。 */
@@ -482,9 +524,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
      */
     private void renderPolyOcularScopeADS(
             PoseStack poseStack,
-            MultiBufferSource.BufferSource bufferSource,
+            MultiBufferSource bufferSource,
             ResourceLocation tex,
-            int light, int overlay, boolean useVBO) {
+            int light, int overlay, boolean useVBO, float callerAlpha) {
 
         com.tacz.guns.util.RenderHelper.enableItemEntityStencilTest();
         RenderSystem.clearStencil(0);
@@ -540,7 +582,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             } else {
                 setPolyExcludes("division", "scope_body", "ocular");
             }
-            renderStarflowPass(poseStack, STENCIL_MESH_BUFFERS, light, overlay, 1f, true);
+            renderStarflowPass(poseStack, STENCIL_MESH_BUFFERS, light, overlay, callerAlpha, true, useVBO);
             RenderSystem.stencilMask(0xFF);
             RenderSystem.depthMask(true);
             RenderSystem.colorMask(true, true, true, true);
@@ -611,7 +653,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
 
     private void renderPolyMeshNormalAttachment(
             PoseStack poseStack,
-            MultiBufferSource.BufferSource bufferSource,
+            MultiBufferSource bufferSource,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
 
@@ -632,6 +674,27 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         }
         com.tacz.guns.client.sound.SoundPlayManager.playClientSound(
                 player, new ResourceLocation(sound), 1.0f, 1.0f, dist);
+    }
+
+    /**
+     * Bridges TaCZ 1.2.0+ 9-arg render context (alpha + MultiBufferSource) through the 7-arg
+     * render path without breaking TaCZ 1.1.7/1.1.8 binary compatibility or dissolve mixin hooks.
+     */
+    public void renderWithContext(@Nullable ItemStack attachmentItem, ItemStack currentGunItem,
+                                  PoseStack poseStack, ItemDisplayContext transformType,
+                                  RenderType renderType, int light, int overlay,
+                                  float alpha, @Nullable MultiBufferSource bufferSource) {
+        RenderCallContext prev = ACTIVE_CALL_CONTEXT.get();
+        ACTIVE_CALL_CONTEXT.set(new RenderCallContext(alpha, bufferSource));
+        try {
+            render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay);
+        } finally {
+            if (prev == null) {
+                ACTIVE_CALL_CONTEXT.remove();
+            } else {
+                ACTIVE_CALL_CONTEXT.set(prev);
+            }
+        }
     }
 
     @Override
@@ -696,8 +759,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         // インベントリのプレイヤープレビュー（ドール表示）など、GUI 画面が開いている
         // 状態では VBO 直接描画が正しく表示されないことが実機で確認されているため、
         // その場合は VBO を無効化する。
+        final RenderCallContext callCtx = ACTIVE_CALL_CONTEXT.get();
+        final float callerAlpha = callCtx != null ? callCtx.alpha : 1.0f;
         final boolean isGuiLike = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
-        final boolean useVBO = !isGuiLike;
         final boolean isFirstPersonScopeOrSight = transformType.firstPerson() && isScope();
         // 瞄准进度（0~1）：用于滞回门，避免一按右键镜体多余件就瞬隐造成穿帮
         float aimProgress = 0f;
@@ -737,7 +801,12 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         // 此处若清状态会导致每帧都被判成"换镜重新对齐"，结果一次都不响（实测踩过）。
 
         Minecraft mc2 = Minecraft.getInstance();
-        MultiBufferSource.BufferSource bufferSource = mc2.renderBuffers().bufferSource();
+        final MultiBufferSource.BufferSource mainBufferSource = mc2.renderBuffers().bufferSource();
+        final MultiBufferSource bufferSource = (callCtx != null && callCtx.bufferSource != null)
+                ? callCtx.bufferSource : mainBufferSource;
+        final boolean isThermalBuffer = THERMAL_BUFFERS_CLASS != null && THERMAL_BUFFERS_CLASS.isInstance(bufferSource);
+        final boolean isStandardBuffer = bufferSource == mainBufferSource || isOculusHandBuffer(bufferSource);
+        final boolean useVBO = !isGuiLike && !isThermalBuffer && isStandardBuffer;
 
         // ---------- AR (Accelerated Rendering) との関わり方 ----------
         // TaczPolyMeshGunModel と同じ方針・同じ理由。AR のレイヤー機構経由で
@@ -764,7 +833,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             if (polyOcularAds) {
                 // ocular=真实镜片 mesh 时走完整 poly 模板 ADS 通道（实验B：光影下也启用）
                 // （scope_body/ocular 已排除，ocular_ring 保留）
-                renderPolyOcularScopeADS(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                renderPolyOcularScopeADS(poseStack, bufferSource, useTex, light, overlay, useVBO, callerAlpha);
             } else {
                 // 非"镜内合成"状态（世界视图 / 第一人称但还没进镜）：
                 // ★ `division` 分划平面是 ADS 专用件，这里必须排除——
@@ -780,29 +849,22 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 // 星流叠加层（皮肤"星空流动"）：只在非开镜合成路径画（开镜时镜筒按模板画，叠加层无模板约束会糊满镜孔）
                 // ocular_ring 与 scope_body 同属外框，非 ADS 时取消隐藏以便腰射时外圈同步流光（ocular 仍保持隐藏）
                 if (!adsCompositing) {
-                    float transAlpha = (isFirstPersonScopeOrSight && aimProgress > 0.05f)
+                    float transAlpha = callerAlpha * ((isFirstPersonScopeOrSight && aimProgress > 0.05f)
                             ? (1f - Mth.clamp((aimProgress - 0.15f) / 0.40f, 0f, 1f))
-                            : 1f;
+                            : 1f);
                     if (transAlpha > 0.004f) {
                         setPolyExcludes("division", "ocular");
                         polyMeshModel.setOcularRingBonesHidden(false);
-                        renderStarflowPass(poseStack, bufferSource, light, overlay, transAlpha, false);
+                        renderStarflowPass(poseStack, bufferSource, light, overlay, transAlpha, false, useVBO);
                         applyMeshExclusion(false);
                     }
                 }
             }
             boolean hasTrans = this.polyMeshModel.hasTranslucentMeshes();
 
-            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                bufferSource.endBatch(RenderType.entityCutoutNoCull(useTex));
-                bufferSource.endBatch(RenderType.entityCutout(useTex));
-                if (hasTrans) {
-                    if (net.minecraftforge.fml.ModList.get().isLoaded("oculus")) {
-                        bufferSource.endBatch(RenderType.entityTranslucentCull(useTex));
-                    } else {
-                        com.example.taczmeshloader.render.MeshyBatchFlushHandler.markTranslucentPending(useTex);
-                    }
-                }
+            com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, useTex);
+            if (hasTrans) {
+                com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, useTex);
             }
 
 

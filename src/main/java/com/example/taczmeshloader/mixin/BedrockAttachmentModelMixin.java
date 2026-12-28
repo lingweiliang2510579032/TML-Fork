@@ -24,7 +24,7 @@ import java.util.Set;
  * Bridges TaCZ 1.2.0 BedrockAttachmentModel 9-arg render, 8-arg renderTempPart,
  * and captureLensBounds to TaczPolyMeshAttachmentModel.
  */
-@Mixin(value = BedrockAttachmentModel.class, remap = false)
+@Mixin(value = BedrockAttachmentModel.class, priority = 900, remap = false)
 public class BedrockAttachmentModelMixin {
 
     private static Field polyMeshField;
@@ -39,7 +39,7 @@ public class BedrockAttachmentModelMixin {
                                                   float limbSwing, MultiBufferSource bufferSource, CallbackInfo ci) {
         if ((Object) this instanceof TaczPolyMeshAttachmentModel poly && MeshyBuffers.enterAttachmentBridgeIfRoot()) {
             try {
-                poly.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay);
+                poly.renderWithContext(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, limbSwing, bufferSource);
             } finally {
                 MeshyBuffers.popAttachmentBridge();
             }

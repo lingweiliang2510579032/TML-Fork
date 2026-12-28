@@ -362,7 +362,7 @@ public class PolyMesh {
             GL30.glVertexAttribI4i(uIdx, unpackLightU(packedLight), unpackLightV(packedLight), 0, 1);
         }
         if (cIdx >= 0) {
-            GL20.glVertexAttrib4f(cIdx, r, g, b, a);
+            GL20.glVertexAttrib4f(cIdx, clamp01(r), clamp01(g), clamp01(b), clamp01(a));
         }
         vb.drawWithShader(posePose, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
         if (cIdx >= 0 && (r != 1f || g != 1f || b != 1f || a != 1f)) {
@@ -592,7 +592,7 @@ public class PolyMesh {
                 lastPackedLight = packedLight;
             }
             if (cIdx >= 0 && (cIdx != lastColorIdx || r != lastR || g != lastG || b != lastB || a != lastA)) {
-                GL20.glVertexAttrib4f(cIdx, r, g, b, a);
+                GL20.glVertexAttrib4f(cIdx, clamp01(r), clamp01(g), clamp01(b), clamp01(a));
                 lastColorIdx = cIdx;
                 lastR = r;
                 lastG = g;
@@ -744,11 +744,19 @@ public class PolyMesh {
         emitConsumer(pose, consumer, lightmap, overlay, red, green, blue, alpha, 0f, 0f, true);
     }
 
+    static float clamp01(float v) {
+        if (Float.isNaN(v)) return 1f;
+        if (v <= 0f) return 0f;
+        if (v >= 1f) return 1f;
+        return v;
+    }
+
     private void emitConsumer(PoseStack.Pose pose, VertexConsumer consumer,
                               int lightmap, int overlay,
                               float red, float green, float blue, float alpha,
                               float uvOffU, float uvOffV, boolean triangles) {
         if (vertexCount == 0) return;
+        float cr = clamp01(red), cg = clamp01(green), cb = clamp01(blue), ca = clamp01(alpha);
         Matrix4f pm = pose.pose();
         Matrix3f nm = pose.normal();
         boolean expandQuads = !triangles;
@@ -757,7 +765,7 @@ public class PolyMesh {
         for (int output = 0; output < outputCount; output++) {
             int i = expandQuads ? output / 4 * 3 + Math.min(output % 4, 2) : output;
             consumer.vertex(pm, bakedX[i], bakedY[i], bakedZ[i])
-                    .color(red, green, blue, alpha)
+                    .color(cr, cg, cb, ca)
                     .uv(bakedU[i] + uvOffU, bakedV[i] + uvOffV)
                     .overlayCoords(overlay)
                     .uv2(lightmap)

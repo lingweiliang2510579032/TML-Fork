@@ -1,8 +1,12 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.4`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.5`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
 ## 主要修改内容（截至 2026-12-28）
+
+- **1.0.5 修复与兼容增强**：
+  - **附件 `poly_mesh` 9 参渲染桥接兼容性修复**：将 `BedrockAttachmentModelMixin` 优先级提前至 `900`，避免被同时安装且在 `HEAD` 取消 9 参 `BedrockAttachmentModel.render(...)` 的第三方扩展模组（如 `taczexpands`）抢先拦截，并通过线程局部上下文向 `TaczPolyMeshAttachmentModel` 完整透传 `alpha` 与自定义 `MultiBufferSource`（非主缓冲自动回退即时绘制，兼容 TaCZ `1.1.7` ~ `1.2.0-hotfix2`）。
+  - **顶点染色与 `glow.tint`/`glow.alpha` 钳制防溢出**：在 `PolyMeshModel`、`PolyMesh` 与 `WeightedPolyMesh` 统一将 RGB 染色与透明度钳制到 `[0, 1]`，修复取值 `> 1.0` 时原版 `VertexConsumer` 字节打包取模回绕导致偏色发蓝以及光影/原版表现不一致的问题。
 
 - **1.0.4 新增与完善**：
   - 优化近战主动技能 HUD 配色与部分光影渲染兼容性；精简重构公开配置参考（[docs/GUNPACK_GUIDE.md](docs/GUNPACK_GUIDE.md)），新增特效与材质配置参考（[docs/FX_GUIDE.md](docs/FX_GUIDE.md)）。

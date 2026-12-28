@@ -436,7 +436,7 @@ public class PolyMeshModel {
                     float su = go.has("speed_u") ? go.get("speed_u").getAsFloat() : 0f;
                     float sv = go.has("speed_v") ? go.get("speed_v").getAsFloat() : 0f;
                     if (su != 0f || sv != 0f) glowScroll.put(name, new float[]{su, sv});
-                    if (go.has("alpha")) glowAlpha.put(name, go.get("alpha").getAsFloat());
+                    if (go.has("alpha")) glowAlpha.put(name, PolyMesh.clamp01(go.get("alpha").getAsFloat()));
                     JsonElement ti = go.get("tint");
                     if (ti != null && !ti.isJsonNull()) {
                         java.util.Map<String, float[]> per = new java.util.LinkedHashMap<>();
@@ -1361,7 +1361,7 @@ public class PolyMeshModel {
             return;
         }
         glowTint.computeIfAbsent(boneName, k -> new LinkedHashMap<>())
-                .put(skinId, new float[]{rgb[0], rgb[1], rgb[2]});
+                .put(skinId, new float[]{PolyMesh.clamp01(rgb[0]), PolyMesh.clamp01(rgb[1]), PolyMesh.clamp01(rgb[2])});
     }
 
     /**
@@ -1432,7 +1432,7 @@ public class PolyMeshModel {
     public boolean isGlowOpaqueBone(String bone) { return glowOpaqueBones.contains(bone); }
 
     /** 该发光骨叠加层的强度（geo "glow".alpha）；未配置 = 1.0。 */
-    public float getGlowAlpha(String bone) { return glowAlpha.getOrDefault(bone, 1f); }
+    public float getGlowAlpha(String bone) { return PolyMesh.clamp01(glowAlpha.getOrDefault(bone, 1f)); }
 
     /** 该发光骨在给定皮肤下的叠加层颜色；未配置 = null（渲染侧按白处理）。 */
     public float[] getGlowTint(String bone, String skinId) {
@@ -1443,9 +1443,9 @@ public class PolyMeshModel {
     }
 
     private static float[] readRgb(JsonArray a) {
-        float r = a.size() > 0 ? a.get(0).getAsFloat() : 1f;
-        float g = a.size() > 1 ? a.get(1).getAsFloat() : r;
-        float b = a.size() > 2 ? a.get(2).getAsFloat() : r;
+        float r = a.size() > 0 ? PolyMesh.clamp01(a.get(0).getAsFloat()) : 1f;
+        float g = a.size() > 1 ? PolyMesh.clamp01(a.get(1).getAsFloat()) : r;
+        float b = a.size() > 2 ? PolyMesh.clamp01(a.get(2).getAsFloat()) : r;
         return new float[]{r, g, b};
     }
 

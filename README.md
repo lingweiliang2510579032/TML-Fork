@@ -1,6 +1,6 @@
 # TML-Fork
 
-面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.4`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.5`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
 > **Minecraft 1.21.1 NeoForge 版本**请切换至 [`1.21.1`](../../tree/1.21.1) 分支。
 >
@@ -10,7 +10,7 @@
 
 - **Minecraft**：`1.20.1`
 - **Forge**：`47.x`（推荐 `47.4.10` 或以上）
-- **TaCZ**：`1.1.7` ~ `1.2.0-hotfix`（推荐 `1.2.0-hotfix`）
+- **TaCZ**：`1.1.7` ~ `1.2.0-hotfix2`（推荐 `1.2.0-hotfix2`）
 - **LRTactical**（可选）：`0.4.3` ~ `0.4.4`（用于近战/投掷物网格扩展）
 - **可选模组兼容**：Oculus 光影、Embeddium、Accelerated Rendering、GeckoLib 4（资源过滤保护）、Brainlayers 拼豆模组（软兼容）
 
