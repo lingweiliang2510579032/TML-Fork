@@ -1,0 +1,14 @@
+/.gradle/
+/build/
+/run/
+/run-data/
+/libs/
+/compile_deps/
+/logs/
+/.idea/
+/.vscode/
+*.log
+*.bak*
+.env*
+__pycache__/
+*.pyc
