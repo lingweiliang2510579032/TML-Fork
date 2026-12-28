@@ -359,7 +359,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         if (skinId == null || skinId.isBlank() || "base".equals(skinId)
                 || boneName == null || boneName.isBlank() || rgb == null || rgb.length < 3) return;
         glowTint.computeIfAbsent(boneName, k -> new LinkedHashMap<>())
-                .put(skinId, new float[]{rgb[0], rgb[1], rgb[2]});
+                .put(skinId, new float[]{PolyMesh.clamp01(rgb[0]), PolyMesh.clamp01(rgb[1]), PolyMesh.clamp01(rgb[2])});
     }
 
     public Map<String, String> getBoneTexturesForSkin(@Nullable String skinId) {
@@ -385,7 +385,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
     public boolean isGlowOpaque(String name) { return glowOpaqueBones.contains(name); }
     @Nullable public String getGlowBlendMode(String name) { return glowBlendModes.get(name); }
     @Nullable public float[] getGlowScroll(String name) { return glowScroll.get(name); }
-    public float getGlowAlpha(String name) { Float f = glowAlpha.get(name); return f != null ? f : 1.0f; }
+    public float getGlowAlpha(String name) { Float f = glowAlpha.get(name); return f != null ? PolyMesh.clamp01(f) : 1.0f; }
     @Nullable
     public float[] getGlowTint(String name, @Nullable String skinId) {
         Map<String, float[]> per = glowTint.get(name);
@@ -467,9 +467,9 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
     }
 
     private static float[] readRgb(JsonArray arr) {
-        float r = arr.size() > 0 ? arr.get(0).getAsFloat() : 1f;
-        float g = arr.size() > 1 ? arr.get(1).getAsFloat() : 1f;
-        float b = arr.size() > 2 ? arr.get(2).getAsFloat() : 1f;
+        float r = arr.size() > 0 ? PolyMesh.clamp01(arr.get(0).getAsFloat()) : 1f;
+        float g = arr.size() > 1 ? PolyMesh.clamp01(arr.get(1).getAsFloat()) : 1f;
+        float b = arr.size() > 2 ? PolyMesh.clamp01(arr.get(2).getAsFloat()) : 1f;
         return new float[]{r, g, b};
     }
 
@@ -689,7 +689,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
                     float su = go.has("speed_u") ? go.get("speed_u").getAsFloat() : 0f;
                     float sv = go.has("speed_v") ? go.get("speed_v").getAsFloat() : 0f;
                     if (su != 0f || sv != 0f) glowScroll.put(name, new float[]{su, sv});
-                    if (go.has("alpha")) glowAlpha.put(name, go.get("alpha").getAsFloat());
+                    if (go.has("alpha")) glowAlpha.put(name, PolyMesh.clamp01(go.get("alpha").getAsFloat()));
                     JsonElement ti = go.get("tint");
                     if (ti != null && !ti.isJsonNull()) {
                         Map<String, float[]> per = new LinkedHashMap<>();

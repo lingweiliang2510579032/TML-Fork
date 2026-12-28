@@ -338,6 +338,21 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
      *
      * @return AR で描けたら true。false のときは呼び出し側が通常描画（compileConsumer）で描く
      */
+    static float clamp01(float v) {
+        if (Float.isNaN(v)) return 1.0f;
+        if (v <= 0.0f) return 0.0f;
+        if (v >= 1.0f) return 1.0f;
+        return v;
+    }
+
+    static int packArgb(float alpha, float red, float green, float blue) {
+        int ia = Math.round(clamp01(alpha) * 255.0f);
+        int ir = Math.round(clamp01(red) * 255.0f);
+        int ig = Math.round(clamp01(green) * 255.0f);
+        int ib = Math.round(clamp01(blue) * 255.0f);
+        return (ia << 24) | (ir << 16) | (ig << 8) | ib;
+    }
+
     public boolean renderAccelerated(PoseStack.Pose pose, VertexConsumer consumer,
                                      int lightmap, int overlay,
                                      float red, float green, float blue, float alpha) {
@@ -349,8 +364,7 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
             arHandle = com.example.taczmeshloader.compat.ar.ARCompat.createRenderer(this);
             if (arHandle == null) return false;
         }
-        final int color = ((int) (alpha * 255.0f) << 24) | ((int) (red * 255.0f) << 16)
-                | ((int) (green * 255.0f) << 8) | (int) (blue * 255.0f);
+        final int color = packArgb(alpha, red, green, blue);
         boolean drawn = com.example.taczmeshloader.compat.ar.ARCompat.render(
                 arHandle, consumer, pose.pose(), pose.normal(), lightmap, overlay, color);
         if (drawn) com.example.taczmeshloader.render.RenderStats.arMeshDraws[com.example.taczmeshloader.render.RenderStats.pass()]++;
@@ -386,8 +400,7 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
         loadMatrices(pose);
         final float[] p = packed();
         com.example.taczmeshloader.render.RenderStats.cpuVertices[com.example.taczmeshloader.render.RenderStats.pass()] += (vertexCount / 3) * 4;
-        final int color = ((int) (alpha * 255.0f) << 24) | ((int) (red * 255.0f) << 16)
-                | ((int) (green * 255.0f) << 8) | (int) (blue * 255.0f);
+        final int color = packArgb(alpha, red, green, blue);
         for (int t = 0; t + 2 < vertexCount; t += 3) {
             emitFast(consumer, p, t, lightmap, overlay, color);
             emitFast(consumer, p, t + 1, lightmap, overlay, color);
@@ -403,8 +416,7 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
         loadMatrices(pose);
         final float[] p = packed();
         com.example.taczmeshloader.render.RenderStats.cpuVertices[com.example.taczmeshloader.render.RenderStats.pass()] += (vertexCount / 3) * 4;
-        final int color = ((int) (alpha * 255.0f) << 24) | ((int) (red * 255.0f) << 16)
-                | ((int) (green * 255.0f) << 8) | (int) (blue * 255.0f);
+        final int color = packArgb(alpha, red, green, blue);
         for (int t = 0; t + 2 < vertexCount; t += 3) {
             emitFast(consumer, p, t, lightmap, overlay, color);
             emitFast(consumer, p, t + 1, lightmap, overlay, color);

@@ -142,8 +142,7 @@ public final class WeightedPolyMesh extends PolyMesh {
         if (vertexCount == 0 || !updateSkinOnly()) return;
         syncBakedArrays();
         loadMatrices(pose);
-        final int color = ((int) (alpha * 255.0f) << 24) | ((int) (red * 255.0f) << 16)
-                | ((int) (green * 255.0f) << 8) | (int) (blue * 255.0f);
+        final int color = PolyMesh.packArgb(alpha, red, green, blue);
         float[] tmp = new float[8];
         for (int t = 0; t + 2 < vertexCount; t += 3) {
             emitSkinned(consumer, tmp, t, lightmap, overlay, color);

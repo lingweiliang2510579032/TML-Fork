@@ -1,8 +1,14 @@
 # 修改声明（MC 1.21.1 NeoForge 分支）
 
-本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.4`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
+本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.5`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
 
 ## 主要修改内容
+
+### `1.0.5`（2026-12-28）
+
+- **同步顶点染色钳制修复，防 `glow.tint` / `glow.alpha` 字节打包溢出**：
+  - 在 `PolyMesh.packArgb`（供 `PolyMesh` 与 `WeightedPolyMesh` 共用）及 `PolyMeshModel`（`readRgb`、`registerSkinGlowTint`、`glow.alpha`）统一将通道钳制至 `[0, 1]`，修复取值 `> 1.0` 时 `ARGB` 移位跨通道污染与回绕变色问题，确保光影与原版表现一致。
+  - 与 `1.20.1` Forge 分支（`1.0.5`）保持版本同步（本分支 `TaczPolyMeshAttachmentModel` 本身已直接覆写 9 参 `render(...)` 并透传 `alpha` / `MultiBufferSource`）。
 
 ### `1.0.4`（2026-12-28）
 

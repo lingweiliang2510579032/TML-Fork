@@ -35,8 +35,8 @@
 | `blend`（别名 `blend_mode` / `mode`） | 字符串；缺省按 `alpha < 0.999 ? "translucent" : "opaque"` | 枪械路径混合模式。`1.20.1` 支持 `"additive"`/`"add"`、`"translucent"`/`"alpha"`/`"blend"`、`"opaque"`/`"cutout"`/`"solid"`（亦接受骨骼顶层 `glow_blend`/`blend_mode`/`blend` 及 `glow.additive`/`glow.translucent` 布尔别名）；`1.21.1` 支持 `"additive"`/`"add"`、`"translucent"`/`"alpha"`/`"blend"`、`"opaque"`/`"solid"` |
 | `opaque` | 布尔 / `false` | 设为 `true` 时使用不透明全亮且写深度的 `glow_opaque` 通道（`additive` 与 `translucent` 不写深度） |
 | `speed_u` / `speed_v` | 浮点 / `0.0` | UV 滚动速度（单位：UV/秒） |
-| `alpha` | 浮点 / `1.0` | 透明度/亮度乘数 |
-| `tint` | `[r, g, b]` 或 `{ "<skin_id>": [r, g, b] }` / 白色 | RGB 染色乘数 |
+| `alpha` | 浮点 / `1.0` | 透明度/亮度乘数（范围 `[0, 1]`，超出将被钳制） |
+| `tint` | `[r, g, b]` 或 `{ "<skin_id>": [r, g, b] }` / 白色 | RGB 染色乘数（各通道范围 `[0, 1]`，超出将被钳制） |
 
 > LRTactical 近战骨骼渲染（`LrBoneTexturePass`）仅按 `glow.opaque` 区分 `glow_opaque` 与默认加法 `glow`，不读取 `glow.blend`。`glow.opaque` 参与深度写入，适合实心全亮核心部件；未写 `opaque` 的发光体在阴影通道会被跳过。
 

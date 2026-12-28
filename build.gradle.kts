@@ -4,7 +4,7 @@ plugins {
 
 val modId = "taczmeshloader"
 group = "com.example"
-version = "1.0.4"
+version = "1.0.5"
 
 base {
     archivesName.set("TML-Fork-neoforge-1.21.1")
