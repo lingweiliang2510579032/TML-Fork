@@ -1,8 +1,14 @@
 # 修改声明（MC 1.21.1 NeoForge 分支）
 
-本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.5`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
+本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.6`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
 
 ## 主要修改内容
+
+### `1.0.6`（2026-12-28）
+
+- **同步修复 GPU 阴影预准备着色器行尾漂移与校验加固**：
+  - 新增 `.gitattributes` 锁定文本文件 `eol=lf`（保留批处理 CRLF 与二进制规则），重新按 LF 打包全部着色器资源，修复 Windows `core.autocrlf=true` 将 `shadow_prepare/{skin.vert,filter.vert,encode.geom}` 转为 CRLF 后击穿 `NativeShadowGpuRoute` SHA-256 校验、导致回退 CPU 蒙皮阴影的问题。
+  - 在 `NativeShadowGpuRoute.checkFiles()` 计算着色器 SHA-256 前先将 `\r\n` 规范化为 `\n`（不放宽任何实质内容篡改校验），与 `1.20.1` Forge 分支（`1.0.6`）保持版本与修复同步。
 
 ### `1.0.5`（2026-12-28）
 
