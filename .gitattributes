@@ -1,5 +1,13 @@
-* text=auto
-*.bat text eol=crlf
+* text=auto eol=lf
 gradlew text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
 *.png binary
+*.jpg binary
+*.jpeg binary
+*.ogg binary
+*.wav binary
 *.jar binary
+*.zip binary
+*.gz binary
+*.tmesh binary

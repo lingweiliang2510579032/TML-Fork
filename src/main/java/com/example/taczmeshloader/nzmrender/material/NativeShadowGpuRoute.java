@@ -484,12 +484,13 @@ long nzmWorkStarted=activeTicket!=null?com.example.taczmeshloader.nzmrender.Nati
                 try (var input = manager.getResourceOrThrow(new ResourceLocation(PREPARE_FILES[i])).open()) {
                     bytes = input.readAllBytes();
                 }
-                String got = sha(bytes);
+                byte[] normalized = normalizeLineEndings(bytes);
+                String got = sha(normalized);
                 if (!PREPARE_SHA[i].equals(got)) {
                     LOGGER.warn("[NativeShadowGpuRoute] checkFiles prepare shader sha256 mismatch for {}: expected={} got={}", PREPARE_FILES[i], PREPARE_SHA[i], got);
                     return false;
                 }
-                sources[i] = new String(bytes, StandardCharsets.UTF_8);
+                sources[i] = new String(normalized, StandardCharsets.UTF_8);
             }
             prepareSources = sources;
             filesValid = true;
@@ -697,6 +698,21 @@ long nzmWorkStarted=activeTicket!=null?com.example.taczmeshloader.nzmrender.Nati
         r.addProperty("invalidations", invalidations); r.addProperty("cancelledTickets", cancelledTickets);
         r.addProperty("poisoned", poisoned); r.addProperty("shutdown", stopped);
         return r;
+    }
+    /** Normalizes CRLF to LF before integrity hashing so text line endings never break GPU shadow routing. */
+    private static byte[] normalizeLineEndings(byte[] bytes) {
+        int outLen = bytes.length;
+        for (int i = 0; i < bytes.length - 1; i++) {
+            if (bytes[i] == '\r' && bytes[i + 1] == '\n') outLen--;
+        }
+        if (outLen == bytes.length) return bytes;
+        byte[] out = new byte[outLen];
+        int w = 0;
+        for (int i = 0; i < bytes.length; i++) {
+            if (bytes[i] == '\r' && i + 1 < bytes.length && bytes[i + 1] == '\n') continue;
+            out[w++] = bytes[i];
+        }
+        return out;
     }
     private static String sha(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }

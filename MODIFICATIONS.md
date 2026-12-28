@@ -1,8 +1,12 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.5`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.6`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
 ## 主要修改内容（截至 2026-12-28）
+
+- **1.0.6 紧急修复**：
+  - **修复 GPU 阴影预准备着色器行尾漂移导致的严重掉帧**：补强 `.gitattributes` 锁定文本文件 `eol=lf`（保留批处理 CRLF 与二进制规则），重新按 LF 打包全部着色器资源，修复此前 Windows `core.autocrlf=true` 将 `shadow_prepare/{skin.vert,filter.vert,encode.geom}` 转为 CRLF 后击穿 `NativeShadowGpuRoute` SHA-256 校验、迫使原生骨骼武器回退 CPU 蒙皮阴影的问题。
+  - **`NativeShadowGpuRoute.checkFiles()` 行尾防御加固**：计算 `shadow_prepare` 着色器 SHA-256 前先将 `\r\n` 规范化为 `\n`（不放宽任何实质内容篡改校验），避免跨平台行尾差异再次导致 GPU 阴影路由失效。
 
 - **1.0.5 修复与兼容增强**：
   - **附件 `poly_mesh` 9 参渲染桥接兼容性修复**：将 `BedrockAttachmentModelMixin` 优先级提前至 `900`，避免被同时安装且在 `HEAD` 取消 9 参 `BedrockAttachmentModel.render(...)` 的第三方扩展模组（如 `taczexpands`）抢先拦截，并通过线程局部上下文向 `TaczPolyMeshAttachmentModel` 完整透传 `alpha` 与自定义 `MultiBufferSource`（非主缓冲自动回退即时绘制，兼容 TaCZ `1.1.7` ~ `1.2.0-hotfix2`）。
