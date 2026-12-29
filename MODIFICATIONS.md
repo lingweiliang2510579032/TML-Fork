@@ -1,8 +1,14 @@
 # 修改声明（MC 1.21.1 NeoForge 分支）
 
-本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.6`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
+本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.7`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
 
 ## 主要修改内容
+
+### `1.0.7`（2026-12-29）
+
+- **同步 `.tmesh` / `poly_mesh` 存根校验与防空壳护盾**：
+  - 在 `PolyMesh.bakeGeometry()` 增加空对象、`__tmesh_ref` 未解析存根与缺失 `positions`/`uvs`/`polys` 数组校验，防止极端状态下静默烘焙出零顶点空壳；
+  - 在 `LrPolyMeshModel`（`hasPolyMesh()`、`loadPolyMesh()`、`loadSubModel()`）统一校验 `hasAnyMesh()`，无有效三角网格时及时清理并回退，与 `1.20.1` Forge 分支（`1.0.7`）保持版本与防御一致性同步。
 
 ### `1.0.6`（2026-12-28）
 

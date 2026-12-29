@@ -95,6 +95,10 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
         BAKE_CACHE.invalidateAll();
     }
 
+    public static boolean hasCachedBake(JsonObject meshObj) {
+        return meshObj != null && BAKE_CACHE.getIfPresent(meshObj) != null;
+    }
+
     public static void registerPrebakedGeometry(JsonObject meshObj, float texWidth, float texHeight,
                                                 float px, float py, float pz, BakedGeometry baked) {
         if (meshObj == null || baked == null) return;
@@ -141,6 +145,17 @@ public class PolyMesh implements com.example.taczmeshloader.render.dissolve.Rest
 
     public static BakedGeometry bakeGeometry(JsonObject meshObj, float texWidth, float texHeight,
                                              float pivotX, float pivotY, float pivotZ) {
+        if (meshObj == null) {
+            throw new IllegalArgumentException("poly_mesh object is null");
+        }
+        if (meshObj.has("__tmesh_ref")) {
+            throw new IllegalStateException("Unresolved .tmesh stub missing prebaked geometry (ref=" + meshObj.get("__tmesh_ref") + ")");
+        }
+        if (!meshObj.has("positions") || !meshObj.get("positions").isJsonArray()
+                || !meshObj.has("uvs") || !meshObj.get("uvs").isJsonArray()
+                || !meshObj.has("polys") || !meshObj.get("polys").isJsonArray()) {
+            throw new IllegalArgumentException("poly_mesh missing required arrays (positions/uvs/polys)");
+        }
         boolean normalizedUvs = meshObj.has("normalized_uvs") && meshObj.get("normalized_uvs").getAsBoolean();
         float[][] positions = parse2DArrayStatic(meshObj.getAsJsonArray("positions"), 3);
         float[][] normals   = FORCE_FLAT_SHADING ? null : parse2DArrayStatic(meshObj.getAsJsonArray("normals"), 3);

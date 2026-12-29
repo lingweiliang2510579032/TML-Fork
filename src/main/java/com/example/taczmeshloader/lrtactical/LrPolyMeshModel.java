@@ -116,7 +116,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     }
 
     public boolean hasPolyMesh() {
-        return this.polyMeshModel != null;
+        return this.polyMeshModel != null && this.polyMeshModel.hasAnyMesh();
     }
 
     public boolean hasThirdPersonPair() {
@@ -508,6 +508,12 @@ public class LrPolyMeshModel extends CustomBedrockModel {
             };
 
             this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+            if (!this.polyMeshModel.hasAnyMesh()) {
+                MESH_LOG.warn("[MeshyLoader] Geo contains no poly_mesh bones: {}; disabling poly_mesh wrapper", modelLocation);
+                this.polyMeshModel.close();
+                this.polyMeshModel = null;
+                return;
+            }
             if (baseExtras != null) {
                 if (baseExtras.has("first_person_fov") && baseExtras.get("first_person_fov").isJsonPrimitive()) {
                     float fov = baseExtras.get("first_person_fov").getAsFloat();
@@ -906,7 +912,9 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         model.texture = tex != null ? tex : this.texture;
         model.baseTexture = this.baseTexture != null ? this.baseTexture : model.texture;
         model.loadPolyMesh(geoPath, model.texture);
-        if (model.polyMeshModel == null) throw new IllegalArgumentException("Missing LR sub-mesh: " + shortId);
+        if (model.polyMeshModel == null || !model.polyMeshModel.hasAnyMesh()) {
+            throw new IllegalArgumentException("Missing LR sub-mesh: " + shortId);
+        }
         return model;
     }
 

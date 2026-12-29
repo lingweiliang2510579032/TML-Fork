@@ -1,6 +1,6 @@
 # TML-Fork (MC 1.21.1 NeoForge)
 
-面向 Minecraft `1.21.1`（NeoForge）的 TaCZ 高精度三角网格模型、原生骨骼武器渲染与挂件系统扩展模组（当前版本 **`1.0.6`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.21.1` 分支独立维护，与 `1.20.1` Forge 版（`main` 分支）保持核心功能对齐。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.21.1`（NeoForge）的 TaCZ 高精度三角网格模型、原生骨骼武器渲染与挂件系统扩展模组（当前版本 **`1.0.7`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.21.1` 分支独立维护，与 `1.20.1` Forge 版（`main` 分支）保持核心功能对齐。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
 > **Minecraft 1.20.1 Forge 版本**请切换至 [`main`](../../tree/main) 分支。
 >
@@ -27,7 +27,7 @@
   - 支持 TaCZ 扩容弹匣比例换算双侧容量、改装/卸弹同步清零双侧弹药，以及弹药配件伤害倍率等比保留；
   - 新增默认关闭的双持第三方兼容开关（`external_ammo_hooks`：`respect_consume_ammo`、`sync_external_ammo_delta`、`sync_external_rpm`、`sync_external_reload_speed`、`lua_ammo_api`）、零反射公共接口 `DualWieldCompatApi` 与 Lua 扩展接口（`DualWieldLuaApi`）；
   - 提供可扩展的高精度三角网格与数据驱动枪包/刀包运行时适配与渲染优化。
-- **渲染缓存、扩展武器与外观扩展（`1.0.3` – `1.0.6`）**：
+- **渲染缓存、扩展武器与外观扩展（`1.0.3` – `1.0.7`）**：
   - 新增 `.tmesh` 磁盘预烘焙缓存（`PolyMeshDiskCache`）、粒子网格 VBO 缓存（`FxMeshVboCache`）、权重蒙皮网格（`WeightedPolyMesh` / `WeightedSkin`）与原版手持物品阴影 GPU 路由（`NativeVanillaHeldItemShadowMixin`）；
   - 新增独立外挂皮肤扩展包（`TmlSkinAddonRegistry`：`assets/<ns>/tml_skin_addons/*.json`）、近战换模/主动技能/冲刺按键与吸血配置（`MeleeModeRegistry` / `MeleeSkillRegistry` / `LrMeleeRushKey` / `MeleeLifestealRegistry`）；
   - 新增武器数据驱动扩展物理（`GunExtBouncePhysics` / `GunExtHomingPhysics`、`tml_mode_switch`、`tml_projectile`、`tml_auto_recharge`、`tml_minigun_spinup`）及改装界面第一人称手部视野平滑过渡（`FirstPersonFovClient`）；
@@ -49,7 +49,7 @@
 
 ```powershell
 .\gradlew.bat build --no-daemon
-# 产物位于 build/libs/TML-Fork-neoforge-1.21.1-1.0.6.jar
+# 产物位于 build/libs/TML-Fork-neoforge-1.21.1-1.0.7.jar
 ```
 
 ## 许可协议
