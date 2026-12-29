@@ -111,6 +111,10 @@ public class PolyMesh {
         BAKE_CACHE.invalidateAll();
     }
 
+    public static boolean hasCachedBake(JsonObject meshObj) {
+        return meshObj != null && BAKE_CACHE.getIfPresent(meshObj) != null;
+    }
+
     public static void registerPrebakedGeometry(JsonObject meshObj, float texWidth, float texHeight,
                                                 float px, float py, float pz, BakedGeometry baked) {
         if (meshObj == null || baked == null) return;
@@ -197,6 +201,17 @@ public class PolyMesh {
 
     private static BakedGeometry bake(JsonObject meshObj, float texWidth, float texHeight,
                                       float pivotX, float pivotY, float pivotZ) {
+        if (meshObj == null) {
+            throw new IllegalArgumentException("poly_mesh object is null");
+        }
+        if (meshObj.has("__tmesh_ref")) {
+            throw new IllegalStateException("Unresolved .tmesh stub missing prebaked geometry (ref=" + meshObj.get("__tmesh_ref") + ")");
+        }
+        if (!meshObj.has("positions") || !meshObj.get("positions").isJsonArray()
+                || !meshObj.has("uvs") || !meshObj.get("uvs").isJsonArray()
+                || !meshObj.has("polys") || !meshObj.get("polys").isJsonArray()) {
+            throw new IllegalArgumentException("poly_mesh missing required arrays (positions/uvs/polys)");
+        }
         boolean normalizedUvs = meshObj.has("normalized_uvs") && meshObj.get("normalized_uvs").getAsBoolean();
         boolean smoothNormals = meshObj.has("smooth_normals") && meshObj.get("smooth_normals").getAsBoolean();
         float[][] positions = parse2DArray(meshObj.getAsJsonArray("positions"), 3);

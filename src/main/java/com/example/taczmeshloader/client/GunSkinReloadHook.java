@@ -48,6 +48,8 @@ public final class GunSkinReloadHook {
     private static void invalidateAllCaches() {
         GunSkinCatalog.invalidate();
         com.example.taczmeshloader.core.PolyMesh.clearBakeCache();
+        com.example.taczmeshloader.lrtactical.LrPolyMeshInjector.invalidateCache();
+        com.example.taczmeshloader.tacz.GeoMeshProbe.clearCache();
         com.example.taczmeshloader.render.MeshyRenderTypes.clearCaches();
         com.example.taczmeshloader.render.SmoothMeshRenderTypes.clearCaches();
         com.example.taczmeshloader.render.MeshyBatchFlushHandler.clearPending();

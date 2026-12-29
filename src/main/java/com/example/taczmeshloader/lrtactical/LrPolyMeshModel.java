@@ -226,7 +226,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
     }
 
     public boolean hasPolyMesh() {
-        return polyMeshModel != null;
+        return polyMeshModel != null && polyMeshModel.hasAnyPolyMeshes();
     }
 
     private PolyMeshModel resolveActivePolyMesh() {
@@ -461,14 +461,16 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         // Third-person leaf models never recursively load more hand models.
         model.allowThirdPersonModels = false;
         model.loadPolyMesh(geoPath, texture);
-        if (model.polyMeshModel == null) throw new IllegalArgumentException("Missing third-person mesh: " + shortId);
+        if (model.polyMeshModel == null || !model.polyMeshModel.hasAnyPolyMeshes()) {
+            throw new IllegalArgumentException("Missing third-person mesh: " + shortId);
+        }
         return model;
     }
 
     private PolyMeshModel loadSkinFirstPersonOverride(String skinId, ResourceLocation overrideGeoPath) {
         try {
-            JsonObject overrideJson = LrPolyMeshInjector.getOrParseGeoJson(
-                    overrideGeoPath, Minecraft.getInstance().getResourceManager());
+            var rm = Minecraft.getInstance().getResourceManager();
+            JsonObject overrideJson = LrPolyMeshInjector.getOrParseGeoJson(overrideGeoPath, rm);
             ResourceLocation shortId = com.example.taczmeshloader.client.TmlSkinAddonRegistry.toShortModelId(overrideGeoPath);
             BedrockModelPOJO overridePojo = resolveBedrockModelPOJO(shortId, overrideJson);
             if (overridePojo == null) {
@@ -492,10 +494,24 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 @Override public void applyTransform(PoseStack ps) {}
                 @Override public List<? extends IPolyMeshBone> getChildren() { return sharedRoots; }
             };
-            PolyMeshModel overrideMesh = new PolyMeshModel(sharedDummyRoot, overrideJson);
+            PolyMeshModel overrideMesh;
+            try {
+                overrideMesh = new PolyMeshModel(sharedDummyRoot, overrideJson);
+            } catch (IllegalStateException staleStub) {
+                MESH_LOG.warn("[MeshyLoader] Reloading raw geo for 1P override {} after stale .tmesh stub: {}",
+                        overrideGeoPath, staleStub.toString());
+                overrideJson = LrPolyMeshInjector.parseGeoJsonFresh(overrideGeoPath, rm);
+                overrideMesh = new PolyMeshModel(sharedDummyRoot, overrideJson);
+            }
             if (!overrideMesh.hasAnyPolyMeshes()) {
                 overrideMesh.close();
-                throw new IllegalArgumentException("Override geo contains no poly_mesh bones: " + overrideGeoPath);
+                MESH_LOG.warn("[MeshyLoader] Empty 1P override mesh from cached {}; retrying raw JSON", overrideGeoPath);
+                overrideJson = LrPolyMeshInjector.parseGeoJsonFresh(overrideGeoPath, rm);
+                overrideMesh = new PolyMeshModel(sharedDummyRoot, overrideJson);
+                if (!overrideMesh.hasAnyPolyMeshes()) {
+                    overrideMesh.close();
+                    throw new IllegalArgumentException("Override geo contains no poly_mesh bones: " + overrideGeoPath);
+                }
             }
             int skyCap = baseLightSkyCap;
             int blockCap = baseLightBlockCap;
@@ -762,7 +778,26 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                     }
                 };
 
-                this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                try {
+                    this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                } catch (IllegalStateException staleStub) {
+                    MESH_LOG.warn("[MeshyLoader] Reloading raw geo for {} after stale .tmesh stub: {}",
+                            modelLocation, staleStub.toString());
+                    rawJson = LrPolyMeshInjector.parseGeoJsonFresh(modelLocation, Minecraft.getInstance().getResourceManager());
+                    this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                }
+                if (!this.polyMeshModel.hasAnyPolyMeshes()) {
+                    this.polyMeshModel.close();
+                    MESH_LOG.warn("[MeshyLoader] Empty poly_mesh from cached {}; retrying raw JSON", modelLocation);
+                    rawJson = LrPolyMeshInjector.parseGeoJsonFresh(modelLocation, Minecraft.getInstance().getResourceManager());
+                    this.polyMeshModel = new PolyMeshModel(adaptedRoot, rawJson);
+                    if (!this.polyMeshModel.hasAnyPolyMeshes()) {
+                        MESH_LOG.warn("[MeshyLoader] Geo contains no poly_mesh bones: {}; disabling poly_mesh wrapper", modelLocation);
+                        this.polyMeshModel.close();
+                        this.polyMeshModel = null;
+                        return;
+                    }
+                }
                 if (baseExtras != null) {
                     if (baseExtras.has("first_person_fov") && baseExtras.get("first_person_fov").isJsonPrimitive()) {
                         float fov = baseExtras.get("first_person_fov").getAsFloat();

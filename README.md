@@ -1,6 +1,6 @@
 # TML-Fork
 
-面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.6`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
+面向 Minecraft `1.20.1`（Forge）的 TaCZ 高精度三角网格模型、材质、特效与数据驱动扩展模组（当前版本 **`1.0.7`**），基于 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader) 的 `1.20.1` 分支独立维护。原作者为 VellEagle；本仓库为独立二次开发分支，不代表上游官方项目。
 
 > **Minecraft 1.21.1 NeoForge 版本**请切换至 [`1.21.1`](../../tree/1.21.1) 分支。
 >

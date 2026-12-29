@@ -1,8 +1,12 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.6`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.7`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
-## 主要修改内容（截至 2026-12-28）
+## 主要修改内容（截至 2026-12-29）
+
+- **1.0.7 热修复**：
+  - **修复 `.tmesh` 热启动缓存与资源重载多模组顺序竞态导致的近战/换肤模型隐形与报错**：`GunSkinReloadHook.invalidateAllCaches()` 在清空 `PolyMesh` 预烘焙缓存（`BAKE_CACHE`）时同步清理 `LrPolyMeshInjector`（`GEO_JSON_CACHE`）与 `GeoMeshProbe` 缓存，避免因 `taczmeshloader` 先于 `lrtactical` 执行重载清理而留下失去顶点映射的 `.tmesh` 存根（stub）。
+  - **残桩检测与防空壳兜底**：`PolyMeshDiskCache` 新增 `hasUnresolvedStub()`，`LrPolyMeshInjector` / `GeoMeshProbe` / `LrPolyMeshModel` 遇到未解析 `.tmesh` 存根或空网格时自动逐出存根并回退读取原始 `_geo.json`，`PolyMesh.bake()` 对缺失几何数组的存根显式报错拒绝静默烘焙零顶点空壳，且 `hasPolyMesh()` / `loadThirdPersonHand()` / `loadPolyMesh()` 统一校验 `hasAnyPolyMeshes()`。
 
 - **1.0.6 紧急修复**：
   - **修复 GPU 阴影预准备着色器行尾漂移导致的严重掉帧**：补强 `.gitattributes` 锁定文本文件 `eol=lf`（保留批处理 CRLF 与二进制规则），重新按 LF 打包全部着色器资源，修复此前 Windows `core.autocrlf=true` 将 `shadow_prepare/{skin.vert,filter.vert,encode.geom}` 转为 CRLF 后击穿 `NativeShadowGpuRoute` SHA-256 校验、迫使原生骨骼武器回退 CPU 蒙皮阴影的问题。

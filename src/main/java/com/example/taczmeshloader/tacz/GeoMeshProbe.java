@@ -174,12 +174,21 @@ public final class GeoMeshProbe {
             syncResourceManagerLocked(rm);
             SoftReference<JsonObject> ref = GEO_CACHE.get(geoPath);
             JsonObject cached = ref != null ? ref.get() : null;
-            if (cached != null) return cached;
+            if (cached != null && !com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(cached)) {
+                return cached;
+            }
+            if (cached != null) {
+                GEO_CACHE.remove(geoPath);
+            }
         }
         Resource resource = rm.getResource(geoPath).orElseThrow();
         JsonObject parsed;
         try (InputStream in = resource.open()) {
-            parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(in.readAllBytes());
+            byte[] rawBytes = in.readAllBytes();
+            parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(rawBytes);
+            if (com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(parsed)) {
+                parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseRaw(rawBytes);
+            }
         }
         if (parsed != null && (parsed.has("extras") || parsed.has(KEY_NZM_NATIVE) || parsed.has(KEY_RIG))) {
             com.example.taczmeshloader.client.TmlPackOwnership.registerRuntimeOwnedNamespace(geoPath.getNamespace());
@@ -202,15 +211,26 @@ public final class GeoMeshProbe {
             syncResourceManagerLocked(rm);
             SoftReference<JsonObject> ref = GEO_HANDOFF.remove(geoPath);
             JsonObject handed = ref != null ? ref.get() : null;
-            if (handed != null) return handed;
+            if (handed != null && !com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(handed)) {
+                return handed;
+            }
             SoftReference<JsonObject> cachedRef = GEO_CACHE.get(geoPath);
             JsonObject cached = cachedRef != null ? cachedRef.get() : null;
-            if (cached != null) return cached;
+            if (cached != null && !com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(cached)) {
+                return cached;
+            }
+            if (cached != null) {
+                GEO_CACHE.remove(geoPath);
+            }
         }
         Resource resource = rm.getResource(geoPath).orElseThrow();
         JsonObject parsed;
         try (InputStream in = resource.open()) {
-            parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(in.readAllBytes());
+            byte[] rawBytes = in.readAllBytes();
+            parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(rawBytes);
+            if (com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(parsed)) {
+                parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseRaw(rawBytes);
+            }
         }
         if (parsed != null && (parsed.has("extras") || parsed.has(KEY_NZM_NATIVE) || parsed.has(KEY_RIG))) {
             com.example.taczmeshloader.client.TmlPackOwnership.registerRuntimeOwnedNamespace(geoPath.getNamespace());

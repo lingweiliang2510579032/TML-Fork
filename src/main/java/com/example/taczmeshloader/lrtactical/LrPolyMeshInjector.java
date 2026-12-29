@@ -120,14 +120,41 @@ public final class LrPolyMeshInjector {
         }
     }
 
-    public static JsonObject getOrParseGeoJson(ResourceLocation geoPath, ResourceManager resources) throws IOException {
-        JsonObject cached = GEO_JSON_CACHE.getIfPresent(geoPath);
-        if (cached != null) return cached;
+    public static void invalidateCache() {
+        GEO_JSON_CACHE.invalidateAll();
+    }
+
+    public static JsonObject parseGeoJsonFresh(ResourceLocation geoPath, ResourceManager resources) throws IOException {
         var resource = resources.getResource(geoPath).orElseThrow();
         try (var in = resource.open()) {
-            JsonObject parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(in.readAllBytes());
+            JsonObject fresh = com.example.taczmeshloader.core.PolyMeshDiskCache.parseRaw(in.readAllBytes());
+            GEO_JSON_CACHE.put(geoPath, fresh);
+            return fresh;
+        }
+    }
+
+    public static JsonObject getOrParseGeoJson(ResourceLocation geoPath, ResourceManager resources) throws IOException {
+        JsonObject cached = GEO_JSON_CACHE.getIfPresent(geoPath);
+        if (cached != null) {
+            if (!com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(cached)) {
+                return cached;
+            }
+            LOG.warn("[MeshyLoader] Evicting stale .tmesh stub from GEO_JSON_CACHE and reloading: {}", geoPath);
+            GEO_JSON_CACHE.invalidate(geoPath);
+        }
+        var resource = resources.getResource(geoPath).orElseThrow();
+        try (var in = resource.open()) {
+            byte[] rawBytes = in.readAllBytes();
+            JsonObject parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseGeoJsonCached(rawBytes);
+            if (com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(parsed)) {
+                LOG.warn("[MeshyLoader] Detected unresolved .tmesh stub after cached parse for {}; reading raw JSON", geoPath);
+                parsed = com.example.taczmeshloader.core.PolyMeshDiskCache.parseRaw(rawBytes);
+                GEO_JSON_CACHE.put(geoPath, parsed);
+                return parsed;
+            }
             JsonObject raced = GEO_JSON_CACHE.asMap().putIfAbsent(geoPath, parsed);
-            return raced != null ? raced : parsed;
+            return raced != null && !com.example.taczmeshloader.core.PolyMeshDiskCache.hasUnresolvedStub(raced)
+                    ? raced : parsed;
         }
     }
 

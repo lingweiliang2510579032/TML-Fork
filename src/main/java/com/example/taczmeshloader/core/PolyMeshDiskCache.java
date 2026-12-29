@@ -126,9 +126,30 @@ public final class PolyMeshDiskCache {
         return parsed;
     }
 
-    private static JsonObject parseRaw(byte[] rawBytes) {
+    public static JsonObject parseRaw(byte[] rawBytes) {
         String text = new String(rawBytes, StandardCharsets.UTF_8);
         return JsonParser.parseString(text).getAsJsonObject();
+    }
+
+    /** Returns true when a cached geo DOM still contains an unresolved stripped {@code .tmesh} bone stub. */
+    public static boolean hasUnresolvedStub(@Nullable JsonObject root) {
+        if (root == null || !root.has("minecraft:geometry") || !root.get("minecraft:geometry").isJsonArray()) {
+            return false;
+        }
+        JsonArray geos = root.getAsJsonArray("minecraft:geometry");
+        if (geos.isEmpty() || !geos.get(0).isJsonObject()) return false;
+        JsonObject geo = geos.get(0).getAsJsonObject();
+        if (!geo.has("bones") || !geo.get("bones").isJsonArray()) return false;
+        for (JsonElement el : geo.getAsJsonArray("bones")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject bone = el.getAsJsonObject();
+            if (!bone.has("poly_mesh") || !bone.get("poly_mesh").isJsonObject()) continue;
+            JsonObject pm = bone.getAsJsonObject("poly_mesh");
+            if (pm.has(REF_KEY) && !PolyMesh.hasCachedBake(pm)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String computeKey(byte[] rawBytes) {
