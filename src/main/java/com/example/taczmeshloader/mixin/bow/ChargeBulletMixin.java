@@ -100,6 +100,7 @@ public abstract class ChargeBulletMixin implements ChargeArrowAccess {
         self.yRotO = data.stuckYRot;
         self.setXRot(data.stuckXRot);
         self.xRotO = data.stuckXRot;
+        self.setOldPosAndRot();
         self.setDeltaMovement(Vec3.ZERO);
         if ((Object) self instanceof ChargeBulletAccessor acc) {
             acc.tml$setIsTracerAmmo(false);

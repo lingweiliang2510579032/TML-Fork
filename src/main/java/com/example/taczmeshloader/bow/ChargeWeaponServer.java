@@ -277,7 +277,7 @@ public final class ChargeWeaponServer {
                                          ChargeArrowData.PickupMode pickupMode,
                                          int nextRecoverUsed, int maxRecoverCount) {
         EntityKineticBullet bullet = new EntityKineticBullet(
-                level, player, gunStack, ammo.id, gunId, displayId, true, gunData, bulletData);
+                level, player, gunStack, ammo.id, gunId, displayId, ammo.enableTracer, gunData, bulletData);
 
         if ((Object) bullet instanceof ChargeBulletAccessor acc) {
             acc.tml$setSpeed(speed);
@@ -289,7 +289,7 @@ public final class ChargeWeaponServer {
             acc.tml$setExplosion(false);
             acc.tml$setIgniteEntity(false);
             acc.tml$setIgniteBlock(false);
-            acc.tml$setIsTracerAmmo(true);
+            acc.tml$setIsTracerAmmo(ammo.enableTracer);
             acc.tml$setLife(Math.max(100, Math.round(5.0f * 20f)));
         }
 
@@ -304,6 +304,7 @@ public final class ChargeWeaponServer {
         data.maxRecoverCount = maxRecoverCount;
         data.recoverLifetimeTicks = ammo.recoverLifetimeTicks;
         data.recoverFromEntities = ammo.recoverFromEntities;
+        data.enableTracer = ammo.enableTracer;
         if ((Object) bullet instanceof ChargeArrowAccess arrowAccess) {
             arrowAccess.tml$setChargeArrowData(data);
         }

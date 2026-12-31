@@ -116,13 +116,14 @@ public final class ChargeWeaponConfig {
         public final int maxRecoverPerShot;
         public final int recoverLifetimeTicks;
         public final boolean recoverFromEntities;
+        public final boolean enableTracer;
 
         public AmmoSpec(ResourceLocation id, String nameKey, int hudColor, String arrowVariant,
                         float damageScale, float speedScale, float gravityScale, int pierce, float armorIgnore,
                         int tracerColor, @Nullable ResourceLocation shootSound, @Nullable ResourceLocation impactSound,
                         String trailParticle, EffectSpec effect,
                         boolean recoverable, int maxRecoverCount, int maxRecoverPerShot,
-                        int recoverLifetimeTicks, boolean recoverFromEntities) {
+                        int recoverLifetimeTicks, boolean recoverFromEntities, boolean enableTracer) {
             this.id = id;
             this.nameKey = nameKey;
             this.hudColor = hudColor;
@@ -142,6 +143,7 @@ public final class ChargeWeaponConfig {
             this.maxRecoverPerShot = Math.max(1, maxRecoverPerShot);
             this.recoverLifetimeTicks = Math.max(40, recoverLifetimeTicks);
             this.recoverFromEntities = recoverFromEntities;
+            this.enableTracer = enableTracer;
         }
     }
 
@@ -362,7 +364,8 @@ public final class ChargeWeaponConfig {
                         optInt(at, "max_recover_count", 0),
                         optInt(at, "max_recover_per_shot", 1),
                         optInt(at, "recover_lifetime_ticks", 1200),
-                        optBool(at, "recover_from_entities", true)
+                        optBool(at, "recover_from_entities", true),
+                        optBool(at, "enable_tracer", false)
                 );
                 ammos.add(spec);
                 byId.put(id, spec);
