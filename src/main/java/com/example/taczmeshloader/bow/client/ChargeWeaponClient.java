@@ -472,6 +472,7 @@ public final class ChargeWeaponClient {
         bullet.yRotO = yRot;
         bullet.setXRot(xRot);
         bullet.xRotO = xRot;
+        bullet.setOldPosAndRot();
         bullet.setDeltaMovement(Vec3.ZERO);
         if ((Object) bullet instanceof ChargeBulletAccessor acc) {
             acc.tml$setIsTracerAmmo(false);

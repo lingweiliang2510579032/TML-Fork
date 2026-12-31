@@ -24,6 +24,7 @@ public final class ChargeArrowData {
     public final String trailParticle;
     @Nullable public final ResourceLocation impactSound;
     public final int rgbColor;
+    public boolean enableTracer;
 
     // Synced stuck-in-block state (only written in full when stuck == true)
     public boolean stuck;
@@ -69,6 +70,7 @@ public final class ChargeArrowData {
         buf.writeUtf(data.trailParticle, 128);
         buf.writeUtf(data.impactSound == null ? "" : data.impactSound.toString(), 128);
         buf.writeInt(data.rgbColor);
+        buf.writeBoolean(data.enableTracer);
         buf.writeBoolean(data.stuck);
         if (data.stuck) {
             buf.writeDouble(data.stuckX);
@@ -87,8 +89,10 @@ public final class ChargeArrowData {
         String particle = buf.readUtf(128);
         String soundStr = buf.readUtf(128);
         int rgb = buf.readInt();
+        boolean enableTracer = buf.readBoolean();
         ResourceLocation snd = soundStr.isEmpty() ? null : ResourceLocation.tryParse(soundStr);
         ChargeArrowData out = new ChargeArrowData(type, charge, particle, snd, rgb);
+        out.enableTracer = enableTracer;
         if (buf.readBoolean()) {
             out.stuck = true;
             out.stuckX = buf.readDouble();
