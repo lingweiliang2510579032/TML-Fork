@@ -100,13 +100,37 @@ public final class LrBoneTexturePass {
                         su = (t * scroll[0]) % 1f;
                         sv = (t * scroll[1]) % 1f;
                     }
-                    MeshyRenderTypes.setStarflowOffset(su, sv, 1f, 1f);
-                    type = MeshyRenderTypes.starflow(texture);
                     float[] tint = model.getGlowTint(bone, skin);
                     if (tint != null) { r = tint[0]; g = tint[1]; b = tint[2]; }
                     a = model.getGlowAlpha(bone);
                     passLight = FULL_BRIGHT;
+                    if (com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()) {
+                        final float fr = r, fg = g, fb = b, fa = a;
+                        final int fl = passLight;
+                        final Set<String> fBones = group.getValue();
+                        if (com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                texture,
+                                com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE,
+                                false, su, sv, 1f, 1f,
+                                vc -> model.renderSubsetConsumer(pose, vc, fBones, fl, overlay, fr, fg, fb, fa))) {
+                            continue;
+                        }
+                    }
+                    MeshyRenderTypes.setStarflowOffset(su, sv, 1f, 1f);
+                    type = MeshyRenderTypes.starflow(texture);
                 } else {
+                    if ("glass".equals(actual)
+                            && com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()) {
+                        final int fl = passLight;
+                        final Set<String> fBones = group.getValue();
+                        if (com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                texture,
+                                com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                                false, 0f, 0f, 1f, 1f,
+                                vc -> model.renderSubsetConsumer(pose, vc, fBones, fl, overlay, 1f, 1f, 1f, 1f))) {
+                            continue;
+                        }
+                    }
                     type = "glass".equals(actual)
                             ? MeshyRenderTypes.translucentGlass(texture)
                             : RenderType.entityCutoutNoCull(texture);

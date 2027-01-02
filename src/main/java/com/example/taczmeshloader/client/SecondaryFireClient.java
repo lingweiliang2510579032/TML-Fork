@@ -50,15 +50,21 @@ public final class SecondaryFireClient {
         };
     }
 
-    public static void send(CustomPacketPayload originalMessage, CustomPacketPayload[] extra, LocalPlayerDataHolder data) {
+    public static boolean dispatchIfSecondary(LocalPlayerDataHolder data) {
         Trigger trigger = ASYNC.get();
         if (trigger == null) {
-            PacketDistributor.sendToServer(originalMessage, extra);
-            return;
+            return false;
         }
         PacketDistributor.sendToServer(new SecondaryFirePayload(
                 trigger.slot,
                 trigger.gunId,
                 data.clientShootTimestamp - data.clientBaseTimestamp));
+        return true;
+    }
+
+    public static void send(CustomPacketPayload originalMessage, CustomPacketPayload[] extra, LocalPlayerDataHolder data) {
+        if (!dispatchIfSecondary(data)) {
+            PacketDistributor.sendToServer(originalMessage, extra);
+        }
     }
 }

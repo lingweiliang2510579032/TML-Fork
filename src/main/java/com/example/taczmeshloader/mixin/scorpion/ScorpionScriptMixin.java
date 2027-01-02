@@ -4,6 +4,8 @@ import com.example.taczmeshloader.scorpion.ScorpionScope;
 import com.example.taczmeshloader.scorpion.ScorpionItems;
 import com.example.taczmeshloader.scorpion.ScorpionServer;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.entity.EntityKineticBullet;
 import com.tacz.guns.item.ModernKineticGunScriptAPI;
@@ -86,13 +88,18 @@ public abstract class ScorpionScriptMixin implements DualWieldLuaApi {
     @ModifyArg(
             method = "shootOnce",
             at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/CycleTaskHelper;addCycleTask(Ljava/util/function/BooleanSupplier;JI)V"),
-            index = 0
+            index = 0,
+            require = 0
     )
     private BooleanSupplier tml$callbackScope(BooleanSupplier task) {
         return ScorpionScope.capture(task);
     }
-    @Redirect(method = "lambda$shootOnce$2", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/entity/EntityKineticBullet;applyShotgunDamageSpread(I)V"))
-    private void tml$perPelletDamage(EntityKineticBullet bullet, int pellets) {
+    @WrapOperation(
+            method = {"lambda$shootOnce$1", "lambda$shootOnce$2", "lambda$shootOnce$3"},
+            at = @At(value = "INVOKE", target = "Lcom/tacz/guns/entity/EntityKineticBullet;applyShotgunDamageSpread(I)V"),
+            require = 0
+    )
+    private void tml$perPelletDamage(EntityKineticBullet bullet, int pellets, Operation<Void> original) {
         var api = (ModernKineticGunScriptAPI) (Object) this;
         var spec = ScorpionScope.spec(api.getItemStack());
         // The approved multiplier is per pellet; retain native DAMAGE modifiers without a second 1/N split.
@@ -133,11 +140,12 @@ public abstract class ScorpionScriptMixin implements DualWieldLuaApi {
             }
             acc.tml$setDamageAmount(adjusted);
         }
-        bullet.applyShotgunDamageSpread(spec != null ? 1 : pellets);
+        original.call(bullet, spec != null ? 1 : pellets);
     }
     @ModifyExpressionValue(
-            method = "lambda$shootOnce$2",
-            at = @At(value = "INVOKE", target = "Lnet/neoforged/bus/api/IEventBus;post(Lnet/neoforged/bus/api/Event;)Lnet/neoforged/bus/api/Event;", ordinal = 0)
+            method = {"lambda$shootOnce$1", "lambda$shootOnce$2", "lambda$shootOnce$3"},
+            at = @At(value = "INVOKE", target = "Lnet/neoforged/bus/api/IEventBus;post(Lnet/neoforged/bus/api/Event;)Lnet/neoforged/bus/api/Event;", ordinal = 0),
+            require = 0
     )
     private net.neoforged.bus.api.Event tml$finalCancellation(net.neoforged.bus.api.Event event) {
         boolean cancelled = event instanceof net.neoforged.bus.api.ICancellableEvent c && c.isCanceled();

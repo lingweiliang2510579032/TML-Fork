@@ -289,7 +289,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
      *
      * @return このメソッドで表示に切り替えたパーツ（元は非表示だったもの）
      */
-    private List<BedrockPart> restorePartVisibilityForPolyMesh() {
+    private List<BedrockPart> restorePartVisibilityForPolyMesh(boolean firstPersonScope) {
         List<BedrockPart> changed = new ArrayList<>();
         Set<BedrockPart> divisionLeaves = new HashSet<>();
         if (divisionNodePaths != null) {
@@ -297,7 +297,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 if (path != null && !path.isEmpty()) divisionLeaves.add(path.get(path.size() - 1));
             }
         }
-        restorePathLeaf(scopeBodyPath, divisionLeaves, changed);
+        if (!firstPersonScope || adsBodyVisible) {
+            restorePathLeaf(scopeBodyPath, divisionLeaves, changed);
+        }
         restorePathLeaf(ocularRingPath, divisionLeaves, changed);
         if (ocularNodePaths != null) {
             for (List<BedrockPart> path : ocularNodePaths) restorePathLeaf(path, divisionLeaves, changed);
@@ -328,6 +330,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             MultiBufferSource bufferSource,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
+        if (!adsBodyVisible) {
+            return;
+        }
 
         com.tacz.guns.util.RenderHelper.enableItemEntityStencilTest();
         RenderSystem.stencilFunc(GL11.GL_EQUAL, 0, 0xFF);
@@ -598,9 +603,10 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
         }
         try {
+            com.example.taczmeshloader.render.ReticleDepthRenderTypes.setCurrentAttachmentTexture(useTex);
             super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
             com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
-            final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh();
+            final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh(isFirstPersonScopeOrSight);
 
             if (!isGuiLike) {
                 mc2.gameRenderer.lightTexture().turnOnLightLayer();
@@ -673,10 +679,11 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                                                  MultiBufferSource bufferSource,
                                                  boolean hideOcularMeshes, boolean hideOcularRingMeshes,
                                                  ResourceLocation useTex, Set<String> overrideSet) {
+        com.example.taczmeshloader.render.ReticleDepthRenderTypes.setCurrentAttachmentTexture(useTex);
         super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
         com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
 
-        final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh();
+        final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh(transformType.firstPerson() && isScope());
         final boolean useScopeBodyLayer = transformType.firstPerson() && isScope();
         polyMeshModel.setOcularBonesHidden(hideOcularMeshes);
         polyMeshModel.setOcularRingBonesHidden(hideOcularRingMeshes);

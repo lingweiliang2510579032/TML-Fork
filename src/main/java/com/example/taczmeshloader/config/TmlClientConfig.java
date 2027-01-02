@@ -32,14 +32,22 @@ public final class TmlClientConfig {
     private static final Path FILE = Paths.get("config", "taczmeshloader-client.properties");
 
     // ---- 標準値（Forge 1.20.1 版と同じ。シェーダー使用時も AR で描き、メッシュの影は描かない） ----
+    public static final boolean DEFAULT_STARFLOW_ENABLED = true;
+    public static final boolean DEFAULT_AIM_CYCLE = false;
+    public static final boolean DEFAULT_CLASSIC_SNIPER_SCOPE = false;
+    public static final int MIN_KNIFE_MARK_DURATION_SECONDS = 0;
+    public static final int MAX_KNIFE_MARK_DURATION_SECONDS = 600;
+    public static final int DEFAULT_KNIFE_MARK_DURATION_SECONDS = 90;
+
     private static volatile ArMode arMode = ArMode.MESH;
     private static volatile ArMode arModeWithShaders = ArMode.MESH;
     private static volatile boolean arForScopes = false;
     private static volatile boolean renderMeshShadows = false;
     private static volatile boolean debugStats = true;
-    private static volatile boolean starflowEnabled = true;
-    private static volatile float knifeMarkDurationSeconds = 12.0f;
-    private static volatile boolean aimCycleZoom = false;
+    private static volatile boolean starflowEnabled = DEFAULT_STARFLOW_ENABLED;
+    private static volatile float knifeMarkDurationSeconds = 90.0f;
+    private static volatile boolean aimCycleZoom = DEFAULT_AIM_CYCLE;
+    private static volatile boolean classicSniperScope = DEFAULT_CLASSIC_SNIPER_SCOPE;
 
     private static long lastCheck = 0L;
     private static long lastModified = Long.MIN_VALUE;
@@ -71,11 +79,13 @@ public final class TmlClientConfig {
             arForScopes = parseBool(p.getProperty("arForScopes"), false);
             renderMeshShadows = parseBool(p.getProperty("renderMeshShadows"), false);
             debugStats = parseBool(p.getProperty("debugStats"), true);
-            starflowEnabled = parseBool(p.getProperty("starflowEnabled"), true);
-            knifeMarkDurationSeconds = parseFloat(p.getProperty("knifeMarkDurationSeconds"), 12.0f, 0.0f, 60.0f);
-            aimCycleZoom = parseBool(p.getProperty("aimCycleZoom"), false);
-            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} starflowEnabled={} knifeMarkDurationSeconds={} aimCycleZoom={}",
-                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats, starflowEnabled, knifeMarkDurationSeconds, aimCycleZoom);
+            starflowEnabled = parseBool(p.getProperty("starflowEnabled"), DEFAULT_STARFLOW_ENABLED);
+            knifeMarkDurationSeconds = parseFloat(p.getProperty("knifeMarkDurationSeconds"), 90.0f, 0.0f, 600.0f);
+            aimCycleZoom = parseBool(p.getProperty("aimCycleZoom"), DEFAULT_AIM_CYCLE);
+            String rawClassic = p.getProperty("classicSniperScope", p.getProperty("classic_sniper_scope"));
+            classicSniperScope = parseBool(rawClassic, DEFAULT_CLASSIC_SNIPER_SCOPE);
+            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} starflowEnabled={} knifeMarkDurationSeconds={} aimCycleZoom={} classicSniperScope={}",
+                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats, starflowEnabled, knifeMarkDurationSeconds, aimCycleZoom, classicSniperScope);
         } catch (Throwable t) {
             LOGGER.warn("[TacZMeshLoader] Failed to read {}: {}", FILE, t.toString());
         }
@@ -101,9 +111,11 @@ public final class TmlClientConfig {
                 "# Render scrolling starflow overlays on supported weapon/scope skins.",
                 "starflowEnabled=true",
                 "# Lifetime (seconds) of melee impact marks on world surfaces (0 = disabled).",
-                "knifeMarkDurationSeconds=12.0",
+                "knifeMarkDurationSeconds=" + knifeMarkDurationSeconds,
                 "# Cycle scope zoom on aim key in toggle-aim mode.",
-                "aimCycleZoom=false",
+                "aimCycleZoom=" + aimCycleZoom,
+                "# Sniper scope ADS style: false = TaCZ 3D scope & gun visible; true = Classic full-screen optical mask on supported scopes.",
+                "classicSniperScope=" + classicSniperScope,
                 "");
         try (Writer w = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
             w.write(text);
@@ -143,14 +155,75 @@ public final class TmlClientConfig {
         return starflowEnabled;
     }
 
+    public static void setStarflowEnabled(boolean value) {
+        starflowEnabled = value;
+    }
+
     public static float knifeMarkDurationSeconds() {
         refresh();
         return knifeMarkDurationSeconds;
     }
 
+    public static int clampKnifeMarkDurationSeconds(int value) {
+        return Math.max(MIN_KNIFE_MARK_DURATION_SECONDS, Math.min(MAX_KNIFE_MARK_DURATION_SECONDS, value));
+    }
+
+    public static int knifeMarkDurationSecondsInt() {
+        refresh();
+        return clampKnifeMarkDurationSeconds(Math.round(knifeMarkDurationSeconds));
+    }
+
+    public static void setKnifeMarkDurationSeconds(int value) {
+        knifeMarkDurationSeconds = clampKnifeMarkDurationSeconds(value);
+    }
+
     public static boolean aimCycleZoomEnabled() {
         refresh();
         return aimCycleZoom;
+    }
+
+    public static void setAimCycleZoomEnabled(boolean value) {
+        aimCycleZoom = value;
+    }
+
+    public static boolean classicSniperScopeEnabled() {
+        refresh();
+        return classicSniperScope;
+    }
+
+    public static void setClassicSniperScopeEnabled(boolean value) {
+        classicSniperScope = value;
+    }
+
+    public static void save() {
+        try {
+            writeCurrent();
+            if (Files.exists(FILE)) {
+                lastModified = Files.getLastModifiedTime(FILE).toMillis();
+                lastCheck = System.currentTimeMillis();
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[TacZMeshLoader] Failed to save {}: {}", FILE, t.toString());
+        }
+    }
+
+    private static void writeCurrent() throws Exception {
+        Files.createDirectories(FILE.getParent());
+        String text = String.join("\n",
+                "# TacZ Mesh Loader client settings. Changes are applied while the game is running.",
+                "arMode=" + arMode.name(),
+                "arModeWithShaders=" + arModeWithShaders.name(),
+                "arForScopes=" + arForScopes,
+                "renderMeshShadows=" + renderMeshShadows,
+                "debugStats=" + debugStats,
+                "starflowEnabled=" + starflowEnabled,
+                "knifeMarkDurationSeconds=" + knifeMarkDurationSeconds,
+                "aimCycleZoom=" + aimCycleZoom,
+                "classicSniperScope=" + classicSniperScope,
+                "");
+        try (Writer w = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
+            w.write(text);
+        }
     }
 
     /** シェーダーの影の描画中で、かつメッシュの影を描かない設定なら true */

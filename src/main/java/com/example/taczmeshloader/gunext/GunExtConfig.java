@@ -102,10 +102,20 @@ public final class GunExtConfig {
         public final int recoverDelayMs;
         public final float attackSpeed;
         public final float recoverSpeed;
+        public final float hipScale;
+        public final float adsScale;
 
         public BoundedRecoilSpec(float pitchFirst, float pitchStep, float pitchMax, float pitchJitter,
                                  float yawStep, float yawMax, int directionChangeShots, float crouchScale,
                                  int recoverDelayMs, float attackSpeed, float recoverSpeed) {
+            this(pitchFirst, pitchStep, pitchMax, pitchJitter, yawStep, yawMax,
+                    directionChangeShots, crouchScale, recoverDelayMs, attackSpeed, recoverSpeed, 1.0f, 1.0f);
+        }
+
+        public BoundedRecoilSpec(float pitchFirst, float pitchStep, float pitchMax, float pitchJitter,
+                                 float yawStep, float yawMax, int directionChangeShots, float crouchScale,
+                                 int recoverDelayMs, float attackSpeed, float recoverSpeed,
+                                 float hipScale, float adsScale) {
             this.pitchFirst = Math.max(0f, Math.min(10f, pitchFirst));
             this.pitchStep = Math.max(0f, Math.min(5f, pitchStep));
             this.pitchMax = Math.max(0f, Math.min(30f, pitchMax));
@@ -117,6 +127,8 @@ public final class GunExtConfig {
             this.recoverDelayMs = Math.max(20, Math.min(500, recoverDelayMs));
             this.attackSpeed = Math.max(4f, Math.min(120f, attackSpeed));
             this.recoverSpeed = Math.max(2f, Math.min(60f, recoverSpeed));
+            this.hipScale = Math.max(0f, Math.min(5.0f, hipScale));
+            this.adsScale = Math.max(0f, Math.min(5.0f, adsScale));
         }
     }
 
@@ -391,6 +403,9 @@ public final class GunExtConfig {
         public final boolean holdToThrow;
         @Nullable public final ResourceLocation soundHoldStart;
         public final int postBounceFuseTicks;
+        public final boolean homingOnBounce;
+        public final float homingRange;
+        public final float homingTurnDeg;
 
         public ProjectileSpec(GunExtBulletData.Mode mode, float gravityScale, float bounceWallRate,
                               float bounceGroundRate, int maxBounces, int fuseTicks, boolean explodeOnImpact,
@@ -399,7 +414,7 @@ public final class GunExtConfig {
                               @Nullable ResourceLocation soundBounce, @Nullable ResourceLocation soundExplode) {
             this(mode, gravityScale, bounceWallRate, bounceGroundRate, maxBounces, fuseTicks, explodeOnImpact,
                     explosionDamage, explosionRadius, breakBlocks, explosionKnockback, rgbColor, orbScale, selfDamage,
-                    soundBounce, soundExplode, false, null, 0);
+                    soundBounce, soundExplode, false, null, 0, false, 0.0f, 22.0f);
         }
 
         public ProjectileSpec(GunExtBulletData.Mode mode, float gravityScale, float bounceWallRate,
@@ -410,7 +425,7 @@ public final class GunExtConfig {
                               boolean holdToThrow, @Nullable ResourceLocation soundHoldStart) {
             this(mode, gravityScale, bounceWallRate, bounceGroundRate, maxBounces, fuseTicks, explodeOnImpact,
                     explosionDamage, explosionRadius, breakBlocks, explosionKnockback, rgbColor, orbScale, selfDamage,
-                    soundBounce, soundExplode, holdToThrow, soundHoldStart, 0);
+                    soundBounce, soundExplode, holdToThrow, soundHoldStart, 0, false, 0.0f, 22.0f);
         }
 
         public ProjectileSpec(GunExtBulletData.Mode mode, float gravityScale, float bounceWallRate,
@@ -420,6 +435,19 @@ public final class GunExtConfig {
                               @Nullable ResourceLocation soundBounce, @Nullable ResourceLocation soundExplode,
                               boolean holdToThrow, @Nullable ResourceLocation soundHoldStart,
                               int postBounceFuseTicks) {
+            this(mode, gravityScale, bounceWallRate, bounceGroundRate, maxBounces, fuseTicks, explodeOnImpact,
+                    explosionDamage, explosionRadius, breakBlocks, explosionKnockback, rgbColor, orbScale, selfDamage,
+                    soundBounce, soundExplode, holdToThrow, soundHoldStart, postBounceFuseTicks, false, 0.0f, 22.0f);
+        }
+
+        public ProjectileSpec(GunExtBulletData.Mode mode, float gravityScale, float bounceWallRate,
+                              float bounceGroundRate, int maxBounces, int fuseTicks, boolean explodeOnImpact,
+                              float explosionDamage, float explosionRadius, boolean breakBlocks,
+                              float explosionKnockback, int rgbColor, float orbScale, boolean selfDamage,
+                              @Nullable ResourceLocation soundBounce, @Nullable ResourceLocation soundExplode,
+                              boolean holdToThrow, @Nullable ResourceLocation soundHoldStart,
+                              int postBounceFuseTicks, boolean homingOnBounce,
+                              float homingRange, float homingTurnDeg) {
             this.mode = mode;
             this.gravityScale = Math.max(0.0f, Math.min(4.0f, gravityScale));
             this.bounceWallRate = Math.max(0.0f, Math.min(1.0f, bounceWallRate));
@@ -439,6 +467,9 @@ public final class GunExtConfig {
             this.holdToThrow = holdToThrow;
             this.soundHoldStart = soundHoldStart;
             this.postBounceFuseTicks = Math.max(0, Math.min(200, postBounceFuseTicks));
+            this.homingOnBounce = homingOnBounce;
+            this.homingRange = Math.max(0.0f, Math.min(64.0f, homingRange));
+            this.homingTurnDeg = Math.max(0.0f, Math.min(180.0f, homingTurnDeg));
         }
     }
 
@@ -481,6 +512,107 @@ public final class GunExtConfig {
         }
     }
 
+    public static final class WeakpointComboSpec {
+        public final boolean requireAds;
+        public final float adsThreshold;
+        public final boolean requireHeadshot;
+        public final boolean nonPlayerOnly;
+        public final boolean bossOnlyCombo;
+        public final boolean showWeakpointHighlight;
+        public final boolean bossOnlyHighlight;
+        public final float highlightMinHealth;
+        public final float highlightRange;
+        public final float highlightFovDeg;
+        public final int highlightColor;
+        public final int maxCombo;
+        public final String skinNbtKey;
+        public final Map<String, Integer> skinMaxCombo;
+        public final int comboDurationTicks;
+        public final boolean resetOnBodyHit;
+        public final boolean resetOnMiss;
+        public final boolean resetOnHipfire;
+        @Nullable public final float[] headshotTotalMultipliers;
+        @Nullable public final float[] comboBonusMultipliers;
+        public final float baseMultiplier;
+        public final float stepIncrement;
+        public final boolean showHud;
+        public final int hudColor;
+        public final int hudMaxColor;
+
+        public WeakpointComboSpec(boolean requireAds, float adsThreshold, boolean requireHeadshot,
+                                  boolean nonPlayerOnly, boolean bossOnlyCombo,
+                                  boolean showWeakpointHighlight, boolean bossOnlyHighlight,
+                                  float highlightMinHealth, float highlightRange, float highlightFovDeg,
+                                  int highlightColor, int maxCombo, String skinNbtKey,
+                                  @Nullable Map<String, Integer> skinMaxCombo,
+                                  int comboDurationTicks, boolean resetOnBodyHit,
+                                  boolean resetOnMiss, boolean resetOnHipfire,
+                                  @Nullable float[] headshotTotalMultipliers,
+                                  @Nullable float[] comboBonusMultipliers,
+                                  float baseMultiplier, float stepIncrement,
+                                  boolean showHud, int hudColor, int hudMaxColor) {
+            this.requireAds = requireAds;
+            this.adsThreshold = Math.max(0.05f, Math.min(0.99f, adsThreshold));
+            this.requireHeadshot = requireHeadshot;
+            this.nonPlayerOnly = nonPlayerOnly;
+            this.bossOnlyCombo = bossOnlyCombo;
+            this.showWeakpointHighlight = showWeakpointHighlight;
+            this.bossOnlyHighlight = bossOnlyHighlight;
+            this.highlightMinHealth = Math.max(1.0f, Math.min(100000.0f, highlightMinHealth));
+            this.highlightRange = Math.max(4.0f, Math.min(192.0f, highlightRange));
+            this.highlightFovDeg = Math.max(4.0f, Math.min(89.0f, highlightFovDeg));
+            this.highlightColor = highlightColor & 0xFFFFFF;
+            this.maxCombo = Math.max(1, Math.min(64, maxCombo));
+            this.skinNbtKey = (skinNbtKey == null || skinNbtKey.isEmpty()) ? "MeshSkin" : skinNbtKey;
+            this.skinMaxCombo = (skinMaxCombo == null || skinMaxCombo.isEmpty())
+                    ? java.util.Collections.emptyMap()
+                    : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(skinMaxCombo));
+            this.comboDurationTicks = Math.max(20, Math.min(72000, comboDurationTicks));
+            this.resetOnBodyHit = resetOnBodyHit;
+            this.resetOnMiss = resetOnMiss;
+            this.resetOnHipfire = resetOnHipfire;
+            this.headshotTotalMultipliers = (headshotTotalMultipliers != null && headshotTotalMultipliers.length > 0)
+                    ? headshotTotalMultipliers : null;
+            this.comboBonusMultipliers = (comboBonusMultipliers != null && comboBonusMultipliers.length > 0)
+                    ? comboBonusMultipliers : null;
+            this.baseMultiplier = Math.max(0.05f, Math.min(20.0f, baseMultiplier));
+            this.stepIncrement = Math.max(0.0f, Math.min(5.0f, stepIncrement));
+            this.showHud = showHud;
+            this.hudColor = hudColor & 0xFFFFFF;
+            this.hudMaxColor = hudMaxColor & 0xFFFFFF;
+        }
+
+        public int resolveMaxCombo(@Nullable String skinId) {
+            if (skinId != null && !skinId.isEmpty() && !skinMaxCombo.isEmpty()) {
+                Integer ov = skinMaxCombo.get(skinId);
+                if (ov != null && ov > 0) {
+                    return Math.max(1, Math.min(64, ov));
+                }
+            }
+            return maxCombo;
+        }
+
+        public boolean overridesTotalHeadshotMultiplier() {
+            return headshotTotalMultipliers != null && headshotTotalMultipliers.length > 0;
+        }
+
+        public float resolveTotalMultiplier(int combo) {
+            if (headshotTotalMultipliers == null || headshotTotalMultipliers.length == 0) {
+                return resolveBonusMultiplier(combo);
+            }
+            int idx = Math.max(0, Math.min(combo - 1, headshotTotalMultipliers.length - 1));
+            return Math.max(0.05f, headshotTotalMultipliers[idx]);
+        }
+
+        public float resolveBonusMultiplier(int combo) {
+            if (comboBonusMultipliers != null && comboBonusMultipliers.length > 0) {
+                int idx = Math.max(0, Math.min(combo - 1, comboBonusMultipliers.length - 1));
+                return Math.max(0.05f, comboBonusMultipliers[idx]);
+            }
+            return Math.max(0.05f, baseMultiplier + Math.max(0, combo - 1) * stepIncrement);
+        }
+    }
+
     @Nullable public final ModeSwitchSpec modeSwitch;
     @Nullable public final ModeSwitchSpec pvePvpSwitch;
     @Nullable public final MinigunSpinupSpec minigunSpinup;
@@ -491,11 +623,12 @@ public final class GunExtConfig {
     @Nullable public final AutoRechargeSpec autoRecharge;
     @Nullable public final ProjectileSpec projectile;
     @Nullable public final KillEvolutionSpec killEvolution;
+    @Nullable public final WeakpointComboSpec weakpointCombo;
     public final boolean disableAdsFlag;
 
     private static final Object LOCK = new Object();
     private static final Map<GunData, GunExtConfig> CACHE = new WeakHashMap<>();
-    private static final GunExtConfig ABSENT = new GunExtConfig(null, null, null, null, null, null, null, null, null, null, false);
+    private static final GunExtConfig ABSENT = new GunExtConfig(null, null, null, null, null, null, null, null, null, null, null, false);
 
     private GunExtConfig(@Nullable ModeSwitchSpec modeSwitch,
                          @Nullable ModeSwitchSpec pvePvpSwitch,
@@ -507,6 +640,7 @@ public final class GunExtConfig {
                          @Nullable AutoRechargeSpec autoRecharge,
                          @Nullable ProjectileSpec projectile,
                          @Nullable KillEvolutionSpec killEvolution,
+                         @Nullable WeakpointComboSpec weakpointCombo,
                          boolean disableAdsFlag) {
         this.modeSwitch = modeSwitch;
         this.pvePvpSwitch = pvePvpSwitch;
@@ -518,6 +652,7 @@ public final class GunExtConfig {
         this.autoRecharge = autoRecharge;
         this.projectile = projectile;
         this.killEvolution = killEvolution;
+        this.weakpointCombo = weakpointCombo;
         this.disableAdsFlag = disableAdsFlag;
     }
 
@@ -610,14 +745,95 @@ public final class GunExtConfig {
         AutoRechargeSpec recharge = parseRecharge(asMap(sp.get("tml_auto_recharge")));
         ProjectileSpec proj = parseProjectile(asMap(sp.get("tml_projectile")));
         KillEvolutionSpec killEvo = parseKillEvolution(asMap(sp.get("tml_kill_evolution")));
+        WeakpointComboSpec weakCombo = parseWeakpointCombo(asMap(sp.get("tml_weakpoint_combo")));
         boolean disableAds = optBool(sp, "disable_ads", false);
 
         if (modeSwitch == null && pvePvpSwitch == null && minigun == null && boundedRecoil == null && chain == null
                 && missile == null && grab == null && recharge == null && proj == null
-                && killEvo == null && !disableAds) {
+                && killEvo == null && weakCombo == null && !disableAds) {
             return null;
         }
-        return new GunExtConfig(modeSwitch, pvePvpSwitch, minigun, boundedRecoil, chain, missile, grab, recharge, proj, killEvo, disableAds);
+        return new GunExtConfig(modeSwitch, pvePvpSwitch, minigun, boundedRecoil, chain, missile, grab, recharge, proj, killEvo, weakCombo, disableAds);
+    }
+
+    @Nullable
+    private static WeakpointComboSpec parseWeakpointCombo(@Nullable Map<?, ?> m) {
+        if (m == null) return null;
+        Map<String, Integer> skinMap = null;
+        Map<?, ?> rawSkins = asMap(m.get("skin_max_combo"));
+        if (rawSkins != null && !rawSkins.isEmpty()) {
+            skinMap = new java.util.LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : rawSkins.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) continue;
+                String k = e.getKey().toString().trim();
+                if (k.isEmpty()) continue;
+                int v = -1;
+                if (e.getValue() instanceof Number n) {
+                    v = n.intValue();
+                } else {
+                    try { v = Integer.parseInt(e.getValue().toString().trim()); } catch (NumberFormatException ignored) {}
+                }
+                if (v > 0) {
+                    skinMap.put(k, Math.max(1, Math.min(64, v)));
+                }
+            }
+        }
+        Object rawTotalMults = m.containsKey("headshot_total_multipliers")
+                ? m.get("headshot_total_multipliers")
+                : m.get("damage_multipliers");
+        float[] totalMults = parsePositiveFloatArray(rawTotalMults, 64);
+        float[] bonusMults = parsePositiveFloatArray(m.get("combo_bonus_multipliers"), 64);
+        boolean resetBody = m.containsKey("reset_on_non_head")
+                ? optBool(m, "reset_on_non_head", true)
+                : optBool(m, "reset_on_body_hit", true);
+        return new WeakpointComboSpec(
+                optBool(m, "require_ads", true),
+                optFloat(m, "ads_threshold", 0.5f),
+                optBool(m, "require_headshot", true),
+                optBool(m, "non_player_only", true),
+                optBool(m, "boss_only_combo", false),
+                optBool(m, "show_weakpoint_highlight", true),
+                optBool(m, "boss_only_highlight", true),
+                optFloat(m, "highlight_min_health", 80.0f),
+                optFloat(m, "highlight_range", 64.0f),
+                optFloat(m, "highlight_fov_deg", 28.0f),
+                optColorInt(m, "highlight_color", 0xFF3B30),
+                optInt(m, "max_combo", 10),
+                optStr(m, "skin_nbt_key", "MeshSkin"),
+                skinMap,
+                optInt(m, "combo_duration_ticks", 400),
+                resetBody,
+                optBool(m, "reset_on_miss", true),
+                optBool(m, "reset_on_hipfire", true),
+                totalMults,
+                bonusMults,
+                optFloat(m, "base_multiplier", 1.0f),
+                optFloat(m, "step_increment", 0.05f),
+                optBool(m, "show_hud", true),
+                optColorInt(m, "hud_color", 0xFFD86B),
+                optColorInt(m, "hud_max_color", 0xFF5E3A)
+        );
+    }
+
+    @Nullable
+    private static float[] parsePositiveFloatArray(@Nullable Object v, int maxLen) {
+        if (!(v instanceof List<?> list) || list.isEmpty()) return null;
+        int len = Math.min(maxLen, list.size());
+        float[] tmp = new float[len];
+        int valid = 0;
+        for (int i = 0; i < len; i++) {
+            Object el = list.get(i);
+            float f = Float.NaN;
+            if (el instanceof Number n) {
+                f = n.floatValue();
+            } else if (el != null) {
+                try { f = Float.parseFloat(el.toString().trim()); } catch (NumberFormatException ignored) {}
+            }
+            if (Float.isFinite(f) && f > 0.0f) {
+                tmp[valid++] = f;
+            }
+        }
+        return valid > 0 ? java.util.Arrays.copyOf(tmp, valid) : null;
     }
 
     @Nullable
@@ -760,7 +976,9 @@ public final class GunExtConfig {
                 optFloat(m, "crouch_scale", 0.80f),
                 optInt(m, "recover_delay_ms", 80),
                 optFloat(m, "attack_speed", 42.0f),
-                optFloat(m, "recover_speed", 14.0f)
+                optFloat(m, "recover_speed", 14.0f),
+                optFloat(m, "hip_scale", 1.0f),
+                optFloat(m, "ads_scale", 1.0f)
         );
     }
 
@@ -912,7 +1130,10 @@ public final class GunExtConfig {
                 optRl(m, "sound_explode"),
                 optBool(m, "hold_to_throw", false),
                 optRl(m, "sound_hold_start"),
-                optInt(m, "post_bounce_fuse_ticks", 0)
+                optInt(m, "post_bounce_fuse_ticks", 0),
+                optBool(m, "homing_on_bounce", false),
+                optFloat(m, "homing_range", 0.0f),
+                optFloat(m, "homing_turn_deg", 22.0f)
         );
     }
 

@@ -23,6 +23,7 @@ public final class FxTargetCleanup {
         if (world != mc.level || width != w || height != h) {
             FxSceneCapture.release();
             FxHeldDepth.release();
+            MeleeTranslucentHandPass.release();
             world = mc.level;
             width = w;
             height = h;

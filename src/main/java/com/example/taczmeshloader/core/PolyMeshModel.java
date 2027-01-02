@@ -471,6 +471,17 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         renderSubsetBones(this.root, ps, vc, targetBones, light, overlay, r, g, b, a);
     }
 
+    public void renderTranslucentConsumer(PoseStack ps, VertexConsumer vc, int light, int overlay) {
+        if (!hasTranslucent) return;
+        boolean prevAr = arAllowedThisPass;
+        arAllowedThisPass = false;
+        try {
+            renderBonesConsumer(root, ps, vc, light, overlay, 1f, 1f, 1f, 1f, true);
+        } finally {
+            arAllowedThisPass = prevAr;
+        }
+    }
+
     public void renderBonesSubset(PoseStack ps, MultiBufferSource buf, RenderType renderType,
                                   Set<String> bones, int light, int overlay,
                                   float r, float g, float b, float a) {

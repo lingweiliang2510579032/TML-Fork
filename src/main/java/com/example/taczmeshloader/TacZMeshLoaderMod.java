@@ -106,11 +106,15 @@ public class TacZMeshLoaderMod {
             NeoForge.EVENT_BUS.register(ChargeWeaponClient.class);
             NeoForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtClient.class);
             NeoForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer.class);
+            NeoForge.EVENT_BUS.register(com.example.taczmeshloader.client.audio.FirstPersonWeaponAudioTracker.class);
             if (net.neoforged.fml.ModList.get().isLoaded("lrtactical")) {
                 NeoForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeModeSwitchClient.class);
                 NeoForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillClient.class);
                 NeoForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.MeleeSkillVfxRenderer.class);
             }
+            container.registerExtensionPoint(
+                    net.neoforged.neoforge.client.gui.IConfigScreenFactory.class,
+                    (mc, parent) -> new com.example.taczmeshloader.config.TmlConfigScreen(parent));
             LOGGER.info("[TML-Fork] Registered unified refit UI hook, melee refit keybind, batch flush handler & shader state tracker.");
         }
     }

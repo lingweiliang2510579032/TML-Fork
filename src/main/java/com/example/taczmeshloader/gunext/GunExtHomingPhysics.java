@@ -211,6 +211,104 @@ public final class GunExtHomingPhysics {
         return new SteerResult(tdx * speed, tdy * speed, tdz * speed, proximityHit);
     }
 
+    /**
+     * Aims a ricochet bounce directly toward a locked target's center while keeping a minimum
+     * positive surface-normal component so grazing targets never push the projectile back into the block.
+     */
+    public static double[] aimBounceTowardsTarget(double bx, double by, double bz,
+                                                  double nx, double ny, double nz,
+                                                  double tx, double ty, double tz,
+                                                  double speed) {
+        double dx = tx - bx;
+        double dy = ty - by;
+        double dz = tz - bz;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (dist <= 1e-5 || speed <= 1e-6) {
+            return new double[]{nx * speed, ny * speed, nz * speed};
+        }
+        dx /= dist;
+        dy /= dist;
+        dz /= dist;
+        double dn = dx * nx + dy * ny + dz * nz;
+        if (dn < 0.06) {
+            double lift = 0.06 - dn;
+            dx += nx * lift;
+            dy += ny * lift;
+            dz += nz * lift;
+            double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (len > 1e-6) {
+                dx /= len;
+                dy /= len;
+                dz /= len;
+            } else {
+                dx = nx;
+                dy = ny;
+                dz = nz;
+            }
+        }
+        return new double[]{dx * speed, dy * speed, dz * speed};
+    }
+
+    /**
+     * Constant-speed angular-clamped steering toward target center ({@code maxTurnDeg} per tick).
+     */
+    public static double[] steerConstantSpeed(double px, double py, double pz,
+                                              double vx, double vy, double vz,
+                                              double tx, double ty, double tz,
+                                              float maxTurnDeg) {
+        double speedSq = vx * vx + vy * vy + vz * vz;
+        if (speedSq <= 1e-10 || maxTurnDeg <= 0.0f) {
+            return new double[]{vx, vy, vz};
+        }
+        double toX = tx - px;
+        double toY = ty - py;
+        double toZ = tz - pz;
+        double dist = Math.sqrt(toX * toX + toY * toY + toZ * toZ);
+        if (dist <= 1e-4) {
+            return new double[]{vx, vy, vz};
+        }
+        double speed = Math.sqrt(speedSq);
+        double cdx = vx / speed;
+        double cdy = vy / speed;
+        double cdz = vz / speed;
+        double tdx = toX / dist;
+        double tdy = toY / dist;
+        double tdz = toZ / dist;
+
+        double dot = clamp(cdx * tdx + cdy * tdy + cdz * tdz, -1.0, 1.0);
+        double angle = Math.acos(dot);
+        double maxTurnRad = Math.toRadians(maxTurnDeg);
+        if (angle <= maxTurnRad || angle <= 1e-5) {
+            return new double[]{tdx * speed, tdy * speed, tdz * speed};
+        }
+        double ax, ay, az;
+        if (dot < -0.999) {
+            if (Math.abs(cdy) < 0.9) {
+                ax = -cdz;
+                ay = 0.0;
+                az = cdx;
+            } else {
+                ax = 0.0;
+                ay = -cdz;
+                az = cdy;
+            }
+        } else {
+            ax = cdy * tdz - cdz * tdy;
+            ay = cdz * tdx - cdx * tdz;
+            az = cdx * tdy - cdy * tdx;
+        }
+        double aLen = Math.sqrt(ax * ax + ay * ay + az * az);
+        if (aLen < 1e-6) {
+            return new double[]{tdx * speed, tdy * speed, tdz * speed};
+        }
+        double[] next = rotateAxisAngle(cdx, cdy, cdz, ax / aLen, ay / aLen, az / aLen, maxTurnRad);
+        double nLen = Math.sqrt(next[0] * next[0] + next[1] * next[1] + next[2] * next[2]);
+        if (nLen > 1e-6) {
+            return new double[]{next[0] / nLen * speed, next[1] / nLen * speed, next[2] / nLen * speed};
+        }
+        return new double[]{tdx * speed, tdy * speed, tdz * speed};
+    }
+
     private static double[] rotateAxisAngle(double vx, double vy, double vz,
                                             double ax, double ay, double az,
                                             double rad) {

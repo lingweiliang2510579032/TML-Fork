@@ -141,6 +141,9 @@ public final class NzmScorpionFx {
                     view.rightFireStartedAtMs(), view.mode(), view.skinId());
             backend.confirmedShot(rightPending, view, nowMs);
         }
+        if (changed != 0) {
+            com.example.taczmeshloader.client.audio.FirstPersonWeaponAudioTracker.onLocalPlayerConfirmedFire();
+        }
     }
 
     /** Call once per sampled rig; null side is the shared arms track. Source seconds are not Minecraft ticks. */

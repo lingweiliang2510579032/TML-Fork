@@ -551,42 +551,77 @@ public final class CharmRenderer {
 
         boolean useVBO = !ScreenRenderTracker.isRenderingScreen();
         boolean hasPoly = asset.polyMeshModel.hasAnyMesh();
-        if (hasPoly) {
-            asset.polyMeshModel.renderCutoutOnly(charmPose, buffers, baseTex, light, overlay, useVBO);
-            MeshyBuffers.flushCutout(buffers, baseTex);
-            if (asset.polyMeshModel.hasTranslucentMeshes()) {
-                asset.polyMeshModel.renderTranslucentOnly(charmPose, buffers, baseTex, light, overlay, useVBO);
-                if (!IrisCompat.endBatch(buffers)) {
-                    MeshyBuffers.endBatch(buffers, RenderType.entityTranslucentCull(baseTex));
+        boolean deferCharmTrans = !CharmEditorSession.isActive()
+                && com.example.taczmeshloader.render.MeleeTranslucentHandPass.beginCaptureScope(
+                        ScreenRenderTracker.isRenderingScreen(),
+                        IrisCompat.isRenderShadow(),
+                        ctx.firstPerson(),
+                        gunStack);
+        try {
+            if (hasPoly) {
+                asset.polyMeshModel.renderCutoutOnly(charmPose, buffers, baseTex, light, overlay, useVBO);
+                MeshyBuffers.flushCutout(buffers, baseTex);
+                if (asset.polyMeshModel.hasTranslucentMeshes()) {
+                    final ResourceLocation finalBaseTex = baseTex;
+                    boolean deferred = deferCharmTrans
+                            && !asset.polyMeshModel.tml$hasActiveLayerThisFrame()
+                            && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                    finalBaseTex,
+                                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                                    true,
+                                    0f, 0f, 1f, 1f,
+                                    vc -> asset.polyMeshModel.renderTranslucentConsumer(charmPose, vc, light, overlay));
+                    if (!deferred) {
+                        asset.polyMeshModel.renderTranslucentOnly(charmPose, buffers, baseTex, light, overlay, useVBO);
+                        if (!IrisCompat.endBatch(buffers)) {
+                            MeshyBuffers.endBatch(buffers, RenderType.entityTranslucentCull(baseTex));
+                        }
+                    }
                 }
             }
-        }
-        if (asset.hasCubes || !hasPoly) {
-            RenderType rt = RenderType.entityCutoutNoCull(baseTex);
-            asset.bedrockModel.render(charmPose, ctx, rt, light, overlay, buffers);
-            endBatch(buffers, rt);
-        }
+            if (asset.hasCubes || !hasPoly) {
+                RenderType rt = RenderType.entityCutoutNoCull(baseTex);
+                asset.bedrockModel.render(charmPose, ctx, rt, light, overlay, buffers);
+                endBatch(buffers, rt);
+            }
 
-        if (def.emissiveTexture() != null) {
-            ResourceLocation emissiveTex = resolveClientTexture(def.emissiveTexture());
-            if (emissiveTex != null) {
-                RenderType emRt = MeshyRenderTypes.emissive(emissiveTex);
-                boolean renderedPolyViaVbo = false;
-                if (hasPoly) {
-                    if (useVBO) {
-                        renderedPolyViaVbo = asset.polyMeshModel.renderAllPolyMeshesEmissiveVbo(charmPose, emRt);
+            if (def.emissiveTexture() != null) {
+                ResourceLocation emissiveTex = resolveClientTexture(def.emissiveTexture());
+                if (emissiveTex != null) {
+                    boolean deferredEmissive = deferCharmTrans
+                            && hasPoly
+                            && !asset.hasCubes
+                            && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                    emissiveTex,
+                                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE,
+                                    false,
+                                    0f, 0f, 1f, 1f,
+                                    vc -> asset.polyMeshModel.renderAllPolyMeshesConsumer(
+                                            charmPose, vc, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 1f, 1f, 1f, 1f));
+                    if (!deferredEmissive) {
+                        RenderType emRt = MeshyRenderTypes.emissive(emissiveTex);
+                        boolean renderedPolyViaVbo = false;
+                        if (hasPoly) {
+                            if (useVBO) {
+                                renderedPolyViaVbo = asset.polyMeshModel.renderAllPolyMeshesEmissiveVbo(charmPose, emRt);
+                            }
+                            if (!renderedPolyViaVbo) {
+                                asset.polyMeshModel.renderAllPolyMeshesConsumer(
+                                        charmPose, buffers.getBuffer(emRt), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 1f, 1f, 1f, 1f);
+                            }
+                        }
+                        if (asset.hasCubes || !hasPoly) {
+                            asset.bedrockModel.render(charmPose, ctx, emRt, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, buffers);
+                        }
+                        if (!renderedPolyViaVbo || asset.hasCubes || !hasPoly) {
+                            endBatch(buffers, emRt);
+                        }
                     }
-                    if (!renderedPolyViaVbo) {
-                        asset.polyMeshModel.renderAllPolyMeshesConsumer(
-                                charmPose, buffers.getBuffer(emRt), FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 1f, 1f, 1f, 1f);
-                    }
                 }
-                if (asset.hasCubes || !hasPoly) {
-                    asset.bedrockModel.render(charmPose, ctx, emRt, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, buffers);
-                }
-                if (!renderedPolyViaVbo || asset.hasCubes || !hasPoly) {
-                    endBatch(buffers, emRt);
-                }
+            }
+        } finally {
+            if (deferCharmTrans) {
+                com.example.taczmeshloader.render.MeleeTranslucentHandPass.endCaptureScope();
             }
         }
     }

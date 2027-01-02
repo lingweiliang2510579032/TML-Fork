@@ -292,11 +292,28 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 }
             }
 
-            if (activeMesh.hasTranslucentMeshes()) {
-                activeMesh.renderTranslucentOnly(poseStack, bufferSource, effectiveTex, light, overlay, useVBO);
-                MeshyBuffers.flushTranslucent(bufferSource, effectiveTex);
+            final boolean deferHandTranslucent = com.example.taczmeshloader.render.MeleeTranslucentHandPass
+                    .beginCaptureScope(isGuiLike, inShadow, ctx.firstPerson(), skinStack);
+            try {
+                if (activeMesh.hasTranslucentMeshes()) {
+                    boolean deferredBase = deferHandTranslucent
+                            && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                    effectiveTex,
+                                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                                    true,
+                                    0f, 0f, 1f, 1f,
+                                    vc -> activeMesh.renderTranslucentConsumer(poseStack, vc, light, overlay));
+                    if (!deferredBase) {
+                        activeMesh.renderTranslucentOnly(poseStack, bufferSource, effectiveTex, light, overlay, useVBO);
+                        MeshyBuffers.flushTranslucent(bufferSource, effectiveTex);
+                    }
+                }
+                renderPerBoneTexturesAndGlow(activeMesh, poseStack, bufferSource, activeSkin, light, overlay, inShadow);
+            } finally {
+                if (deferHandTranslucent) {
+                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.endCaptureScope();
+                }
             }
-            renderPerBoneTexturesAndGlow(activeMesh, poseStack, bufferSource, activeSkin, light, overlay, inShadow);
 
             if (!isIconContext && bufferSource instanceof MultiBufferSource.BufferSource bs) {
                 com.example.taczmeshloader.charm.CharmRenderer.render(
@@ -334,15 +351,49 @@ public class LrPolyMeshModel extends CustomBedrockModel {
         }
     }
 
+    private static int boneTexPassPriority(BoneTexGroup g) {
+        if (!g.glow) {
+            return "glass".equals(g.blendMode) ? 2 : 0;
+        }
+        if ("opaque".equals(g.blendMode)) return 1;
+        if ("translucent".equals(g.blendMode)) return 3;
+        return 4;
+    }
+
     private void renderPerBoneTexturesAndGlow(PolyMeshModel activeMesh, PoseStack poseStack, MultiBufferSource bufferSource,
                                               String skinId, int light, int overlay, boolean inShadow) {
         List<BoneTexGroup> groups = getBoneTexGroups(activeMesh, skinId);
         if (groups.isEmpty()) return;
         float timeSec = (System.nanoTime() % 1_000_000_000_000L) * 1.0e-9f;
+        final boolean deferActive = com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive();
         for (BoneTexGroup g : groups) {
-            if (inShadow && g.glow && !"opaque".equals(g.blendMode)) continue;
+            boolean isGlass = !g.glow && "glass".equals(g.blendMode);
+            if (inShadow && (isGlass || (g.glow && !"opaque".equals(g.blendMode)))) continue;
             float u = g.speedU * timeSec;
             float v = g.speedV * timeSec;
+            if (deferActive) {
+                if (isGlass) {
+                    if (com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                            g.texture,
+                            com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                            false, 0f, 0f, 1f, 1f,
+                            outVc -> activeMesh.renderSubsetConsumer(poseStack, outVc, g.bones, light, overlay, 1f, 1f, 1f, 1f))) {
+                        continue;
+                    }
+                } else if (g.glow && !"opaque".equals(g.blendMode)) {
+                    int deferMode = "translucent".equals(g.blendMode)
+                            ? com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ALPHA
+                            : com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE;
+                    int deferLight = ("translucent".equals(g.blendMode) && u == 0f && v == 0f) ? light : 15728880;
+                    if (com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                            g.texture,
+                            deferMode,
+                            false, u % 1f, v % 1f, 1f, 1f,
+                            outVc -> activeMesh.renderSubsetConsumer(poseStack, outVc, g.bones, deferLight, overlay, g.r, g.g, g.b, g.alpha))) {
+                        continue;
+                    }
+                }
+            }
             RenderType rt;
             int drawLight;
             if (g.glow) {
@@ -357,6 +408,9 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 } else {
                     rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowAdditive(g.texture, u, v);
                 }
+            } else if (isGlass) {
+                drawLight = light;
+                rt = com.example.taczmeshloader.render.MeshyRenderTypes.translucentGlass(g.texture);
             } else {
                 drawLight = light;
                 rt = RenderType.entityCutoutNoCull(g.texture);
@@ -366,7 +420,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 vc = glowTintVc.reset(vc, g.r, g.g, g.b, g.alpha);
             }
             activeMesh.renderSubsetConsumer(poseStack, vc, g.bones, drawLight, overlay, 1f, 1f, 1f, 1f);
-            if (g.glow) {
+            if (g.glow || isGlass) {
                 MeshyBuffers.endBatch(bufferSource, rt);
             } else {
                 MeshyBuffers.flushCutout(bufferSource, g.texture);
@@ -402,6 +456,11 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                     if (sc != null) { su = sc[0]; sv = sc[1]; }
                     float[] ti = activeMesh.getGlowTint(boneName, skinId);
                     if (ti != null) { tr = ti[0]; tg = ti[1]; tb = ti[2]; }
+                } else {
+                    String lower = boneName.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.contains("translucent") || lower.contains("lens_glass")) {
+                        mode = "glass";
+                    }
                 }
                 String key = texLoc + "|" + glow + "|" + mode + "|" + alpha + "|" + su + "|" + sv + "|" + tr + "|" + tg + "|" + tb;
                 byKey.computeIfAbsent(key, x -> new ArrayList<>()).add(boneName);
@@ -415,6 +474,7 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 out.add(new BoneTexGroup(m.texture, m.glow, m.blendMode, m.alpha, m.speedU, m.speedV, m.r, m.g, m.b,
                         java.util.Collections.unmodifiableSet(new LinkedHashSet<>(e.getValue()))));
             }
+            out.sort(java.util.Comparator.comparingInt(LrPolyMeshModel::boneTexPassPriority));
             return java.util.Collections.unmodifiableList(out);
         });
     }

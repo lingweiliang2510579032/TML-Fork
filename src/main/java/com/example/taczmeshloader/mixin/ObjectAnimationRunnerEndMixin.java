@@ -16,25 +16,25 @@ public abstract class ObjectAnimationRunnerEndMixin implements FxAnimationEndRea
     @Inject(method = "updateProgress(J)V", at = {
             @At(value = "INVOKE", target = "Lcom/tacz/guns/api/client/animation/ObjectAnimationRunner;stop()V"),
             @At(value = "INVOKE", target = "Lcom/tacz/guns/api/client/animation/ObjectAnimationRunner;hold()V")
-    }, require = 2)
+    }, require = 0)
     private void tml$beforeNaturalEnd(long deltaNs, CallbackInfo ci) {
         ObjectAnimationRunner runner = (ObjectAnimationRunner)(Object)this;
         tml$naturalEndPending = runner.isRunning() || tml$endReason == FxAnimationEndReason.NATURAL;
     }
 
-    @Inject(method = {"stop()V", "hold()V"}, at = @At("TAIL"), require = 2)
+    @Inject(method = {"stop()V", "hold()V"}, at = @At("TAIL"), require = 0)
     private void tml$recordEnd(CallbackInfo ci) {
         tml$endReason = tml$naturalEndPending ? FxAnimationEndReason.NATURAL : FxAnimationEndReason.CANCELLED;
         tml$naturalEndPending = false;
     }
 
-    @Inject(method = "reset()V", at = @At("HEAD"), require = 1)
+    @Inject(method = "reset()V", at = @At("HEAD"), require = 0)
     private void tml$resetEnd(CallbackInfo ci) {
         tml$naturalEndPending = false;
         tml$endReason = FxAnimationEndReason.NONE;
     }
 
-    @Inject(method = "run()V", at = @At("HEAD"), require = 1)
+    @Inject(method = "run()V", at = @At("HEAD"), require = 0)
     private void tml$restartEnd(CallbackInfo ci) {
         tml$naturalEndPending = false;
         tml$endReason = FxAnimationEndReason.NONE;

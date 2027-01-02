@@ -101,7 +101,9 @@
     "gunext.GunExtShootKeyMixin",
     "tso.TsoPipLensRendererMixin",
     "tso.BedrockGunModelStencilMixin",
-    "KillFxDeathPoofMixin"
+    "KillFxDeathPoofMixin",
+    "audio.ObjectAnimationRunnerAudioMixin",
+    "audio.SoundPlayManagerAudioMixin"
   ],
   "injectors": {
     "defaultRequire": 1

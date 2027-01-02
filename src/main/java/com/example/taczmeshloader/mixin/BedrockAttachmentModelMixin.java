@@ -1,5 +1,6 @@
 package com.example.taczmeshloader.mixin;
 
+import com.example.taczmeshloader.render.ReticleDepthRenderTypes;
 import com.example.taczmeshloader.tacz.TaczPolyMeshAttachmentModel;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -7,33 +8,85 @@ import com.tacz.guns.client.model.BedrockAttachmentModel;
 import com.tacz.guns.client.model.bedrock.BedrockPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
 
-/**
- * TacZ の ocular / ocular_ring / division（スコープ処理用ボーン）をメッシュモデルでも動作させるための Mixin。
- *
- * <p>TacZ は ocular を private メソッド renderTempPart() で描画するが、これは
- * BedrockPart のキューブしか描かない。メッシュのみの ocular だとステンシルに何も
- * 書き込まれないため、renderTempPart() の先頭に介入し、TacZ がキューブを書き込むのと
- * 同じバッファに ocular のメッシュを先に書き込んでおく（確定は TacZ に任せる）。</p>
- *
- * <p>一人称スコープ時の ocular_ring も同様に、TacZ の描画タイミング
- * （ocular のステンシル書き込みより前）でメッシュを描画させる。</p>
- *
- * <p>division（レティクル）も同様に、TacZ が指定したステンシル条件のまま
- * メッシュを描画させる。</p>
- *
- * <p>TaczPolyMeshAttachmentModel 以外（通常の TacZ アタッチメント）や、
- * それ以外のパーツ（scope_body）では何もしない。</p>
- */
 @Mixin(value = BedrockAttachmentModel.class, remap = false)
 public class BedrockAttachmentModelMixin {
+
+    @Shadow
+    protected List<List<BedrockPart>> divisionNodePaths;
+
+    @Unique
+    private boolean tml$isDivisionPath(List<BedrockPart> candidate) {
+        if (candidate == null || candidate.isEmpty() || this.divisionNodePaths == null || this.divisionNodePaths.isEmpty()) {
+            return false;
+        }
+        BedrockPart candLeaf = candidate.get(candidate.size() - 1);
+        for (List<BedrockPart> divPath : this.divisionNodePaths) {
+            if (divPath == candidate) {
+                return true;
+            }
+            if (divPath != null && !divPath.isEmpty() && divPath.get(divPath.size() - 1) == candLeaf) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @ModifyVariable(
+            method = "renderTempPart(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;"
+                    + "Lnet/minecraft/client/renderer/RenderType;IILjava/util/List;FLnet/minecraft/client/renderer/MultiBufferSource;)V",
+            at = @At("HEAD"),
+            argsOnly = true,
+            require = 0
+    )
+    private RenderType tml$useShaderDepthReticleRenderType(RenderType original,
+                                                           PoseStack poseStack,
+                                                           ItemDisplayContext transformType,
+                                                           RenderType renderTypeArg,
+                                                           int light,
+                                                           int overlay,
+                                                           List<BedrockPart> path,
+                                                           float alpha,
+                                                           MultiBufferSource bufferSource) {
+        if (transformType != null && transformType.firstPerson()
+                && ReticleDepthRenderTypes.isUsingShaderPack()
+                && tml$isDivisionPath(path)) {
+            ResourceLocation tex = ReticleDepthRenderTypes.currentAttachmentTexture();
+            if (tex != null) {
+                return ReticleDepthRenderTypes.divisionRenderType(tex);
+            }
+        }
+        return original;
+    }
+
+    @Inject(
+            method = "renderDivisionOnly",
+            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;disableDepthTest()V", shift = At.Shift.AFTER),
+            require = 0
+    )
+    private void tml$enableAlwaysDepthForShaderDivision(CallbackInfo ci) {
+        if (ReticleDepthRenderTypes.isUsingShaderPack()) {
+            ReticleDepthRenderTypes.applyShaderDivisionDepthState();
+        }
+    }
+
+    @Inject(method = "renderDivisionOnly", at = @At("RETURN"), require = 0)
+    private void tml$restoreLequalAfterShaderDivision(CallbackInfo ci) {
+        if (ReticleDepthRenderTypes.isUsingShaderPack()) {
+            ReticleDepthRenderTypes.restorePostDivisionDepthState();
+        }
+    }
 
     /**
      * 【TacZ 1.2.0（公式 NeoForge 版）対応】TacZ 1.2.0 で renderTempPart に「不透明度 alpha」と

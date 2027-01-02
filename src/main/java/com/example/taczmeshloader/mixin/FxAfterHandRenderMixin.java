@@ -4,6 +4,7 @@ import com.example.taczmeshloader.nzmrender.NativeLatePass;
 import com.example.taczmeshloader.render.FxParticles;
 import com.example.taczmeshloader.render.GunSurfacePass;
 import com.example.taczmeshloader.render.MeleeSurfaceRenderer;
+import com.example.taczmeshloader.render.MeleeTranslucentHandPass;
 import net.minecraft.client.renderer.GameRenderer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -28,6 +29,7 @@ public class FxAfterHandRenderMixin {
     private void tml$drawFxAfterHand(net.minecraft.client.DeltaTracker deltaTracker, boolean renderLevel, CallbackInfo ci) {
         MeleeSurfaceRenderer.present();
         GunSurfacePass.presentOpaque();
+        MeleeTranslucentHandPass.present();
         NativeLatePass.present();
         com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer.renderAfterHand();
         FxParticles.renderAfterHand();

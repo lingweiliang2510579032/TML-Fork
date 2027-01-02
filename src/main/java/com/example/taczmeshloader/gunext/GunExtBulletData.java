@@ -41,6 +41,8 @@ public final class GunExtBulletData {
     public int targetEntityId;
     public float turnRateDeg;
     public float homingSpeed;
+    public boolean homingOnBounce;
+    public float homingRange;
     public int rgbColor;
     public float orbScale;
     public boolean selfDamage;
@@ -53,6 +55,7 @@ public final class GunExtBulletData {
     public transient int lastBounceEntityId = -1;
     public transient int lastEntityBounceTick = -10;
     @Nullable public transient java.util.Set<Integer> sweptEntityIds;
+    @Nullable public transient java.util.Set<Integer> hitHistoryEntityIds;
 
     public GunExtBulletData() {
         this.mode = Mode.NONE;
@@ -74,8 +77,10 @@ public final class GunExtBulletData {
         d.knockback = spec.explosionKnockback;
         d.damageOverride = -1f;
         d.targetEntityId = -1;
-        d.turnRateDeg = 0f;
+        d.turnRateDeg = spec.homingTurnDeg;
         d.homingSpeed = 0f;
+        d.homingOnBounce = spec.homingOnBounce;
+        d.homingRange = spec.homingRange;
         d.rgbColor = spec.rgbColor;
         d.orbScale = spec.orbScale;
         d.selfDamage = spec.selfDamage;
@@ -130,6 +135,8 @@ public final class GunExtBulletData {
         buf.writeVarInt(d.targetEntityId);
         buf.writeFloat(d.turnRateDeg);
         buf.writeFloat(d.homingSpeed);
+        buf.writeBoolean(d.homingOnBounce);
+        buf.writeFloat(d.homingRange);
         buf.writeInt(d.rgbColor);
         buf.writeFloat(d.orbScale);
         buf.writeBoolean(d.selfDamage);
@@ -159,6 +166,8 @@ public final class GunExtBulletData {
         d.targetEntityId = buf.readVarInt();
         d.turnRateDeg = buf.readFloat();
         d.homingSpeed = buf.readFloat();
+        d.homingOnBounce = buf.readBoolean();
+        d.homingRange = buf.readFloat();
         d.rgbColor = buf.readInt();
         d.orbScale = buf.readFloat();
         d.selfDamage = buf.readBoolean();

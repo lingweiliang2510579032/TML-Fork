@@ -3,6 +3,8 @@ package com.example.taczmeshloader.gunext.client;
 import com.example.taczmeshloader.gunext.GunExtConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
+import com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator;
+import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.item.IGun;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -10,7 +12,14 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -18,6 +27,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.LayeredDraw;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.common.Tags;
 
 import java.util.Locale;
 
@@ -291,6 +301,117 @@ public final class GunExtHudOverlay implements LayeredDraw.Layer {
                 g.pose().scale(0.75f, 0.75f, 1.0f);
                 g.drawString(mc.font, label, 0, 0, 0xFFD0F2FF, true);
                 g.pose().popPose();
+            }
+        }
+
+        // 5. ADS weakpoint target lock reticle & minimal combo badge (tml_weakpoint_combo)
+        if (cfg.weakpointCombo != null) {
+            renderWeakpointComboHud(mc, g, player, gunId, cfg.weakpointCombo, partialTick, sw, sh, cx);
+        }
+    }
+
+    private static void renderWeakpointComboHud(Minecraft mc, GuiGraphics g, LocalPlayer player,
+                                                ResourceLocation gunId, GunExtConfig.WeakpointComboSpec spec,
+                                                float partialTick, int sw, int sh, int cx) {
+        if (spec.showWeakpointHighlight && mc.level != null) {
+            float aimProg = 0f;
+            boolean reloading = false;
+            try {
+                aimProg = IClientPlayerGunOperator.fromLocalPlayer(player).getClientAimingProgress(partialTick);
+                reloading = IGunOperator.fromLivingEntity(player).getSynReloadState().getStateType().isReloading();
+            } catch (Throwable ignored) {}
+
+            if (!reloading && (!spec.requireAds || aimProg >= spec.adsThreshold)) {
+                float alphaRatio = spec.requireAds
+                        ? Math.max(0.18f, Math.min(1.0f, (aimProg - spec.adsThreshold) / Math.max(0.05f, 1.0f - spec.adsThreshold)))
+                        : 1.0f;
+                int alphaByte = Math.max(32, Math.min(240, Math.round(230f * alphaRatio)));
+                int rgb = spec.highlightColor & 0xFFFFFF;
+                int mainCol = (alphaByte << 24) | rgb;
+                int softCol = ((alphaByte / 2) << 24) | rgb;
+
+                Vec3 eyes = player.getEyePosition(partialTick);
+                Vec3 look = player.getViewVector(partialTick).normalize();
+                double cosMin = Math.cos(Math.toRadians(spec.highlightFovDeg));
+                double maxR2 = (double) spec.highlightRange * spec.highlightRange;
+                AABB search = player.getBoundingBox().inflate(spec.highlightRange);
+                float[] xy = new float[2];
+                int drawn = 0;
+
+                for (LivingEntity le : mc.level.getEntitiesOfClass(LivingEntity.class, search)) {
+                    if (drawn >= 8) break;
+                    if (le == player || !le.isAlive() || le instanceof ArmorStand || le.isInvisibleTo(player)) continue;
+                    if (spec.nonPlayerOnly && le instanceof Player) continue;
+                    if (spec.bossOnlyHighlight) {
+                        boolean isBossOrElite = le.getType().is(Tags.EntityTypes.BOSSES)
+                                || !le.canChangeDimensions(le.level(), le.level())
+                                || le.getMaxHealth() >= spec.highlightMinHealth;
+                        if (!isBossOrElite) continue;
+                    }
+                    Vec3 headPos = le.getPosition(partialTick).add(0.0, le.getEyeHeight(), 0.0);
+                    Vec3 to = headPos.subtract(eyes);
+                    double d2 = to.lengthSqr();
+                    if (d2 < 0.25 || d2 > maxR2) continue;
+                    double dist = Math.sqrt(d2);
+                    if (to.scale(1.0 / dist).dot(look) < cosMin) continue;
+
+                    BlockHitResult los = mc.level.clip(new ClipContext(
+                            eyes, headPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                    if (los.getType() != HitResult.Type.MISS
+                            && los.getLocation().distanceToSqr(eyes) < d2 - 0.36) {
+                        continue;
+                    }
+                    if (!GunExtWorldVfxRenderer.projectWorldToGui(headPos.x, headPos.y, headPos.z, sw, sh, xy)) {
+                        continue;
+                    }
+
+                    drawn++;
+                    g.pose().pushPose();
+                    g.pose().translate(xy[0], xy[1], 0f);
+                    g.fill(-9, 0, -5, 1, mainCol);
+                    g.fill(6, 0, 10, 1, mainCol);
+                    g.fill(0, -9, 1, -5, mainCol);
+                    g.fill(0, 6, 1, 10, mainCol);
+                    g.fill(-1, -1, 2, 2, softCol);
+                    g.pose().mulPose(Axis.ZP.rotationDegrees(45.0f));
+                    g.renderOutline(-5, -5, 10, 10, mainCol);
+                    g.pose().popPose();
+                }
+            }
+        }
+
+        if (spec.showHud) {
+            GunExtClient.WeakpointComboSnapshot snap = GunExtClient.getWeakpointComboHud(gunId);
+            if (snap != null && snap.combo > 0) {
+                long nowMs = System.currentTimeMillis();
+                long remainMs = Math.max(0L, snap.expireAtMs - nowMs);
+                if (remainMs > 0L) {
+                    boolean atMax = snap.combo >= snap.maxCombo;
+                    int baseRgb = atMax ? spec.hudMaxColor : spec.hudColor;
+                    int textCol = 0xFF000000 | (baseRgb & 0xFFFFFF);
+                    long sinceHit = nowMs - snap.lastHitMs;
+                    float pulse = (sinceHit >= 0L && sinceHit < 160L)
+                            ? (1.15f + 0.22f * (1.0f - sinceHit / 160.0f))
+                            : 1.15f;
+
+                    String badge = "\u00D7" + snap.combo;
+                    int tw = mc.font.width(badge);
+                    int by = sh - 68;
+
+                    g.pose().pushPose();
+                    g.pose().translate(cx, by, 0f);
+                    g.pose().scale(pulse, pulse, 1.0f);
+                    g.drawString(mc.font, badge, -tw / 2, -4, textCol, true);
+                    g.pose().popPose();
+
+                    float ratio = Math.max(0f, Math.min(1f, remainMs / (float) Math.max(50L, snap.totalDurationMs)));
+                    int barW = 34;
+                    int bx = cx - barW / 2;
+                    int barY = by + 7;
+                    g.fill(bx - 1, barY - 1, bx + barW + 1, barY + 3, 0x88060D14);
+                    int fillW = Math.max(1, Math.round(barW * ratio));
+                    g.fill(bx, barY, bx + fillW, barY + 2, textCol);
+                }
             }
         }
     }

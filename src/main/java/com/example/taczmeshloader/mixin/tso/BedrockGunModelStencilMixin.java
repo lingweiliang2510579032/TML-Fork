@@ -1,12 +1,13 @@
 package com.example.taczmeshloader.mixin.tso;
 
 import com.example.taczmeshloader.compat.tso.TsoCompat;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.tacz.guns.client.model.BedrockGunModel;
 import com.tacz.guns.util.RenderHelper;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * メッシュ銃 + スコープ + TaCZ: Scope Overhaul（TSO）の組み合わせ用。
@@ -37,30 +38,77 @@ public class BedrockGunModelStencilMixin {
                     + "Lnet/minecraft/world/item/ItemDisplayContext;Lnet/minecraft/client/renderer/RenderType;II"
                     + "FFFFLnet/minecraft/client/renderer/MultiBufferSource;)V";
 
-    @Redirect(method = RENDER,
+    @org.spongepowered.asm.mixin.injection.Inject(method = RENDER, at = @At("HEAD"), require = 0)
+    private void tml$pushClassicGunContext(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                                           net.minecraft.world.item.ItemStack stack,
+                                           net.minecraft.world.item.ItemDisplayContext context,
+                                           net.minecraft.client.renderer.RenderType renderType,
+                                           int light, int overlay,
+                                           float r, float g, float b, float a,
+                                           net.minecraft.client.renderer.MultiBufferSource bufferSource,
+                                           org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.example.taczmeshloader.tacz.ClassicSniperScopeManager.pushLocalFirstPersonGunContext(stack, context);
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = RENDER, at = @At("RETURN"), require = 0)
+    private void tml$popClassicGunContext(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                                          net.minecraft.world.item.ItemStack stack,
+                                          net.minecraft.world.item.ItemDisplayContext context,
+                                          net.minecraft.client.renderer.RenderType renderType,
+                                          int light, int overlay,
+                                          float r, float g, float b, float a,
+                                          net.minecraft.client.renderer.MultiBufferSource bufferSource,
+                                          org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.example.taczmeshloader.tacz.ClassicSniperScopeManager.popLocalFirstPersonGunContext(stack, context);
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(
+            method = RENDER,
+            at = @At(value = "INVOKE",
+                    target = "Lcom/tacz/guns/client/model/BedrockAnimatedModel;render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/item/ItemDisplayContext;Lnet/minecraft/client/renderer/RenderType;IIFFFFLnet/minecraft/client/renderer/MultiBufferSource;)V"),
+            cancellable = true,
+            require = 0)
+    private void tml$hideGunBodyInClassicScopeAds(com.mojang.blaze3d.vertex.PoseStack poseStack,
+                                                  net.minecraft.world.item.ItemStack stack,
+                                                  net.minecraft.world.item.ItemDisplayContext context,
+                                                  net.minecraft.client.renderer.RenderType renderType,
+                                                  int light, int overlay,
+                                                  float r, float g, float b, float a,
+                                                  net.minecraft.client.renderer.MultiBufferSource bufferSource,
+                                                  org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (com.example.taczmeshloader.tacz.ClassicSniperScopeManager.shouldHideGunInClassicAds(stack, context)) {
+            RenderSystem.stencilFunc(org.lwjgl.opengl.GL11.GL_ALWAYS, 0, 0xFF);
+            RenderHelper.disableItemEntityStencilTest();
+            RenderSystem.clearStencil(0);
+            RenderSystem.clear(org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
+            ci.cancel();
+        }
+    }
+
+    @WrapOperation(method = RENDER,
             at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/RenderHelper;disableItemEntityStencilTest()V"),
             require = 0, remap = false)
-    private void taczmeshloader$keepStencilTest() {
+    private void taczmeshloader$keepStencilTest(Operation<Void> original) {
         if (TsoCompat.shouldKeepGunStencil()) {
             TsoCompat.markGunStencilClearSkipped();
             return;
         }
-        RenderHelper.disableItemEntityStencilTest();
+        original.call();
     }
 
-    @Redirect(method = RENDER,
+    @WrapOperation(method = RENDER,
             at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;clearStencil(I)V"),
             require = 0, remap = false)
-    private void taczmeshloader$keepStencilClearValue(int value) {
+    private void taczmeshloader$keepStencilClearValue(int value, Operation<Void> original) {
         if (TsoCompat.shouldKeepGunStencil()) return;
-        RenderSystem.clearStencil(value);
+        original.call(value);
     }
 
-    @Redirect(method = RENDER,
+    @WrapOperation(method = RENDER,
             at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;clear(IZ)V"),
             require = 0, remap = false)
-    private void taczmeshloader$keepStencilBuffer(int mask, boolean checkError) {
+    private void taczmeshloader$keepStencilBuffer(int mask, boolean checkError, Operation<Void> original) {
         if (TsoCompat.shouldKeepGunStencil()) return;
-        RenderSystem.clear(mask, checkError);
+        original.call(mask, checkError);
     }
 }

@@ -123,4 +123,43 @@ public final class TmlCommonConfig {
         refresh();
         return burnIgniteBlocks;
     }
+
+    public static void setKillsPerTrigger(int value) {
+        killsPerTrigger = clampKillsPerTrigger(value);
+    }
+
+    public static void setAlwaysTriggerOnBoss(boolean value) {
+        alwaysTriggerOnBoss = value;
+    }
+
+    public static void setCooldownTicksOverride(int value) {
+        cooldownTicksOverride = clampCooldownTicksOverride(value);
+    }
+
+    public static void setExplosionDestroyBlocks(boolean value) {
+        explosionDestroyBlocks = value;
+    }
+
+    public static void setBurnIgniteBlocks(boolean value) {
+        burnIgniteBlocks = value;
+    }
+
+    public static void save() {
+        try {
+            Files.createDirectories(FILE.getParent());
+            String text = String.join("\n",
+                    "# TacZ Mesh Loader common gameplay settings.",
+                    "explosion_destroy_blocks=" + explosionDestroyBlocks,
+                    "burn_ignite_blocks=" + burnIgniteBlocks,
+                    "kills_per_trigger=" + killsPerTrigger,
+                    "always_trigger_on_boss=" + alwaysTriggerOnBoss,
+                    "cooldown_ticks_override=" + cooldownTicksOverride,
+                    "");
+            Files.writeString(FILE, text, StandardCharsets.UTF_8);
+            lastModified = Files.getLastModifiedTime(FILE).toMillis();
+            lastCheck = System.currentTimeMillis();
+        } catch (Throwable t) {
+            LOGGER.warn("[TacZMeshLoader] Failed to save {}: {}", FILE, t.toString());
+        }
+    }
 }

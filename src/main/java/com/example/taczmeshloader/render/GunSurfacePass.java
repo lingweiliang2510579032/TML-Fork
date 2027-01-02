@@ -178,6 +178,27 @@ public final class GunSurfacePass {
         GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
     }
 
+    static boolean ensureOculusHandDepthCopied(int w, int h) {
+        long cur = BloomPostProcessor.currentFrameId();
+        if (cur > 0 && oculusDepthUpdatedFrame == cur && oculusHandDepthTex != 0
+                && oculusDepthW == w && oculusDepthH == h) {
+            return true;
+        }
+        if (copyOculusHandDepth(w, h)) {
+            oculusDepthUpdatedFrame = cur;
+            return true;
+        }
+        return false;
+    }
+
+    static int bindSharedOculusCompositeTarget(int mainColorTex) {
+        return bindOculusCompositeTarget(mainColorTex);
+    }
+
+    static void detachSharedOculusCompositeTarget() {
+        detachOculusCompositeTarget();
+    }
+
     private static void clearPending() {
         SurfaceOpaqueQueue.clear();
         pending = null;

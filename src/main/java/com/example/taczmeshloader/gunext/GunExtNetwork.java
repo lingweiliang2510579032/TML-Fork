@@ -46,7 +46,8 @@ public final class GunExtNetwork {
         CHAIN_LIGHTNING,
         EXPLOSION_BURST,
         CLIENT_SOUND,
-        BULLET_STATE;
+        BULLET_STATE,
+        WEAKPOINT_COMBO;
 
         public static SyncType fromOrdinal(int ord) {
             SyncType[] v = values();
@@ -256,6 +257,13 @@ public final class GunExtNetwork {
                     0, 0, 0, 0, 0, 0, 0, 0, null);
         }
 
+        public static SyncS2CPacket weakpointComboState(ResourceLocation weaponId, int combo, int maxCombo,
+                                                        int remainTicks, int totalTicks, boolean justHit) {
+            return new SyncS2CPacket(SyncType.WEAKPOINT_COMBO, weaponId, null,
+                    Math.max(0, combo), Math.max(1, maxCombo), Math.max(0, remainTicks), Math.max(1, totalTicks),
+                    justHit, 0, 0, 0, 0, 0, 0, 0, 0, null);
+        }
+
         public static SyncS2CPacket grabState(int grabberEntityId, int targetEntityId, boolean active,
                                               float r, float g, float b) {
             return grabState(grabberEntityId, targetEntityId, active, r, g, b, active ? 1 : 0, 0);
@@ -322,6 +330,15 @@ public final class GunExtNetwork {
                                                 double vx, double vy, double vz, boolean resting) {
             return new SyncS2CPacket(SyncType.BULLET_STATE, null, null,
                     entityId, targetEntityId, 0, 0, resting,
+                    px, py, pz, (float) vx, (float) vy, (float) vz, 0, 0, null);
+        }
+
+        public static SyncS2CPacket bulletState(int entityId, int targetEntityId, double px, double py, double pz,
+                                                double vx, double vy, double vz, boolean resting,
+                                                boolean smoothMidFlight, int bouncesLeft, boolean bounced) {
+            int flags = (smoothMidFlight ? 1 : 0) | (bounced ? 2 : 0);
+            return new SyncS2CPacket(SyncType.BULLET_STATE, null, null,
+                    entityId, targetEntityId, flags, Math.max(0, bouncesLeft) + 1, resting,
                     px, py, pz, (float) vx, (float) vy, (float) vz, 0, 0, null);
         }
 
