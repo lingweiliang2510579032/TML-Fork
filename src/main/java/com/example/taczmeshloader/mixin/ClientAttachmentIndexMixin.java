@@ -41,13 +41,13 @@ public class ClientAttachmentIndexMixin {
     @Shadow
     private float[] viewsFov;
 
-    @Inject(method = "checkDisplay", at = @At("RETURN"), require = 0)
+    @Inject(method = "checkDisplay(Lcom/tacz/guns/resource/pojo/AttachmentIndexPOJO;Lcom/tacz/guns/client/resource/index/ClientAttachmentIndex;)Lcom/tacz/guns/client/resource/pojo/display/attachment/AttachmentDisplay;", at = @At("RETURN"), require = 0)
     private static void tml$afterCheckDisplay(AttachmentIndexPOJO pojo, ClientAttachmentIndex index,
                                               CallbackInfoReturnable<AttachmentDisplay> cir) {
         ClassicSniperScopeManager.onCheckDisplay(pojo, index);
     }
 
-    @Inject(method = "getViewsFov", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = "getViewsFov()[F", at = @At("HEAD"), cancellable = true, require = 0)
     private void tml$overrideClassicViewsFov(CallbackInfoReturnable<float[]> cir) {
         float[] override = ClassicSniperScopeManager.overrideViewsFov((ClientAttachmentIndex) (Object) this, this.viewsFov);
         if (override != null) {
@@ -55,7 +55,7 @@ public class ClientAttachmentIndexMixin {
         }
     }
 
-    @Inject(method = "getAttachmentModel", at = @At("RETURN"), cancellable = true, require = 0)
+    @Inject(method = "getAttachmentModel()Lcom/tacz/guns/client/model/BedrockAttachmentModel;", at = @At("RETURN"), cancellable = true, require = 0)
     private void tml$overrideClassicAttachmentModel(CallbackInfoReturnable<BedrockAttachmentModel> cir) {
         BedrockAttachmentModel base = cir.getReturnValue();
         BedrockAttachmentModel swapped = ClassicSniperScopeManager.resolveAttachmentModel(
@@ -65,7 +65,7 @@ public class ClientAttachmentIndexMixin {
         }
     }
 
-    @Inject(method = "getModelTexture", at = @At("RETURN"), cancellable = true, require = 0)
+    @Inject(method = "getModelTexture()Lnet/minecraft/resources/ResourceLocation;", at = @At("RETURN"), cancellable = true, require = 0)
     private void tml$overrideClassicModelTexture(CallbackInfoReturnable<ResourceLocation> cir) {
         ResourceLocation base = cir.getReturnValue();
         ResourceLocation swapped = ClassicSniperScopeManager.resolveModelTexture(
