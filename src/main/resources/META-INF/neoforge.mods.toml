@@ -25,7 +25,7 @@ side="BOTH"
 
 [[mods]]
 modId="taczmeshloader"
-version="1.0.10"
+version="1.0.11"
 authors = "VellEagle, TML-Fork Maintainers"
 displayName="TML-Fork"
 displayURL = "https://github.com/lingweiliang2510579032/TML-Fork"
