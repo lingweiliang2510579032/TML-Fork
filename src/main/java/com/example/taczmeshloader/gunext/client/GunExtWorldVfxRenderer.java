@@ -455,6 +455,27 @@ public final class GunExtWorldVfxRenderer {
             boolean fpOwn = (ent instanceof net.minecraft.world.entity.projectile.Projectile proj
                     && proj.getOwner() == mc.player
                     && mc.options.getCameraType().isFirstPerson());
+            if (bd.mode == GunExtBulletData.Mode.RICOCHET) {
+                double minDist = fpOwn ? 2.15 : 0.45;
+                if (dist < minDist) continue;
+                double fadeSpan = fpOwn ? 1.35 : 0.55;
+                float nearFade = (float) Math.min(1.0, Math.max(0.0, (dist - minDist) / fadeSpan));
+                if (fpOwn && dist < 5.4) {
+                    Vec3 vLook = new Vec3(lookDir.x, lookDir.y, lookDir.z);
+                    if (vLook.lengthSqr() > 1e-6) {
+                        vLook = vLook.normalize();
+                        Vec3 camRight = vLook.cross(new Vec3(0, 1, 0));
+                        camRight = camRight.lengthSqr() > 1e-4 ? camRight.normalize() : new Vec3(1, 0, 0);
+                        Vec3 camUp = camRight.cross(vLook).normalize();
+                        double tMuz = Math.min(1.0, Math.max(0.0, (5.4 - dist) / (5.4 - minDist)));
+                        ex += camRight.x * (0.34 * tMuz) + camUp.x * (-0.30 * tMuz);
+                        ey += camRight.y * (0.34 * tMuz) + camUp.y * (-0.30 * tMuz);
+                        ez += camRight.z * (0.34 * tMuz) + camUp.z * (-0.30 * tMuz);
+                    }
+                }
+                drawCrescentEnergyWave(bb, m, ex, ey, ez, ent.getDeltaMovement(), lookDir, dist, s, r, g, b, nearFade);
+                continue;
+            }
             double minDist = fpOwn ? Math.max(0.85, s * 2.8) : Math.max(0.45, s * 1.5);
             if (dist < minDist) continue;
             double fadeSpan = fpOwn ? 1.15 : 0.85;
@@ -823,6 +844,140 @@ public final class GunExtWorldVfxRenderer {
             putV(bb, m, x0, y0, z0, r, g, b, 0f, 0, 0, hdrLight);
             putV(bb, m, x1, y1, z1, r, g, b, 0f, 1, 0, hdrLight);
             putV(bb, m, cx, cy, cz, r, g, b, centerAlpha, 0.5f, 0.5f, hdrLight);
+        }
+    }
+
+    private static void drawFeatheredRibbon(BufferBuilder bb, Matrix4f m,
+                                            Vec3 a, Vec3 b, float hwA, float hwB,
+                                            float rIn, float gIn, float bIn, float alphaA, float alphaB,
+                                            float rOut, float gOut, float bOut,
+                                            int hdrIn, int hdrOut) {
+        if (alphaA <= 1e-4f && alphaB <= 1e-4f) return;
+        Vec3 seg = b.subtract(a);
+        if (seg.lengthSqr() < 1e-6) return;
+        Vec3 view = a.add(b).scale(-0.5);
+        Vec3 perp = seg.cross(view);
+        if (perp.lengthSqr() < 1e-6) {
+            perp = seg.cross(new Vec3(0, 1, 0));
+            if (perp.lengthSqr() < 1e-6) perp = new Vec3(1, 0, 0);
+        }
+        Vec3 perpNorm = perp.normalize();
+        Vec3 pA = perpNorm.scale(hwA);
+        Vec3 pB = perpNorm.scale(hwB);
+
+        // Upper feathered half: spine (alpha) -> +perp (0)
+        putV(bb, m, (float) a.x, (float) a.y, (float) a.z, rIn, gIn, bIn, alphaA, 0.5f, 0, hdrIn);
+        putV(bb, m, (float) (a.x + pA.x), (float) (a.y + pA.y), (float) (a.z + pA.z), rOut, gOut, bOut, 0f, 1, 0, hdrOut);
+        putV(bb, m, (float) (b.x + pB.x), (float) (b.y + pB.y), (float) (b.z + pB.z), rOut, gOut, bOut, 0f, 1, 1, hdrOut);
+        putV(bb, m, (float) b.x, (float) b.y, (float) b.z, rIn, gIn, bIn, alphaB, 0.5f, 1, hdrIn);
+
+        // Lower feathered half: -perp (0) -> spine (alpha)
+        putV(bb, m, (float) (a.x - pA.x), (float) (a.y - pA.y), (float) (a.z - pA.z), rOut, gOut, bOut, 0f, 0, 0, hdrOut);
+        putV(bb, m, (float) a.x, (float) a.y, (float) a.z, rIn, gIn, bIn, alphaA, 0.5f, 0, hdrIn);
+        putV(bb, m, (float) b.x, (float) b.y, (float) b.z, rIn, gIn, bIn, alphaB, 0.5f, 1, hdrIn);
+        putV(bb, m, (float) (b.x - pB.x), (float) (b.y - pB.y), (float) (b.z - pB.z), rOut, gOut, bOut, 0f, 0, 1, hdrOut);
+    }
+
+    private static void drawCrescentEnergyWave(BufferBuilder bb, Matrix4f m,
+                                               double cx, double cy, double cz,
+                                               Vec3 vel, Vector3f camLook, double dist,
+                                               float orbScale, float r, float g, float b, float nearFade) {
+        Vec3 fwdV = (vel != null && vel.lengthSqr() > 1e-6)
+                ? vel.normalize()
+                : new Vec3(camLook.x, camLook.y, camLook.z).normalize();
+        Vec3 upRef = Math.abs(fwdV.y) > 0.94 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+        Vec3 rightV = fwdV.cross(upRef).normalize();
+        Vec3 upV = rightV.cross(fwdV).normalize();
+
+        float fullW = Math.max(0.68f, orbScale * 1.65f);
+        float expandT = Math.min(1.0f, Math.max(0.0f, (float) ((dist - 2.05) / 3.20)));
+        float w = Math.min(fullW * (0.28f + 0.72f * expandT), (float) (dist * 0.28));
+        int segs = 24;
+        Vec3[] pLead = new Vec3[segs + 1];
+        Vec3[] pMid = new Vec3[segs + 1];
+        Vec3[] pTrail = new Vec3[segs + 1];
+        float[] envArr = new float[segs + 1];
+
+        for (int i = 0; i <= segs; i++) {
+            float u = -1.0f + (2.0f * i) / segs;
+            float u2 = u * u;
+            float oneMinusU2 = Math.max(0f, 1.0f - u2);
+            float env = (float) Math.pow(oneMinusU2, 1.10);
+            envArr[i] = env;
+
+            double lat = u * w;
+            double lead = (0.44f - 0.96f * u2) * w;
+            double chord = 0.54f * w * env;
+            double arch = (0.09f * oneMinusU2 - 0.03f) * w;
+
+            double bx = cx + rightV.x * lat;
+            double by = cy + rightV.y * lat;
+            double bz = cz + rightV.z * lat;
+
+            pLead[i] = new Vec3(
+                    bx + fwdV.x * lead + upV.x * arch,
+                    by + fwdV.y * lead + upV.y * arch,
+                    bz + fwdV.z * lead + upV.z * arch);
+            double midFwd = lead - chord * 0.35;
+            double midArch = arch * 0.95;
+            pMid[i] = new Vec3(
+                    bx + fwdV.x * midFwd + upV.x * midArch,
+                    by + fwdV.y * midFwd + upV.y * midArch,
+                    bz + fwdV.z * midFwd + upV.z * midArch);
+            double trFwd = lead - chord;
+            double trArch = arch * 0.86;
+            pTrail[i] = new Vec3(
+                    bx + fwdV.x * trFwd + upV.x * trArch,
+                    by + fwdV.y * trFwd + upV.y * trArch,
+                    bz + fwdV.z * trFwd + upV.z * trArch);
+        }
+
+        // Preserve vibrant ocean-cyan chromaticity under both vanilla and Oculus HDR tonemapping (avoid UV2 over-saturation)
+        float rOcean = r * r * 0.42f;
+        float gOcean = g * 0.78f;
+        float bOcean = b;
+        float rAqua = Math.min(1f, r * 0.72f + 0.06f);
+        float gAqua = Math.min(1f, g * 0.96f);
+        float bAqua = 1.0f;
+        float rIce = Math.min(1f, r + 0.46f);
+        float gIce = Math.min(1f, g + 0.54f);
+
+        for (int i = 0; i < segs; i++) {
+            Vec3 l0 = pLead[i], l1 = pLead[i + 1];
+            Vec3 m0 = pMid[i], m1 = pMid[i + 1];
+            Vec3 t0 = pTrail[i], t1 = pTrail[i + 1];
+            float v0 = envArr[i], v1 = envArr[i + 1];
+            float e0 = (float) Math.sqrt(v0);
+            float e1 = (float) Math.sqrt(v1);
+
+            // 1. Cohesive swept-back 3D crescent blade wake (single shared leading spine l0..l1 -> m0..m1 -> t0..t1 fade to 0)
+            putV(bb, m, (float) l0.x, (float) l0.y, (float) l0.z, rAqua, gAqua, bAqua, 0.58f * nearFade * e0, 0, 0, 24);
+            putV(bb, m, (float) l1.x, (float) l1.y, (float) l1.z, rAqua, gAqua, bAqua, 0.58f * nearFade * e1, 1, 0, 24);
+            putV(bb, m, (float) m1.x, (float) m1.y, (float) m1.z, rOcean, gOcean, bOcean, 0.34f * nearFade * e1, 1, 0.4f, 20);
+            putV(bb, m, (float) m0.x, (float) m0.y, (float) m0.z, rOcean, gOcean, bOcean, 0.34f * nearFade * e0, 0, 0.4f, 20);
+
+            putV(bb, m, (float) m0.x, (float) m0.y, (float) m0.z, rOcean, gOcean, bOcean, 0.34f * nearFade * e0, 0, 0.4f, 20);
+            putV(bb, m, (float) m1.x, (float) m1.y, (float) m1.z, rOcean, gOcean, bOcean, 0.34f * nearFade * e1, 1, 0.4f, 20);
+            putV(bb, m, (float) t1.x, (float) t1.y, (float) t1.z, rOcean, gOcean, bOcean, 0f, 1, 1, 18);
+            putV(bb, m, (float) t0.x, (float) t0.y, (float) t0.z, rOcean, gOcean, bOcean, 0f, 0, 1, 18);
+
+            // 2. Softly-feathered camera-facing half-moon aura & razor ice-cyan core along the exact same spine l0..l1 (zero hard edges!)
+            float hwOuter0 = w * (0.012f + 0.135f * v0);
+            float hwOuter1 = w * (0.012f + 0.135f * v1);
+            float hwMid0 = w * (0.006f + 0.068f * v0);
+            float hwMid1 = w * (0.006f + 0.068f * v1);
+            float hwCore0 = w * (0.002f + 0.024f * v0);
+            float hwCore1 = w * (0.002f + 0.024f * v1);
+
+            drawFeatheredRibbon(bb, m, l0, l1, hwOuter0, hwOuter1,
+                    rOcean, gOcean, bOcean, 0.56f * nearFade * e0, 0.56f * nearFade * e1,
+                    rOcean, gOcean, bOcean, 22, 18);
+            drawFeatheredRibbon(bb, m, l0, l1, hwMid0, hwMid1,
+                    rAqua, gAqua, bAqua, 0.78f * nearFade * e0, 0.78f * nearFade * e1,
+                    rOcean, gOcean, bOcean, 26, 20);
+            drawFeatheredRibbon(bb, m, l0, l1, hwCore0, hwCore1,
+                    rIce, gIce, 1.0f, 0.90f * nearFade * e0, 0.90f * nearFade * e1,
+                    rAqua, gAqua, bAqua, 30, 24);
         }
     }
 

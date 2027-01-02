@@ -15,7 +15,8 @@ public final class GunExtBulletData {
         NONE,
         BOUNCE_GRENADE,
         ENERGY_ORB,
-        HOMING_MISSILE;
+        HOMING_MISSILE,
+        RICOCHET;
 
         public static Mode fromOrdinal(int ord) {
             Mode[] v = values();
@@ -51,6 +52,7 @@ public final class GunExtBulletData {
     public transient int lastBounceTick = -10;
     public transient int lastBounceEntityId = -1;
     public transient int lastEntityBounceTick = -10;
+    @Nullable public transient java.util.Set<Integer> sweptEntityIds;
 
     public GunExtBulletData() {
         this.mode = Mode.NONE;

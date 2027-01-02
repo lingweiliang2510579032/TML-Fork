@@ -23,7 +23,8 @@ public final class LrBoneTexturePass {
     private static String classifyMode(PolyMeshModel model, String boneName) {
         if (model.isGlowOpaqueBone(boneName)) return "glow_opaque";
         if (model.isGlowBone(boneName)) return "glow";
-        if (boneName.toLowerCase(Locale.ROOT).contains("translucent")) return "glass";
+        String lower = boneName.toLowerCase(Locale.ROOT);
+        if (lower.contains("translucent") || lower.contains("lens_glass")) return "glass";
         return "opaque";
     }
 

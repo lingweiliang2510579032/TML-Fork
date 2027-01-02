@@ -252,6 +252,8 @@ public final class GunSkinCatalog {
         if (held == null || held.isEmpty()) return false;
         ResourceLocation main = geoOfStack(held);
         if (main != null && main.equals(modelGeo)) return true;
+        ResourceLocation baseGeo = baseGeoOfStack(held);
+        if (baseGeo != null && baseGeo.equals(modelGeo)) return true;
         IGun gun = IGun.getIGunOrNull(held);
         if (gun == null) return false;              // 手持根本不是枪 ⇒ 不可能是它的模型
         try {
@@ -301,10 +303,38 @@ public final class GunSkinCatalog {
         return null;
     }
 
+    /**
+     * Resolves the weapon's base (un-redirected) geo location even when an external
+     * {@code tml_skin_addons} {@code "display"} override is active on {@code stack}.
+     */
+    @javax.annotation.Nullable
+    public static ResourceLocation baseGeoOfStack(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        IGun gun = IGun.getIGunOrNull(stack);
+        if (gun == null) return null;
+        try {
+            var instance = AddonGunDisplayRouter.getBaseGunDisplay(stack).orElse(null);
+            if (instance instanceof GunDisplayIdAccess access) {
+                ResourceLocation geo = resolveGunDisplayGeo(access.taczmeshloader$displayId());
+                if (geo != null) return geo;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            ResourceLocation displayId = gun.getGunDisplayId(stack);
+            if (displayId != null && !"tacz:default".equals(displayId.toString())) {
+                return resolveGunDisplayGeo(displayId);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     public static Info forStack(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return EMPTY_INFO;
         IGun gun = IGun.getIGunOrNull(stack);
-        ResourceLocation geo = geoOfStack(stack);
+        ResourceLocation geo = (gun != null) ? baseGeoOfStack(stack) : null;
+        if (geo == null) geo = geoOfStack(stack);
         if (geo == null) {
             // 只报前几条：别的枪包的枪本来就不在 TML 管辖内（一个整合包里几十把），逐把报纯属噪音
             if (com.example.taczmeshloader.util.TmlDebug.ENABLED && gun != null && GEO_MISS_LOG.getAndDecrement() > 0) {

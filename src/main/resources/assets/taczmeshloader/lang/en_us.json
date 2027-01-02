@@ -126,9 +126,12 @@
   "taczmeshloader.charm_picker.open_editor": "Open 3D Editor",
   "taczmeshloader.charm_picker.back": "Back",
   "taczmeshloader.charm_editor.title": "3D Charm & Doll Editor",
-  "taczmeshloader.charm_editor.viewport_hint": "LMB Drag: 360° Orbit · RMB Drag: Pan · Wheel: Zoom",
+  "taczmeshloader.charm_editor.viewport_hint": "LMB: Orbit (2x Focus) · RMB/MMB: Pan · Wheel: Zoom / Adjust Slider",
   "taczmeshloader.charm_editor.view_orbit": "Free 360°",
   "taczmeshloader.charm_editor.view_1p": "1P Stance",
+  "taczmeshloader.charm_editor.focus_cam": "Focus",
+  "taczmeshloader.charm_editor.focused": "Focused on charm (%sx)",
+  "taczmeshloader.charm_editor.zoom_badge": "Zoom %sx",
   "taczmeshloader.charm_editor.side_cam": "Side",
   "taczmeshloader.charm_editor.reset_cam": "Reset",
   "taczmeshloader.charm_editor.gizmo_on": "Axes:On",
@@ -166,5 +169,6 @@
   "taczmeshloader.hud.gravity_grab_active": "Gravity Tether",
   "key.categories.taczmeshloader": "TML-Fork Extensions",
   "key.taczmeshloader.melee_skill": "Melee Active Skill",
+  "key.taczmeshloader.pve_pvp_switch": "Toggle Weapon PVE/PVP Mode",
   "taczmeshloader.hud.melee_rush_ready": "RUSH READY"
 }

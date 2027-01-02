@@ -487,12 +487,13 @@ public final class CharmRenderer {
             resetPoseStackToIdentity(charmPose);
             applySocketTransform(charmPose, socketMat, sock, 1.0f, scratch);
 
-            boolean showGizmo = CharmEditorSession.isActive()
-                    && CharmEditorSession.isShowGizmo()
+            if (CharmEditorSession.isActive()
                     && ctx.firstPerson()
-                    && CharmEditorSession.isEditingGun(gunStack, CharmDefinition.MOUNT_PENDANT);
-            if (showGizmo) {
-                renderEditorGizmo(socketMat, sock, buffers, scratch);
+                    && CharmEditorSession.isEditingGun(gunStack, CharmEditorSession.getMountType())) {
+                CharmEditorSession.reportCharmAnchorFromPose(charmPose.last().pose());
+                if (CharmEditorSession.isShowGizmo()) {
+                    renderEditorGizmo(socketMat, sock, buffers, scratch);
+                }
             }
 
             long nowNs = System.nanoTime();
@@ -657,12 +658,13 @@ public final class CharmRenderer {
             resetPoseStackToIdentity(charmPose);
             applySocketTransform(charmPose, socketMat, sock, def.scale(), scratch);
 
-            boolean showGizmo = CharmEditorSession.isActive()
-                    && CharmEditorSession.isShowGizmo()
+            if (CharmEditorSession.isActive()
                     && ctx.firstPerson()
-                    && CharmEditorSession.isEditingGun(gunStack, def.mountType());
-            if (showGizmo) {
-                renderEditorGizmo(socketMat, sock, buffers, scratch);
+                    && CharmEditorSession.isEditingGun(gunStack, def.mountType())) {
+                CharmEditorSession.reportCharmAnchorFromPose(charmPose.last().pose());
+                if (CharmEditorSession.isShowGizmo()) {
+                    renderEditorGizmo(socketMat, sock, buffers, scratch);
+                }
             }
 
             long nowNs = System.nanoTime();
@@ -881,7 +883,7 @@ public final class CharmRenderer {
             VertexConsumer vc = buffers.getBuffer(linesRt);
             Matrix4f mat = entry.pose();
             Matrix3f norm = entry.normal();
-            float len = 0.09f;
+            float len = 0.09f / Math.max(1.0f, (float) Math.sqrt(Math.max(1.0f, CharmEditorSession.getZoom())) * 0.55f);
 
             // +X Red
             vc.vertex(mat, 0f, 0f, 0f).color(255, 65, 65, 255).normal(norm, 1f, 0f, 0f).endVertex();

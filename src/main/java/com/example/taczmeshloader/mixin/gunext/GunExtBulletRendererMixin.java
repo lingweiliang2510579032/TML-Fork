@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Suppresses default TaCZ bullet/tracer geometry for GunExt special projectiles
- * (energy orbs, bounce grenades, homing missiles) rendered via {@code GunExtWorldVfxRenderer}.
+ * (energy orbs, bounce grenades, homing missiles, ricochet crescent waves) rendered via {@code GunExtWorldVfxRenderer}.
  */
 @Mixin(value = EntityBulletRenderer.class, remap = false)
 public abstract class GunExtBulletRendererMixin {

@@ -30,7 +30,8 @@ public final class GunExtNetwork {
         MISSILE_FIRE,
         GRAB_START,
         GRAB_STOP,
-        GRAB_THROW;
+        GRAB_THROW,
+        PVE_PVP_SWITCH;
 
         public static Action fromOrdinal(int ord) {
             Action[] v = values();

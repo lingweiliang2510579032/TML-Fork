@@ -6,6 +6,8 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "taczmeshloader.refmap.json",
   "client": [
+    "TimelessApiAddonDisplayMixin",
+    "AnimateGeoItemRendererAddonMixin",
     "GunDisplayInstanceMixin",
     "GunSlotSkinMixin",
     "BedrockGunModelStencilMixin",
@@ -80,12 +82,14 @@
     "BedrockGunModelCharmMixin",
     "CharmEditorRefitMixin",
     "CharmEditorCameraMixin",
+    "rig.NativeRigMotionSuppressMixin",
     "gunext.GunExtFireSelectClientMixin",
     "gunext.GunExtShootKeyMixin",
     "gunext.GunExtLocalShootMixin",
     "gunext.GunExtAutoReloadMixin",
     "gunext.GunExtBulletRendererMixin",
-    "geckolib.GeckoLibCacheMixin"
+    "geckolib.GeckoLibCacheMixin",
+    "KillFxDeathPoofMixin"
   ],
   "injectors": {
     "defaultRequire": 1

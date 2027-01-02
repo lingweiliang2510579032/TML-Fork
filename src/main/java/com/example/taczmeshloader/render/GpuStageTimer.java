@@ -184,6 +184,17 @@ public final class GpuStageTimer {
 
     private static void startGpuSegment(int stageOrd) {
         if (!gpuSupported || externalQueryDetectedThisFrame || ringCount >= POOL_SIZE) return;
+        if (stackDepth == 1) {
+            try {
+                if (GL15.glGetQueryi(GL33.GL_TIME_ELAPSED, GL15.GL_CURRENT_QUERY) != 0) {
+                    externalQueryDetectedThisFrame = true;
+                    return;
+                }
+            } catch (Throwable t) {
+                gpuSupported = false;
+                return;
+            }
+        }
         int slot = allocateQuerySlot();
         if (slot < 0) return;
         try {

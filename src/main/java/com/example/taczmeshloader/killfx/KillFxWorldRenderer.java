@@ -141,6 +141,7 @@ public final class KillFxWorldRenderer {
     private static volatile ShaderInstance particleShader;
     @Nullable
     private static volatile ShaderInstance summonShader;
+    private static volatile ShaderInstance distortionShader;
 
     // Single-flight async caches prevent duplicate JSON parsing on the client/render thread.
     private static final Map<ResourceLocation, CompletableFuture<SummonGeoModel>> GEO_CACHE = new ConcurrentHashMap<>();
@@ -174,8 +175,17 @@ public final class KillFxWorldRenderer {
     private static volatile int procPillarBeamSlot = -1;
     private static volatile int procShockwaveRingSlot = -1;
 
+    private static final int MAX_SUPPRESSED_POOF_IDS = 128;
+    private static final long MIN_POOF_SUPPRESS_TTL_NS = 4_000_000_000L;
+
     private final List<ActiveInstance> activeInstances = new ArrayList<>(MAX_ACTIVE_INSTANCES);
     private final List<ActiveInstance> drawInstancesScratch = new ArrayList<>(MAX_ACTIVE_INSTANCES);
+    private final Map<Integer, Long> suppressedPoofExpiryNanos = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Long> eldest) {
+            return size() > MAX_SUPPRESSED_POOF_IDS;
+        }
+    };
     private final Random random = new Random();
     private long lastFrameNanos = 0L;
     private long lastHotbarSignature = 0L;
@@ -188,6 +198,10 @@ public final class KillFxWorldRenderer {
     private final double[] px = new double[MAX_WORLD_PARTICLES];
     private final double[] py = new double[MAX_WORLD_PARTICLES];
     private final double[] pz = new double[MAX_WORLD_PARTICLES];
+    private final byte[] pHasAttr = new byte[MAX_WORLD_PARTICLES];
+    private final double[] pAttrX = new double[MAX_WORLD_PARTICLES];
+    private final double[] pAttrY = new double[MAX_WORLD_PARTICLES];
+    private final double[] pAttrZ = new double[MAX_WORLD_PARTICLES];
     private final float[] pvx = new float[MAX_WORLD_PARTICLES];
     private final float[] pvy = new float[MAX_WORLD_PARTICLES];
     private final float[] pvz = new float[MAX_WORLD_PARTICLES];
@@ -281,6 +295,12 @@ public final class KillFxWorldRenderer {
                             Objects.requireNonNull(ResourceLocation.tryBuild("taczmeshloader", "killfx_summon")),
                             DefaultVertexFormat.POSITION_COLOR_TEX),
                     s -> summonShader = s);
+            event.registerShader(
+                    new KillFxShaderInstance(
+                            event.getResourceProvider(),
+                            Objects.requireNonNull(ResourceLocation.tryBuild("taczmeshloader", "killfx_distortion")),
+                            DefaultVertexFormat.POSITION_TEX),
+                    s -> distortionShader = s);
         } catch (IOException e) {
             LOG.error("[KillFx] Failed registering KillFX core shaders", e);
         }
@@ -373,6 +393,14 @@ public final class KillFxWorldRenderer {
         if (def.summonModel != null) {
             addPrewarmTexture(def.summonModel.texture, rm, rmTexOut, fallbackOut);
             addPrewarmTexture(def.summonModel.emissiveTexture, rm, rmTexOut, fallbackOut);
+            for (KillFxDefinition.SummonBoneOverride ov : def.summonModel.bones.values()) {
+                addPrewarmTexture(ov.texture, rm, rmTexOut, fallbackOut);
+                addPrewarmTexture(ov.twistTex, rm, rmTexOut, fallbackOut);
+                addPrewarmTexture(ov.maskTex, rm, rmTexOut, fallbackOut);
+                addPrewarmTexture(ov.dissolveTex, rm, rmTexOut, fallbackOut);
+                addPrewarmTexture(ov.waveTex, rm, rmTexOut, fallbackOut);
+                addPrewarmTexture(ov.motionVectorTex, rm, rmTexOut, fallbackOut);
+            }
         }
         for (KillFxDefinition.VariantOverride v : def.variants.values()) {
             addPrewarmTexture(v.texture, rm, rmTexOut, fallbackOut);
@@ -583,11 +611,40 @@ public final class KillFxWorldRenderer {
     public void clearActive() {
         synchronized (this) {
             activeInstances.clear();
+            suppressedPoofExpiryNanos.clear();
             Arrays.fill(pEmitter, 0, particleCount, null);
             particleCount = 0;
             lastFrameNanos = 0L;
             capturedFrameId = -1L;
             lastHotbarSignature = 0L;
+        }
+    }
+
+    /** Returns true when vanilla death {@code POOF} particles should be suppressed for {@code entityId}. */
+    public boolean shouldSuppressVanillaDeathPoof(int entityId) {
+        if (entityId < 0) return false;
+        long nowNanos = System.nanoTime();
+        synchronized (this) {
+            if (suppressedPoofExpiryNanos.isEmpty() && activeInstances.isEmpty()) {
+                return false;
+            }
+            Long expiry = suppressedPoofExpiryNanos.get(entityId);
+            if (expiry != null) {
+                if (nowNanos <= expiry) {
+                    return true;
+                }
+                suppressedPoofExpiryNanos.remove(entityId);
+            }
+            for (int i = activeInstances.size() - 1; i >= 0; i--) {
+                ActiveInstance inst = activeInstances.get(i);
+                if (inst.victimEntityId == entityId
+                        && inst.def.victimEffect != null
+                        && inst.def.victimEffect.enabled
+                        && inst.def.victimEffect.suppressVanillaCorpse) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -653,6 +710,13 @@ public final class KillFxWorldRenderer {
                     colorScale,
                     tintBaseWithColorScale,
                     runtimes));
+            if (msg.victimEntityId >= 0
+                    && def.victimEffect != null
+                    && def.victimEffect.enabled
+                    && def.victimEffect.suppressVanillaCorpse) {
+                long ttlNs = (long) (Math.max(0.0f, def.victimEffect.maxDurationSec()) * 1_000_000_000.0) + 1_500_000_000L;
+                suppressedPoofExpiryNanos.put(msg.victimEntityId, nowNanos + Math.max(MIN_POOF_SUPPRESS_TTL_NS, ttlNs));
+            }
         }
 
         playEffectSound(mc, def, msg.skinId, msg.victimX, msg.victimY + 0.5, msg.victimZ);
@@ -1048,6 +1112,17 @@ public final class KillFxWorldRenderer {
         px[idx] = inst.x + localOffset.x;
         py[idx] = inst.particleBaseY + localOffset.y;
         pz[idx] = inst.z + localOffset.z;
+        if (em.attractor != null) {
+            GunConfig.FxAttractor attr = em.attractor;
+            Vector3f attrOff = spawnOffsetScratch.set(attr.offset[0], attr.offset[1], attr.offset[2]);
+            rotateYawDegrees(attrOff, -inst.yawDegrees);
+            pHasAttr[idx] = 1;
+            pAttrX[idx] = inst.x + attrOff.x;
+            pAttrY[idx] = inst.particleBaseY + attrOff.y;
+            pAttrZ[idx] = inst.z + attrOff.z;
+        } else {
+            pHasAttr[idx] = 0;
+        }
         pvx[idx] = velocity.x;
         pvy[idx] = velocity.y;
         pvz[idx] = velocity.z;
@@ -1102,6 +1177,10 @@ public final class KillFxWorldRenderer {
         px[dst] = px[src];
         py[dst] = py[src];
         pz[dst] = pz[src];
+        pHasAttr[dst] = pHasAttr[src];
+        pAttrX[dst] = pAttrX[src];
+        pAttrY[dst] = pAttrY[src];
+        pAttrZ[dst] = pAttrZ[src];
         pvx[dst] = pvx[src];
         pvy[dst] = pvy[src];
         pvz[dst] = pvz[src];
@@ -1131,6 +1210,36 @@ public final class KillFxWorldRenderer {
         float t = clamp(age / pLife[i], 0.0f, 1.0f);
         float vx = pvx[i], vy = pvy[i], vz = pvz[i];
         float ax = pax[i], ay = pay[i], az = paz[i];
+        if (pHasAttr[i] != 0 && em.attractor != null) {
+            GunConfig.FxAttractor attr = em.attractor;
+            double dx = pAttrX[i] - px[i];
+            double dy = pAttrY[i] - py[i];
+            double dz = pAttrZ[i] - pz[i];
+            double distSq = dx * dx + dy * dy + dz * dz;
+            double dist = Math.sqrt(distSq);
+            if (attr.killRadius > 0.0f && dist <= attr.killRadius) {
+                pAge[i] = pLife[i];
+                return;
+            }
+            if (dist > 1e-4 && (attr.radius <= 0.0f || dist <= attr.radius)) {
+                float strength = attr.strength;
+                if (attr.strengthCurve != null) {
+                    strength *= attr.strengthCurve.eval(t, 0, pSeed[i]);
+                }
+                float falloffMul = 1.0f;
+                if ("linear".equals(attr.falloff) && attr.radius > 0.0f) {
+                    falloffMul = Math.max(0.0f, 1.0f - (float) (dist / attr.radius));
+                } else if ("inverse".equals(attr.falloff)) {
+                    falloffMul = (float) (1.0 / Math.max(0.25, dist));
+                } else if ("inverse_sq".equals(attr.falloff)) {
+                    falloffMul = (float) (1.0 / Math.max(0.25, distSq));
+                }
+                double inv = (strength * falloffMul) / dist;
+                ax += (float) (dx * inv);
+                ay += (float) (dy * inv);
+                az += (float) (dz * inv);
+            }
+        }
         if (em.drag > 0.0f || em.dragCurveEval != null) {
             float drag = em.dragCurveEval != null
                     ? Math.max(0.0f, (em.drag > 0.0f ? em.drag : 1.0f) * em.dragCurveEval.eval(t, 0, pSeed[i]))
@@ -1273,55 +1382,486 @@ public final class KillFxWorldRenderer {
         float baseB = clamp((inst.tintBaseWithColorScale ? cs2 : 1.0f) * worldBright, 0.0f, 1.0f);
 
         TextureManager tm = mc.getTextureManager();
+        boolean hasOverrides = !cfg.bones.isEmpty();
 
-        // Pass 1: Base lit mesh (uLitMix = 1.0f; skipped for additiveOnly energy bones).
-        if (inst.baseTex != null && anyBase) {
-            int baseGlId = tm.getTexture(inst.baseTex).getId();
-            if (alpha < 0.99f) {
-                // Depth pre-pass so fading 3D models never bleed internal backfaces.
+        if (hasOverrides) {
+            // 3-pass explicit volumetric order: opaque(0) -> alpha_blend(1) -> additive(2).
+            renderSummonOverridePass(tm, shader, geo, boneCount, cfg, inst, elapsed, alpha,
+                    worldBright, cs0, cs1, cs2, maxCs, 0, false);
+            renderSummonOverridePass(tm, shader, geo, boneCount, cfg, inst, elapsed, alpha,
+                    worldBright, cs0, cs1, cs2, maxCs, 1, false);
+            renderSummonOverridePass(tm, shader, geo, boneCount, cfg, inst, elapsed, alpha,
+                    worldBright, cs0, cs1, cs2, maxCs, 2, false);
+        } else {
+            // Pass 1: Base lit mesh (uLitMix = 1.0f; skipped for additiveOnly energy bones).
+            if (inst.baseTex != null && anyBase) {
+                int baseGlId = tm.getTexture(inst.baseTex).getId();
+                if (alpha < 0.99f) {
+                    // Depth pre-pass so fading 3D models never bleed internal backfaces.
+                    drawSummonBatch(
+                            shader, geo, boneCount, baseGlId,
+                            1.0f, 1.0f, 1.0f, 1.0f,
+                            1.0f,
+                            false, true, 0, false,
+                            SummonBoneFilter.BASE_ONLY, elapsed, cfg);
+                    drawSummonBatch(
+                            shader, geo, boneCount, baseGlId,
+                            baseR, baseG, baseB, alpha,
+                            1.0f,
+                            true, false, 1, false,
+                            SummonBoneFilter.BASE_ONLY, elapsed, cfg);
+                } else {
+                    drawSummonBatch(
+                            shader, geo, boneCount, baseGlId,
+                            baseR, baseG, baseB, 1.0f,
+                            1.0f,
+                            true, true, 0, false,
+                            SummonBoneFilter.BASE_ONLY, elapsed, cfg);
+                }
+            }
+
+            // Pass 2: Additive emissive overlay + additiveOnly energy bones (uLitMix = 0.0f).
+            float emHdrBoost = maxCs > 1.0f ? Math.min(2.5f, maxCs) : 1.0f;
+            float emR = cs0 * emHdrBoost;
+            float emG = cs1 * emHdrBoost;
+            float emB = cs2 * emHdrBoost;
+            if (inst.emissiveTex != null) {
+                int emGlId = tm.getTexture(inst.emissiveTex).getId();
+                drawSummonBatch(
+                        shader, geo, boneCount, emGlId,
+                        emR, emG, emB, alpha,
+                        0.0f,
+                        true, false, 2, true,
+                        SummonBoneFilter.ALL_VISIBLE, elapsed, cfg);
+            } else if (anyAdditive && inst.baseTex != null) {
+                int baseGlId = tm.getTexture(inst.baseTex).getId();
                 drawSummonBatch(
                         shader, geo, boneCount, baseGlId,
-                        1.0f, 1.0f, 1.0f, 1.0f,
-                        1.0f,
-                        false, true, 0, false,
-                        SummonBoneFilter.BASE_ONLY);
-                drawSummonBatch(
-                        shader, geo, boneCount, baseGlId,
-                        baseR, baseG, baseB, alpha,
-                        1.0f,
-                        true, false, 1, false,
-                        SummonBoneFilter.BASE_ONLY);
-            } else {
-                drawSummonBatch(
-                        shader, geo, boneCount, baseGlId,
-                        baseR, baseG, baseB, 1.0f,
-                        1.0f,
-                        true, true, 0, false,
-                        SummonBoneFilter.BASE_ONLY);
+                        emR, emG, emB, alpha,
+                        0.0f,
+                        true, false, 2, true,
+                        SummonBoneFilter.ADDITIVE_ONLY, elapsed, cfg);
             }
         }
 
-        // Pass 2: Additive emissive overlay + additiveOnly energy bones (uLitMix = 0.0f).
-        float emHdrBoost = maxCs > 1.0f ? Math.min(2.5f, maxCs) : 1.0f;
-        float emR = cs0 * emHdrBoost;
-        float emG = cs1 * emHdrBoost;
-        float emB = cs2 * emHdrBoost;
-        if (inst.emissiveTex != null) {
-            int emGlId = tm.getTexture(inst.emissiveTex).getId();
-            drawSummonBatch(
-                    shader, geo, boneCount, emGlId,
-                    emR, emG, emB, alpha,
+        // Optional HDR Bloom pass for volumetric glowing summon meshes.
+        if (cfg.bloom.enabled && cfg.bloom.intensity > 0.0f
+                && com.example.taczmeshloader.render.FxDiagnostics.bloomEnabled()
+                && BloomPostProcessor.currentFrameId() != 0) {
+            int winW = mc.getWindow().getWidth();
+            int winH = mc.getWindow().getHeight();
+            int restoreFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            var bloomRt = BloomPostProcessor.beginEmissivePass(winW, winH, restoreFbo);
+            if (bloomRt != null) {
+                try {
+                    if (hasOverrides) {
+                        renderSummonOverridePass(tm, shader, geo, boneCount, cfg, inst, elapsed, alpha,
+                                worldBright, cs0, cs1, cs2, maxCs, 2, true);
+                        renderSummonOverridePass(tm, shader, geo, boneCount, cfg, inst, elapsed, alpha,
+                                worldBright, cs0, cs1, cs2, maxCs, 1, true);
+                    } else if (inst.emissiveTex != null) {
+                        drawSummonBatch(shader, geo, boneCount, tm.getTexture(inst.emissiveTex).getId(),
+                                cs0 * cfg.hdrEmissiveScale, cs1 * cfg.hdrEmissiveScale, cs2 * cfg.hdrEmissiveScale, alpha,
+                                0.0f, true, false, 2, true, SummonBoneFilter.ALL_VISIBLE, elapsed, cfg);
+                    } else if (anyAdditive && inst.baseTex != null) {
+                        drawSummonBatch(shader, geo, boneCount, tm.getTexture(inst.baseTex).getId(),
+                                cs0 * cfg.hdrEmissiveScale, cs1 * cfg.hdrEmissiveScale, cs2 * cfg.hdrEmissiveScale, alpha,
+                                0.0f, true, false, 2, true, SummonBoneFilter.ADDITIVE_ONLY, elapsed, cfg);
+                    }
+                } finally {
+                    BloomPostProcessor.endEmissivePass(restoreFbo, winW, winH, cfg.bloom.intensity);
+                }
+            }
+        }
+
+        // Optional world-space gravitational distortion lensing quad routed through FxSceneCapture.
+        if (cfg.distortion.enabled && cfg.distortion.strength > 0.0f && distortionShader != null) {
+            renderSummonDistortion(mc, geo, boneCount, cfg, elapsed, alpha);
+        }
+    }
+
+    private void renderSummonDistortion(
+            Minecraft mc,
+            SummonGeoModel geo,
+            int boneCount,
+            KillFxDefinition.SummonModelConfig cfg,
+            float elapsed,
+            float alpha) {
+        ShaderInstance dShader = distortionShader;
+        if (dShader == null) return;
+        int winW = mc.getWindow().getWidth();
+        int winH = mc.getWindow().getHeight();
+        if (winW <= 0 || winH <= 0) return;
+
+        // Locate optional target bone matrix; otherwise default to summon center.
+        Matrix4f anchor = summonRootPose;
+        if (!cfg.distortion.bone.isEmpty()) {
+            for (int i = 0; i < boneCount; i++) {
+                if (evalVisScratch[i] && cfg.distortion.bone.equals(geo.allBones.get(i).name)) {
+                    anchor = evalPoseScratch[i];
+                    break;
+                }
+            }
+        }
+        boneDrawMvPose.set(capturedModelView).mul(anchor);
+        float cx = boneDrawMvPose.m30();
+        float cy = boneDrawMvPose.m31();
+        float cz = boneDrawMvPose.m32();
+        float halfSize = Math.max(0.4f, cfg.distortion.radiusPx / 16.0f) * cfg.scale;
+
+        com.example.taczmeshloader.render.FxSceneCapture.requireSceneColorThisFrame();
+        if (!com.example.taczmeshloader.render.FxSceneCapture.beginFrame(winW, winH)) {
+            return;
+        }
+        boolean ended = false;
+        try {
+            if (!com.example.taczmeshloader.render.FxSceneCapture.beginDistortion()) {
+                return;
+            }
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(false);
+            RenderSystem.disableCull();
+            RenderSystem.enableBlend();
+            RenderSystem.blendFuncSeparate(
+                    GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE,
+                    GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE);
+
+            dShader.safeGetUniform("ProjMat").set(capturedProjection);
+            dShader.safeGetUniform("ModelViewMat").set(IDENTITY_MAT4);
+            Uniform uStr = dShader.getUniform("uDistortStrength");
+            if (uStr != null) uStr.set(cfg.distortion.strength * 24.0f * alpha);
+            Uniform uFall = dShader.getUniform("uDistortFalloff");
+            if (uFall != null) uFall.set(cfg.distortion.falloff);
+            Uniform uTime = dShader.getUniform("uTime");
+            if (uTime != null) uTime.set(elapsed);
+            Uniform uSpd = dShader.getUniform("uSpeed");
+            if (uSpd != null) uSpd.set(cfg.distortion.speed);
+            RenderSystem.setShader(() -> dShader);
+            dShader.apply();
+
+            // Camera-facing quad in view space centered at (cx, cy, cz); use identity ModelView so BufferUploader does not double-transform.
+            RenderSystem.getModelViewStack().pushPose();
+            RenderSystem.getModelViewStack().last().pose().identity();
+            RenderSystem.applyModelViewMatrix();
+            try {
+                BufferBuilder bb = com.mojang.blaze3d.vertex.Tesselator.getInstance().getBuilder();
+                bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+                bb.vertex(cx - halfSize, cy - halfSize, cz).uv(0.0f, 0.0f).endVertex();
+                bb.vertex(cx + halfSize, cy - halfSize, cz).uv(1.0f, 0.0f).endVertex();
+                bb.vertex(cx + halfSize, cy + halfSize, cz).uv(1.0f, 1.0f).endVertex();
+                bb.vertex(cx - halfSize, cy + halfSize, cz).uv(0.0f, 1.0f).endVertex();
+                BufferUploader.drawWithShader(bb.end());
+            } finally {
+                RenderSystem.getModelViewStack().popPose();
+                RenderSystem.applyModelViewMatrix();
+                dShader.clear();
+            }
+
+            com.example.taczmeshloader.render.FxSceneCapture.compositeDistortion();
+            com.example.taczmeshloader.render.FxSceneCapture.endFrame();
+            ended = true;
+        } finally {
+            if (!ended) {
+                com.example.taczmeshloader.render.FxSceneCapture.endFrame();
+            }
+        }
+    }
+
+    private void renderSummonOverridePass(
+            TextureManager tm,
+            ShaderInstance shader,
+            SummonGeoModel geo,
+            int boneCount,
+            KillFxDefinition.SummonModelConfig cfg,
+            ActiveInstance inst,
+            float elapsed,
+            float alpha,
+            float worldBright,
+            float cs0, float cs1, float cs2, float maxCs,
+            int targetBlend, // 0=opaque, 1=alpha_blend, 2=additive
+            boolean bloomOnly) {
+        Uniform mvUniform = shader.getUniform("ModelViewMat");
+        for (int i = 0; i < boneCount; i++) {
+            if (!evalVisScratch[i]) continue;
+            GeoBone bone = geo.allBones.get(i);
+            if (bone.vboMesh == null || bone.vboMesh.vbo == null || bone.vboMesh.vbo.isInvalid()) continue;
+            KillFxDefinition.SummonBoneOverride ov = cfg.bones.get(bone.name);
+            int boneBlend;
+            if (ov != null && !ov.blend.isEmpty()) {
+                boneBlend = "additive".equals(ov.blend) ? 2 : ("alpha_blend".equals(ov.blend) ? 1 : 0);
+            } else {
+                boneBlend = bone.additiveOnly ? 2 : 0;
+            }
+            if (boneBlend != targetBlend) continue;
+            if (bloomOnly && (ov == null || !ov.bloom)) continue;
+
+            ResourceLocation texLoc = (ov != null && ov.texture != null)
+                    ? ov.texture
+                    : (boneBlend == 2 && inst.emissiveTex != null ? inst.emissiveTex : inst.baseTex);
+            if (texLoc == null) continue;
+            int texGlId = tm.getTexture(texLoc).getId();
+            boolean emissive = (ov != null ? ov.emissive : boneBlend == 2);
+            boolean depthWrite = !bloomOnly && (ov != null && ov.depthWrite != null
+                    ? ov.depthWrite : (boneBlend == 0 && alpha >= 0.99f));
+            float litMix = emissive ? 0.0f : 1.0f;
+            float hdrScale = ov != null ? ov.hdrEmissiveScale : cfg.hdrEmissiveScale;
+            float emBoost = maxCs > 1.0f ? Math.min(2.5f, maxCs) : 1.0f;
+            float mr = emissive ? cs0 * emBoost : clamp((inst.tintBaseWithColorScale ? cs0 : 1.0f) * worldBright, 0.0f, 1.0f);
+            float mg = emissive ? cs1 * emBoost : clamp((inst.tintBaseWithColorScale ? cs1 : 1.0f) * worldBright, 0.0f, 1.0f);
+            float mb = emissive ? cs2 * emBoost : clamp((inst.tintBaseWithColorScale ? cs2 : 1.0f) * worldBright, 0.0f, 1.0f);
+            float ma = (boneBlend == 0 && alpha >= 0.99f) ? 1.0f : alpha;
+
+            RenderSystem.setShaderTexture(0, texGlId);
+            shader.setSampler("Sampler0", texGlId);
+            shader.safeGetUniform("ProjMat").set(capturedProjection);
+            shader.safeGetUniform("ModelViewMat").set(IDENTITY_MAT4);
+            shader.safeGetUniform("ColorModulator").set(mr, mg, mb, ma);
+            shader.safeGetUniform("uLitMix").set(litMix);
+            applySummonExtUniforms(shader, elapsed,
+                    ov != null ? ov.uvScrollU : 0.0f,
+                    ov != null ? ov.uvScrollV : 0.0f,
+                    ov != null ? ov.twistScale : 0.0f,
+                    ov != null ? ov.twistAxis : 1,
+                    ov != null ? ov.twistSpeed : 0.0f,
+                    hdrScale,
+                    ov != null ? ov.fresnelColor : cfg.fresnelColor,
+                    ov != null ? ov.fresnelIntensity : cfg.fresnelIntensity,
+                    ov != null ? ov.fresnelPower : cfg.fresnelPower);
+            applySummonMsUniforms(tm, shader, ov, worldBright, texGlId, elapsed, cfg.durationSec, depthWrite);
+            shader.apply();
+
+            OculusStateGuard.ensureUnlockedForComposite();
+            RenderSystem.colorMask(true, true, true, true);
+            GL30.glColorMaski(0, true, true, true, true);
+            RenderSystem.depthMask(depthWrite);
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.disableCull();
+            boolean pmaAlpha = ov != null && ov.vfxProfile.enabled && ov.vfxProfile.premultiplyAlpha;
+            if (boneBlend == 0 && ma >= 0.99f) {
+                RenderSystem.disableBlend();
+            } else if (boneBlend == 2) {
+                RenderSystem.enableBlend();
+                RenderSystem.blendFuncSeparate(
+                        GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE,
+                        GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+            } else {
+                RenderSystem.enableBlend();
+                RenderSystem.blendFuncSeparate(
+                        pmaAlpha ? GlStateManager.SourceFactor.ONE : GlStateManager.SourceFactor.SRC_ALPHA,
+                        GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                        GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+            }
+            if (boneBlend == 2) {
+                RenderSystem.enablePolygonOffset();
+                RenderSystem.polygonOffset(-0.5f, -0.5f);
+            } else {
+                RenderSystem.polygonOffset(0.0f, 0.0f);
+                RenderSystem.disablePolygonOffset();
+            }
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL33.glBindSampler(0, 0);
+            GlStateManager._bindTexture(texGlId);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texGlId);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+
+            try {
+                boneDrawMvPose.set(capturedModelView).mul(evalPoseScratch[i]);
+                if (mvUniform != null) {
+                    mvUniform.set(boneDrawMvPose);
+                    mvUniform.upload();
+                    bone.vboMesh.vbo.bind();
+                    bone.vboMesh.vbo.draw();
+                } else {
+                    bone.vboMesh.vbo.bind();
+                    bone.vboMesh.vbo.drawWithShader(boneDrawMvPose, capturedProjection, shader);
+                }
+            } finally {
+                VertexBuffer.unbind();
+                shader.clear();
+            }
+        }
+    }
+
+    private static void applySummonExtUniforms(
+            ShaderInstance shader, float elapsed,
+            float scrollU, float scrollV,
+            float twistScale, int twistAxis, float twistSpeed,
+            float hdrScale, float[] rimColor, float rimIntensity, float rimPower) {
+        Uniform uTime = shader.getUniform("uTime");
+        if (uTime != null) uTime.set(elapsed);
+        Uniform uScroll = shader.getUniform("uUvScroll");
+        if (uScroll != null) uScroll.set(scrollU, scrollV, 0.0f, 0.0f);
+        Uniform uTwist = shader.getUniform("uTwist");
+        if (uTwist != null) uTwist.set(twistScale, (float) twistAxis, twistSpeed, 0.0f);
+        Uniform uHdr = shader.getUniform("uHdrScale");
+        if (uHdr != null) uHdr.set(hdrScale);
+        Uniform uRim = shader.getUniform("uFresnelRim");
+        if (uRim != null) uRim.set(rimColor[0], rimColor[1], rimColor[2], rimIntensity);
+        Uniform uRimPow = shader.getUniform("uFresnelPower");
+        if (uRimPow != null) uRimPow.set(rimPower);
+    }
+
+    private static void bindKillFxAuxSampler(
+            TextureManager tm, ShaderInstance shader, int unit, String samplerName,
+            @Nullable ResourceLocation texLoc, int fallbackGlId) {
+        int id = texLoc != null ? tm.getTexture(texLoc).getId() : fallbackGlId;
+        if (texLoc != null && id > 0) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            GL33.glBindSampler(unit, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+        }
+        RenderSystem.setShaderTexture(unit, id);
+        shader.setSampler(samplerName, id);
+    }
+
+    private static void applySummonMsUniforms(
+            TextureManager tm, ShaderInstance shader,
+            @Nullable KillFxDefinition.SummonBoneOverride ov, float worldBright, int fallbackTexGlId,
+            float elapsed, float durationSec, boolean depthWrite) {
+        boolean hasTwist = ov != null && ov.twistTex != null;
+        int twistTexId = hasTwist ? tm.getTexture(ov.twistTex).getId() : fallbackTexGlId;
+        if (hasTwist && twistTexId > 0) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE1);
+            GL33.glBindSampler(1, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, twistTexId);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+        }
+        RenderSystem.setShaderTexture(1, twistTexId);
+        shader.setSampler("Sampler1", twistTexId);
+
+        Minecraft mc = Minecraft.getInstance();
+        float softFade = ov != null ? ov.softParticleFade : 0.0f;
+        int depthTexId = 0;
+        if (softFade > 1e-4f) {
+            depthTexId = com.example.taczmeshloader.render.FxSceneCapture.depthTexture();
+            if (depthTexId <= 0 && !depthWrite && mc != null && mc.getMainRenderTarget() != null) {
+                depthTexId = mc.getMainRenderTarget().getDepthTextureId();
+            }
+            if (depthTexId > 0) {
+                RenderSystem.setShaderTexture(2, depthTexId);
+                shader.setSampler("Sampler2", depthTexId);
+            }
+        }
+        boolean hasMask = ov != null && ov.maskTex != null;
+        boolean hasDissolve = ov != null && ov.dissolveTex != null;
+        boolean hasWave = ov != null && ov.waveTex != null;
+        boolean hasMv = ov != null && ov.motionVectorTex != null;
+        bindKillFxAuxSampler(tm, shader, 3, "Sampler3", hasMask ? ov.maskTex : null, fallbackTexGlId);
+        bindKillFxAuxSampler(tm, shader, 4, "Sampler4", hasDissolve ? ov.dissolveTex : null, fallbackTexGlId);
+        bindKillFxAuxSampler(tm, shader, 5, "Sampler5", hasWave ? ov.waveTex : null, fallbackTexGlId);
+        bindKillFxAuxSampler(tm, shader, 6, "Sampler6", hasMv ? ov.motionVectorTex : null, fallbackTexGlId);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+
+        boolean onePass = ov != null && ov.vfxProfile.enabled && ov.vfxProfile.onePassLinearHdr;
+        boolean toneAces = (ov == null || ov.toneMappingAces);
+        if (onePass) {
+            int colorFmt = com.example.taczmeshloader.engine.material.TonePipelineContract.queryBoundColorAttachmentFormat();
+            var mode = com.example.taczmeshloader.engine.material.TonePipelineContract.resolve(
+                    true, OculusStateGuard.isShaderPipelineLoaded(), colorFmt);
+            toneAces = (mode == com.example.taczmeshloader.engine.material.TonePipelineContract.Mode.LEGACY_DEFAULT);
+        }
+
+        Uniform uMainT = shader.getUniform("uMainTiling");
+        if (uMainT != null) {
+            uMainT.set(ov != null ? ov.mainTileX : 1.0f, ov != null ? ov.mainTileY : 1.0f, 0.0f, 0.0f);
+        }
+        Uniform uTwistUv = shader.getUniform("uTwistUv");
+        if (uTwistUv != null) {
+            uTwistUv.set(
+                    ov != null ? ov.twistUvScaleX : 0.0f,
+                    ov != null ? ov.twistUvScaleY : 0.0f,
+                    ov != null ? ov.twistTileX : 1.0f,
+                    ov != null ? ov.twistTileY : 1.0f);
+        }
+        Uniform uScrollMt = shader.getUniform("uUvScrollMt");
+        if (uScrollMt != null) {
+            uScrollMt.set(
+                    ov != null ? ov.scrollMtMainU : 0.0f,
+                    ov != null ? ov.scrollMtMainV : 0.0f,
+                    ov != null ? ov.scrollMtTwistU : 0.0f,
+                    ov != null ? ov.scrollMtTwistV : 0.0f);
+        }
+        Uniform uMs = shader.getUniform("uMsParams");
+        if (uMs != null) {
+            uMs.set(
+                    hasTwist ? 1.0f : 0.0f,
+                    ov != null ? ov.todLight : 0.0f,
+                    depthTexId > 0 ? softFade : 0.0f,
+                    toneAces ? 1.0f : 0.0f);
+        }
+        Uniform uRf = shader.getUniform("uRevFresnel");
+        if (uRf != null) {
+            uRf.set(
+                    ov != null && ov.revFresnelEnabled ? 1.0f : 0.0f,
+                    ov != null ? ov.revFresnelValue : 1.0f,
+                    ov != null ? ov.revFresnelPower : 1.0f,
+                    ov != null ? ov.revFresnelIntensity : 1.0f);
+        }
+        Uniform uVp = shader.getUniform("uViewport");
+        if (uVp != null && mc != null && mc.getWindow() != null) {
+            uVp.set((float) Math.max(1, mc.getWindow().getWidth()), (float) Math.max(1, mc.getWindow().getHeight()));
+        }
+        Uniform uNf = shader.getUniform("uNearFar");
+        if (uNf != null && mc != null && mc.gameRenderer != null) {
+            float farP = Math.max(16.0f, mc.gameRenderer.getDepthFar());
+            uNf.set(0.05f, farP);
+        }
+        Uniform uTod = shader.getUniform("uTodLuma");
+        if (uTod != null) {
+            uTod.set(clamp(worldBright, 0.3f, 1.0f));
+        }
+
+        Uniform uVfxF = shader.getUniform("uVfxFlags");
+        if (uVfxF != null) {
+            uVfxF.set(hasMask ? 1.0f : 0.0f, hasDissolve ? 1.0f : 0.0f, hasWave ? 1.0f : 0.0f, hasMv ? 1.0f : 0.0f);
+        }
+        Uniform uFb = shader.getUniform("uFlipbook");
+        if (uFb != null) {
+            boolean useFb = ov != null && ov.vfxProfile.enabled
+                    && (ov.vfxProfile.flipbookCols > 1 || ov.vfxProfile.flipbookRows > 1);
+            uFb.set(
+                    useFb ? (float) ov.vfxProfile.flipbookCols : 1.0f,
+                    useFb ? (float) ov.vfxProfile.flipbookRows : 1.0f,
+                    useFb ? ov.vfxProfile.flipbookFps : 0.0f,
+                    ov != null ? ov.motionVectorStrength : 0.08f);
+        }
+        Uniform uDw = shader.getUniform("uDissolveWave");
+        if (uDw != null) {
+            float dissolveProg = 0.0f;
+            if (ov != null && hasDissolve) {
+                dissolveProg = ov.dissolveAutoProgress
+                        ? clamp(elapsed / Math.max(0.05f, durationSec), 0.0f, 1.0f)
+                        : ov.dissolveThreshold;
+            }
+            uDw.set(
+                    dissolveProg,
+                    ov != null ? ov.dissolveEdgeWidth : 0.08f,
+                    ov != null ? ov.waveStrength : 0.05f,
+                    ov != null ? ov.waveScrollU : 0.0f);
+        }
+        Uniform uVm = shader.getUniform("uVfxMode");
+        if (uVm != null) {
+            boolean pma = ov != null && ov.vfxProfile.enabled && ov.vfxProfile.premultiplyAlpha;
+            uVm.set(
+                    pma ? 1.0f : 0.0f,
+                    onePass ? 1.0f : 0.0f,
                     0.0f,
-                    true, false, 2, true,
-                    SummonBoneFilter.ALL_VISIBLE);
-        } else if (anyAdditive && inst.baseTex != null) {
-            int baseGlId = tm.getTexture(inst.baseTex).getId();
-            drawSummonBatch(
-                    shader, geo, boneCount, baseGlId,
-                    emR, emG, emB, alpha,
-                    0.0f,
-                    true, false, 2, true,
-                    SummonBoneFilter.ADDITIVE_ONLY);
+                    ov != null ? ov.dissolveEdgeIntensity : 1.5f);
+        }
+        Uniform uDc = shader.getUniform("uDissolveColor");
+        if (uDc != null) {
+            float[] ec = ov != null ? ov.dissolveEdgeColor : null;
+            uDc.set(
+                    ec != null ? ec[0] : 1.0f,
+                    ec != null ? ec[1] : 1.0f,
+                    ec != null ? ec[2] : 1.0f,
+                    ov != null ? ov.waveScrollV : 0.0f);
         }
     }
 
@@ -1342,13 +1882,19 @@ public final class KillFxWorldRenderer {
             boolean writeDepth,
             int blendMode, // 0 = off, 1 = translucent, 2 = premultiplied emissive (ONE, ONE_MINUS_SRC_ALPHA)
             boolean polyOffset,
-            SummonBoneFilter filter) {
+            SummonBoneFilter filter,
+            float elapsed,
+            KillFxDefinition.SummonModelConfig cfg) {
         RenderSystem.setShaderTexture(0, texGlId);
         shader.setSampler("Sampler0", texGlId);
         shader.safeGetUniform("ProjMat").set(capturedProjection);
         shader.safeGetUniform("ModelViewMat").set(IDENTITY_MAT4);
         shader.safeGetUniform("ColorModulator").set(modR, modG, modB, modA);
         shader.safeGetUniform("uLitMix").set(litMix);
+        applySummonExtUniforms(shader, elapsed, 0.0f, 0.0f, 0.0f, 1, 0.0f,
+                cfg.hdrEmissiveScale, cfg.fresnelColor, cfg.fresnelIntensity, cfg.fresnelPower);
+        applySummonMsUniforms(Minecraft.getInstance().getTextureManager(), shader, null, 1.0f, texGlId,
+                elapsed, cfg.durationSec, writeDepth);
         shader.apply();
 
         OculusStateGuard.ensureUnlockedForComposite();

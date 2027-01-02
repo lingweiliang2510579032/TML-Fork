@@ -53,6 +53,7 @@ public class BedrockGunModelStencilMixin {
                                            ItemDisplayContext context, RenderType renderType,
                                            int light, int overlay, CallbackInfo ci) {
         if ((Object) this instanceof TaczPolyMeshGunModel) {
+            com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
             MeshyBuffers.popGunBridge();
         }
     }
@@ -66,6 +67,7 @@ public class BedrockGunModelStencilMixin {
                                                             ItemDisplayContext context, RenderType renderType,
                                                             int light, int overlay, CallbackInfo ci) {
         if ((Object) this instanceof TaczPolyMeshGunModel mesh) {
+            com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
             mesh.renderMeshBeforeStencilClear(poseStack, stack, context, light, overlay);
         }
     }
@@ -81,6 +83,7 @@ public class BedrockGunModelStencilMixin {
                                                       float r, float g, float b, float a,
                                                       MultiBufferSource bufferSource, CallbackInfo ci) {
         if ((Object) this instanceof TaczPolyMeshGunModel mesh) {
+            com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
             mesh.renderMeshBeforeStencilClear(poseStack, stack, context, light, overlay);
         }
     }

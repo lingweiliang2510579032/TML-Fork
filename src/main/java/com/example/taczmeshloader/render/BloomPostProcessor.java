@@ -90,6 +90,7 @@ public final class BloomPostProcessor {
     private static int emissiveSharedDepthTex;
     private static boolean emissiveDepthBlitVerified;
     private static int cachedDepthFbo = -1, cachedDepthW = -1, cachedDepthH = -1, cachedDepthFmt = 0;
+    private static int cachedDepthObjId = 0;
     private static boolean cachedDepthMainStencil;
     private static int cachedDepthMainTex = -1, cachedDepthSceneTex = -1, cachedDepthPipeVer = -1;
     private static long lastEmissiveUseNs;
@@ -237,89 +238,79 @@ public final class BloomPostProcessor {
         boolean scissor = SurfaceGlState.mirrorScissorEnabled();
 
         try {
-            boolean useSharedDepth = sharedDepthTexId > 0 && sharedDepthFmt != 0;
-            int depthFmt = useSharedDepth
-                    ? sharedDepthFmt
-                    : (depthSourceFbo > 0 ? inspectDepthFormatCached(depthSourceFbo, width, height) : 0);
-            if (emissiveTarget == null || emissiveTarget.width != width || emissiveTarget.height != height
-                    || emissiveTarget.sharedDepthMode != useSharedDepth
-                    || (!useSharedDepth && depthFmt != 0 && emissiveDepthFormat != depthFmt)) {
-                releaseEmissiveTarget();
-                emissiveTarget = new EmissiveTarget(width, height, depthFmt, useSharedDepth);
-                emissiveDepthFormat = depthFmt;
-                emissiveSharedDepthTex = 0;
-                emissiveDepthBlitVerified = false;
-            }
-            lastEmissiveUseNs = System.nanoTime();
-
-            if (useSharedDepth) {
-                emissiveTarget.bindWrite(true);
-                if (emissiveSharedDepthTex != sharedDepthTexId || emissiveDepthFormat != sharedDepthFmt) {
-                    boolean ok = emissiveTarget.attachSharedDepth(sharedDepthTexId, sharedDepthFmt);
-                    if (!ok) {
-                        // Driver rejected shared read-only depth attachment; fall back cleanly to private depth copy.
-                        releaseEmissiveTarget();
-                        return beginEmissivePass(width, height, depthSourceFbo, 0, 0);
-                    }
-                    emissiveSharedDepthTex = sharedDepthTexId;
-                    emissiveDepthFormat = sharedDepthFmt;
-                    if (!emissiveDepthBlitVerified) {
-                        emissiveDepthBlitVerified = true;
-                        while (GL11.glGetError() != GL11.GL_NO_ERROR) {}
-                    }
+            for (int attempt = 0; attempt < 2; attempt++) {
+                boolean useSharedDepth = (attempt == 0) && sharedDepthTexId > 0 && sharedDepthFmt != 0;
+                int depthFmt = useSharedDepth
+                        ? sharedDepthFmt
+                        : (depthSourceFbo > 0 ? inspectDepthFormatCached(depthSourceFbo, width, height) : 0);
+                if (emissiveTarget == null || emissiveTarget.width != width || emissiveTarget.height != height
+                        || emissiveTarget.sharedDepthMode != useSharedDepth
+                        || (!useSharedDepth && depthFmt != 0 && emissiveDepthFormat != depthFmt)) {
+                    releaseEmissiveTarget();
+                    emissiveTarget = new EmissiveTarget(width, height, depthFmt, useSharedDepth);
+                    emissiveDepthFormat = depthFmt;
+                    emissiveSharedDepthTex = 0;
+                    emissiveDepthBlitVerified = false;
                 }
+                lastEmissiveUseNs = System.nanoTime();
+
+                if (useSharedDepth) {
+                    emissiveTarget.bindWrite(true);
+                    if (emissiveSharedDepthTex != sharedDepthTexId || emissiveDepthFormat != sharedDepthFmt) {
+                        boolean ok = emissiveTarget.attachSharedDepth(sharedDepthTexId, sharedDepthFmt);
+                        if (!ok) {
+                            // Driver rejected shared read-only depth attachment; fall back iteratively to private depth copy.
+                            releaseEmissiveTarget();
+                            continue;
+                        }
+                        emissiveSharedDepthTex = sharedDepthTexId;
+                        emissiveDepthFormat = sharedDepthFmt;
+                        if (!emissiveDepthBlitVerified) {
+                            emissiveDepthBlitVerified = true;
+                            while (GL11.glGetError() != GL11.GL_NO_ERROR) {}
+                        }
+                    }
+                    if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                    GL11.glColorMask(true, true, true, true);
+                    GL11.glClearColor(0f, 0f, 0f, 0f);
+                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                    return emissiveTarget;
+                }
+
+                emissiveTarget.bindWrite(true);
                 if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
                 GL11.glColorMask(true, true, true, true);
                 GL11.glClearColor(0f, 0f, 0f, 0f);
                 GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-                return emissiveTarget;
-            }
 
-            emissiveTarget.bindWrite(true);
-            if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glColorMask(true, true, true, true);
-            GL11.glClearColor(0f, 0f, 0f, 0f);
-            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-
-            if (depthSourceFbo > 0 && depthFmt != 0 && emissiveTarget.getDepthTextureId() > 0) {
-                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, depthSourceFbo);
-                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, emissiveTarget.frameBufferId);
-                GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                        GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
-                if (!emissiveDepthBlitVerified) {
-                    emissiveDepthBlitVerified = true;
-                    int firstErr = GL11.glGetError();
-                    while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-                        // drain remaining errors
+                if (depthSourceFbo > 0 && depthFmt != 0 && emissiveTarget.getDepthTextureId() > 0) {
+                    // Verify live source/destination internal formats match before blitting to prevent GL_INVALID_OPERATION.
+                    int liveSrcFmt = inspectDepthFormat(depthSourceFbo, width, height);
+                    int dstFmt = inspectDepthFormat(emissiveTarget.frameBufferId, width, height);
+                    if (liveSrcFmt != 0 && liveSrcFmt != dstFmt) {
+                        cachedDepthFbo = depthSourceFbo;
+                        cachedDepthFmt = liveSrcFmt;
+                        releaseEmissiveTarget();
+                        emissiveTarget = new EmissiveTarget(width, height, liveSrcFmt, false);
+                        emissiveDepthFormat = liveSrcFmt;
+                        emissiveSharedDepthTex = 0;
+                        emissiveDepthBlitVerified = true;
+                        emissiveTarget.bindWrite(true);
+                        if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                        GL11.glColorMask(true, true, true, true);
+                        GL11.glClearColor(0f, 0f, 0f, 0f);
+                        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                        dstFmt = liveSrcFmt;
                     }
-                    if (firstErr != GL11.GL_NO_ERROR) {
-                        cachedDepthFbo = -1;
-                        cachedDepthFmt = 0;
-                        int freshFmt = inspectDepthFormatCached(depthSourceFbo, width, height);
-                        if (freshFmt != 0 && freshFmt != emissiveDepthFormat) {
-                            releaseEmissiveTarget();
-                            emissiveTarget = new EmissiveTarget(width, height, freshFmt, false);
-                            emissiveDepthFormat = freshFmt;
-                            emissiveSharedDepthTex = 0;
-                            emissiveDepthBlitVerified = true;
-                            emissiveTarget.bindWrite(true);
-                            if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-                            GL11.glColorMask(true, true, true, true);
-                            GL11.glClearColor(0f, 0f, 0f, 0f);
-                            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-                            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, depthSourceFbo);
-                            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, emissiveTarget.frameBufferId);
-                            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                                    GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
-                            while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-                                // drain after single retry
-                            }
-                        }
+                    if (liveSrcFmt != 0 && liveSrcFmt == dstFmt) {
+                        emissiveDepthBlitVerified = FramebufferCompatLayer.blitDepthChecked(
+                                depthSourceFbo, emissiveTarget.frameBufferId, width, height, "BloomPostProcessor");
                     }
                 }
+                emissiveTarget.bindWrite(true);
+                return emissiveTarget;
             }
-            emissiveTarget.bindWrite(true);
-            return emissiveTarget;
+            return null;
         } catch (Throwable error) {
             LOG.warn("[BloomPost] Failed preparing emissive bloom pass: {}", error.toString());
             releaseEmissiveTarget();
@@ -340,7 +331,13 @@ public final class BloomPostProcessor {
     /** Restores the previous framebuffer and submits the populated emissive target for this frame. */
     public static void endEmissivePass(int restoreDrawFbo, int width, int height, float intensity) {
         RenderSystem.assertOnRenderThread();
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, restoreDrawFbo);
+        Minecraft mc = Minecraft.getInstance();
+        RenderTarget main = mc != null ? mc.getMainRenderTarget() : null;
+        if (main != null && restoreDrawFbo == main.frameBufferId) {
+            main.bindWrite(false);
+        } else {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, restoreDrawFbo);
+        }
         if (width > 0 && height > 0) {
             GL11.glViewport(0, 0, width, height);
         }
@@ -675,7 +672,9 @@ public final class BloomPostProcessor {
         int mainDepthId = main != null ? main.getDepthTextureId() : -1;
         int sceneDepthTex = FxSceneCapture.depthTexture();
         int pipeVer = OculusStateGuard.pipelineVersion();
+        int liveObjId = peekDepthAttachmentObjId(sourceFbo);
         if (sourceFbo == cachedDepthFbo && width == cachedDepthW && height == cachedDepthH && cachedDepthFmt != 0
+                && liveObjId != 0 && liveObjId == cachedDepthObjId
                 && mainStencil == cachedDepthMainStencil && mainDepthId == cachedDepthMainTex
                 && sceneDepthTex == cachedDepthSceneTex && pipeVer == cachedDepthPipeVer) {
             return cachedDepthFmt;
@@ -685,11 +684,24 @@ public final class BloomPostProcessor {
         cachedDepthW = width;
         cachedDepthH = height;
         cachedDepthFmt = fmt;
+        cachedDepthObjId = liveObjId;
         cachedDepthMainStencil = mainStencil;
         cachedDepthMainTex = mainDepthId;
         cachedDepthSceneTex = sceneDepthTex;
         cachedDepthPipeVer = pipeVer;
         return fmt;
+    }
+
+    private static int peekDepthAttachmentObjId(int sourceFbo) {
+        if (sourceFbo <= 0) return 0;
+        int oldRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        try {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFbo);
+            return GL30.glGetFramebufferAttachmentParameteri(GL30.GL_READ_FRAMEBUFFER,
+                    GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, oldRead);
+        }
     }
 
     private static int inspectDepthFormat(int sourceFbo, int width, int height) {

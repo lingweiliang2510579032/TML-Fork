@@ -966,8 +966,8 @@ public final class NativeGunModel extends TaczPolyMeshGunModel {
                             applyView(stack, anchorDelta(), nativeViewNormal);
                             applyView(stack, presentation.viewMatrix(firstPerson, arms, nativeView), nativeViewNormal);
                         }
-                        if (firstPerson && com.example.taczmeshloader.charm.CharmEditorSession.isOrbitMode()) {
-                            com.example.taczmeshloader.charm.CharmEditorSession.applyFreeOrbitTransform(stack, -0.75f);
+                        if (firstPerson && com.example.taczmeshloader.charm.CharmEditorSession.isActive()) {
+                            com.example.taczmeshloader.charm.CharmEditorSession.applyEditorCameraTransform(stack, -0.75f);
                         }
                         Matrix4f base = sourceBase.set(stack.last().pose());
                         Matrix4f leftLayout = firstPerson

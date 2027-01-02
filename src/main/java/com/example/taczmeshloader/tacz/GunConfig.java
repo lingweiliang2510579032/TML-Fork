@@ -441,9 +441,12 @@ public class GunConfig {
     public final java.util.List<FxEmitter> fxEmitters = new java.util.ArrayList<>();
 
     public com.example.taczmeshloader.render.FxIndependentAnimation independentAnimation;
+    public com.example.taczmeshloader.engine.rig.RigBoneProfile nativeRig =
+            com.example.taczmeshloader.engine.rig.RigBoneProfile.DISABLED;
 
     public static GunConfig parse(JsonObject root) {
         GunConfig cfg = new GunConfig();
+        cfg.nativeRig = com.example.taczmeshloader.engine.rig.RigBoneProfile.parse(root);
         if (root.has("hide_first_person_arms") && root.get("hide_first_person_arms").isJsonPrimitive()) {
             cfg.hideFirstPersonArms = root.get("hide_first_person_arms").getAsBoolean();
         }
@@ -1182,8 +1185,13 @@ public class GunConfig {
         if (o.has("inherit_velocity") && o.get("inherit_velocity").isJsonPrimitive()) {
             em.inheritVelocity = fxBound(o.get("inherit_velocity").getAsFloat(), -4f, 4f, 0f);
         }
+        JsonObject a = null;
         if (o.has("attractor") && o.get("attractor").isJsonObject()) {
-            JsonObject a = o.getAsJsonObject("attractor");
+            a = o.getAsJsonObject("attractor");
+        } else if (o.has("radial_attract") && o.get("radial_attract").isJsonObject()) {
+            a = o.getAsJsonObject("radial_attract");
+        }
+        if (a != null) {
             FxAttractor attr = new FxAttractor();
             attr.bone = optString(a, "bone", "");
             attr.boneSpace = a.has("bone_space") && a.get("bone_space").getAsBoolean();

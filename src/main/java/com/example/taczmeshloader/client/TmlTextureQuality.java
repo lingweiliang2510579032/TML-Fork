@@ -1,6 +1,7 @@
 package com.example.taczmeshloader.client;
 
 import com.example.taczmeshloader.nzmfx.ExGunFxProfile;
+import com.example.taczmeshloader.util.TmlDebug;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.tacz.guns.compat.oculus.OculusCompat;
 import net.minecraft.client.GraphicsStatus;
@@ -10,6 +11,8 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,8 +41,11 @@ public final class TmlTextureQuality {
         }
     }
 
+    private static final Logger LOG = LogManager.getLogger("MeshyLoader");
     private static final Set<String> MANAGED_NAMESPACES = ConcurrentHashMap.newKeySet();
     private static final Set<ResourceLocation> PROTECTED_TEXTURES = ConcurrentHashMap.newKeySet();
+    private static final Set<ResourceLocation> SURFACE_PROTECTED_TEXTURES = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<ResourceLocation, int[]> FLIPBOOK_GRIDS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<ResourceLocation, TrackedInfo> TRACKED = new ConcurrentHashMap<>();
     private static final Integer EXPLICIT_CAP = parseExplicitCap();
     private static volatile int lastObservedCap = -1;
@@ -103,14 +109,42 @@ public final class TmlTextureQuality {
     }
 
     public static void protectTexture(ResourceLocation loc) {
+        addNormalizedLocation(PROTECTED_TEXTURES, loc);
+    }
+
+    public static void protectSurfaceTexture(ResourceLocation loc) {
+        addNormalizedLocation(SURFACE_PROTECTED_TEXTURES, loc);
+    }
+
+    private static void addNormalizedLocation(Set<ResourceLocation> target, ResourceLocation loc) {
         if (loc == null) return;
-        PROTECTED_TEXTURES.add(loc);
+        target.add(loc);
         String path = loc.getPath();
         if (!path.startsWith("textures/") || !TmlNativeImageIO.hasImageExtension(path)) {
             String norm = path.startsWith("textures/") ? path : ("textures/" + path);
             if (!TmlNativeImageIO.hasImageExtension(norm)) norm = norm + ".png";
-            PROTECTED_TEXTURES.add(new ResourceLocation(loc.getNamespace(), norm));
+            target.add(new ResourceLocation(loc.getNamespace(), norm));
         }
+    }
+
+    public static void registerFlipbookGrid(ResourceLocation loc, int cols, int rows) {
+        if (loc == null || cols <= 0 || rows <= 0 || (cols == 1 && rows == 1)) return;
+        int[] grid = new int[]{cols, rows};
+        mergeFlipbookGrid(loc, grid);
+        String path = loc.getPath();
+        if (!path.startsWith("textures/") || !TmlNativeImageIO.hasImageExtension(path)) {
+            String norm = path.startsWith("textures/") ? path : ("textures/" + path);
+            if (!TmlNativeImageIO.hasImageExtension(norm)) norm = norm + ".png";
+            mergeFlipbookGrid(new ResourceLocation(loc.getNamespace(), norm), grid);
+        }
+    }
+
+    private static void mergeFlipbookGrid(ResourceLocation key, int[] grid) {
+        FLIPBOOK_GRIDS.merge(key, grid, (a, b) -> new int[]{Math.max(a[0], b[0]), Math.max(a[1], b[1])});
+    }
+
+    public static int[] getFlipbookGrid(ResourceLocation loc) {
+        return loc != null ? FLIPBOOK_GRIDS.get(loc) : null;
     }
 
     private static boolean isNativeOrFxExcludedPath(String lowerPath) {
@@ -143,7 +177,9 @@ public final class TmlTextureQuality {
         String path = loc.getPath().toLowerCase(Locale.ROOT);
         if (!TmlNativeImageIO.hasImageExtension(path)) return false;
         if (isNativeOrFxExcludedPath(path) || isUiOrIconExcludedPath(path)) return false;
-        if (PROTECTED_TEXTURES.contains(loc) || isShadowGpuProtected(loc)) return false;
+        if (PROTECTED_TEXTURES.contains(loc) || SURFACE_PROTECTED_TEXTURES.contains(loc) || isShadowGpuProtected(loc)) {
+            return false;
+        }
         if (path.contains("/effect/")
                 || path.contains("/attachment/") || path.contains("/attachments/")
                 || path.contains("/scope") || path.contains("/sight") || path.contains("/reticle")
@@ -166,7 +202,8 @@ public final class TmlTextureQuality {
         if (loc == null || !TmlPackOwnership.isOwnedTexture(loc)) return;
         String path = loc.getPath().toLowerCase(Locale.ROOT);
         if (isNativeOrFxExcludedPath(path) || isUiOrIconExcludedPath(path)
-                || PROTECTED_TEXTURES.contains(loc) || isShadowGpuProtected(loc)) {
+                || PROTECTED_TEXTURES.contains(loc) || SURFACE_PROTECTED_TEXTURES.contains(loc)
+                || isShadowGpuProtected(loc)) {
             return;
         }
         registerNamespace(loc.getNamespace());
@@ -218,12 +255,30 @@ public final class TmlTextureQuality {
         });
         lastObservedCap = cap;
 
-        if ((w <= 256 && h <= 256) || (w <= cap && h <= cap)) return src;
+        int[] grid = getFlipbookGrid(loc);
+        int cols = grid != null ? Math.max(1, grid[0]) : 1;
+        int rows = grid != null ? Math.max(1, grid[1]) : 1;
+        int frameW = Math.max(1, w / cols);
+        int frameH = Math.max(1, h / rows);
+        if ((frameW <= 256 && frameH <= 256) || (frameW <= cap && frameH <= cap)) {
+            if (grid != null && (cols > 1 || rows > 1) && TmlDebug.ENABLED) {
+                LOG.info("[TmlTextureQuality] Preserved flipbook {} ({}x{}, grid {}x{}, frame {}x{}, cap={})",
+                        loc, w, h, cols, rows, frameW, frameH, cap);
+            }
+            return src;
+        }
 
         int shift = 0;
-        while ((w >> shift) > cap || (h >> shift) > cap) shift++;
-        int dstW = Math.max(1, w >> shift);
-        int dstH = Math.max(1, h >> shift);
+        while ((frameW >> shift) > cap || (frameH >> shift) > cap) shift++;
+        int dstW;
+        int dstH;
+        if (grid != null && (cols > 1 || rows > 1)) {
+            dstW = Math.max(cols, Math.max(1, frameW >> shift) * cols);
+            dstH = Math.max(rows, Math.max(1, frameH >> shift) * rows);
+        } else {
+            dstW = Math.max(1, w >> shift);
+            dstH = Math.max(1, h >> shift);
+        }
         if (dstW >= w && dstH >= h) return src;
 
         NativeImage dst = new NativeImage(src.format(), dstW, dstH, false);
@@ -276,7 +331,10 @@ public final class TmlTextureQuality {
         List<ResourceLocation> reloadTargets = new ArrayList<>();
         for (var entry : TRACKED.entrySet()) {
             TrackedInfo info = entry.getValue();
-            int origMax = Math.max(info.origWidth, info.origHeight);
+            int[] grid = getFlipbookGrid(entry.getKey());
+            int origMax = (grid != null && (grid[0] > 1 || grid[1] > 1))
+                    ? Math.max(Math.max(1, info.origWidth / grid[0]), Math.max(1, info.origHeight / grid[1]))
+                    : Math.max(info.origWidth, info.origHeight);
             if (origMax > minThreshold && info.appliedCap != currentCap) {
                 if (info.reloadInPlace) {
                     reloadTargets.add(entry.getKey());

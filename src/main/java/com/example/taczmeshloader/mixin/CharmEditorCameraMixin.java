@@ -31,8 +31,8 @@ public class CharmEditorCameraMixin {
             float partialTicks,
             CallbackInfo ci
     ) {
-        if (CharmEditorSession.isOrbitMode()) {
-            CharmEditorSession.applyFreeOrbitTransform(poseStack);
+        if (CharmEditorSession.isActive()) {
+            CharmEditorSession.applyEditorCameraTransform(poseStack);
         }
     }
 }

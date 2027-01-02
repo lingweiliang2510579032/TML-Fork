@@ -39,8 +39,10 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
 import java.util.*;
@@ -166,6 +168,7 @@ public final class GunExtClient {
     private static boolean throwHoldActive = false;
     private static boolean throwReleaseFiring = false;
     private static int throwHoldCooldownTicks = 0;
+    private static long lastPvePvpPressMs = 0L;
 
     private GunExtClient() {}
 
@@ -429,6 +432,15 @@ public final class GunExtClient {
                             ent.setDeltaMovement(pkt.fA, pkt.fB, pkt.fC);
                             if (bd != null) {
                                 bd.resting = pkt.flag;
+                                if (bd.mode == GunExtBulletData.Mode.RICOCHET) {
+                                    double horiz = Math.sqrt((double) pkt.fA * pkt.fA + (double) pkt.fC * pkt.fC);
+                                    float yaw = (float) Math.toDegrees(Mth.atan2(pkt.fA, pkt.fC));
+                                    float pitch = (float) Math.toDegrees(Mth.atan2(pkt.fB, horiz));
+                                    ent.setYRot(yaw);
+                                    ent.setXRot(pitch);
+                                    ent.yRotO = yaw;
+                                    ent.xRotO = pitch;
+                                }
                             }
                             if (pkt.flag && (Object) ent instanceof ChargeBulletAccessor acc) {
                                 acc.tml$setGravity(0.0f);
@@ -1188,6 +1200,39 @@ public final class GunExtClient {
         ACTIVE_GRABS.clear();
         MISSILE_HUD.clear();
         SPECIAL_BULLET_IDS.clear();
+    }
+
+    @SubscribeEvent
+    public static void onKeyInput(InputEvent.Key event) {
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.player == null || !mc.isWindowActive() || mc.isPaused()) return;
+        if (GunExtPvePvpKey.matchesKeyboardKey(event.getKey(), event.getScanCode())) {
+            tryRequestPvePvpSwitch(mc.player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onMouseInput(InputEvent.MouseButton.Post event) {
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.player == null || !mc.isWindowActive() || mc.isPaused()) return;
+        if (GunExtPvePvpKey.matchesMouseButton(event.getButton())) {
+            tryRequestPvePvpSwitch(mc.player);
+        }
+    }
+
+    public static boolean tryRequestPvePvpSwitch(@Nullable LocalPlayer player) {
+        if (player == null || !player.isAlive() || player.isSpectator()) return false;
+        ItemStack stack = player.getMainHandItem();
+        if (stack.isEmpty() || !(stack.getItem() instanceof IGun)) return false;
+        GunExtConfig cfg = GunExtConfig.of(stack);
+        if (cfg == null || cfg.pvePvpSwitch == null || cfg.pvePvpSwitch.nextId == null) return false;
+        long now = System.currentTimeMillis();
+        if (now - lastPvePvpPressMs < 180L) return true;
+        lastPvePvpPressMs = now;
+        GunExtNetwork.sendAction(GunExtNetwork.Action.PVE_PVP_SWITCH, 0, 0f);
+        return true;
     }
 
     @SubscribeEvent

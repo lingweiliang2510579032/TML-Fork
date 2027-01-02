@@ -1,8 +1,19 @@
 # 修改声明
 
-本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.7`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
+本仓库是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（Minecraft 1.20.1 Forge 分支）的独立修改维护版本（当前版本 **`1.0.9`**），原作者为 VellEagle。Minecraft `1.21.1` NeoForge 对应修改维护在 [`1.21.1`](../../tree/1.21.1) 分支。
 
-## 主要修改内容（截至 2026-12-29）
+## 主要修改内容（截至 2027-01-02）
+
+- **1.0.9 功能扩展与体验升级**：
+  - **通用渲染管线、全息材质与跨格式帧缓冲兼容层**：新增 `FramebufferCompatLayer` 统一接管颜色/深度格式探测与异格式采样回退，消除异构光影 FBO 拷贝 `GL 1282` 报错；扩展 `GunSurfacePlan` / `GunSurfacePass` / `gun_source_surface` 支持流场（`flowmap`）、细节法线、清漆（`clearcoat`）、薄膜虹彩（`iridescence`）、正反向菲涅尔、`material_v2`（三阶球谐漫反射、微片闪点、四区迷彩与单次 ToneMapping 门控）及独立全息投影着色器 `gun_hologram`；将 `Sampler0..10` 归一化至纹理槽位 `0..10` 并加固无光影 12 槽位环境的 `SceneDepth` 绑定与裸纹理状态恢复；`FxIndependentAnimation` 新增 `lerp_mode: "step"` 阶跃关键帧插值。
+  - **可选第一人称玩家手臂骨骼对位与相机骨轨（`engine/rig/`）**：新增数据驱动 `RigBoneProfile`、`TwoBoneArmIkSolver`、`McFirstPersonArmRenderer` 与 `ViewModelCameraController`，支持按配置驱动玩家自身 MC 手臂（兼容 Steve / Alex / YSM）匹配高精度双段动作与 6-DoF 相机骨轨。
+  - **游戏内 3D 挂件编辑器重构升级**：支持围绕挂件实时 3D 挂点的 `0.20x ~ 28.0x` 对数无级缩放与近裁面防破面推回、顶栏「聚焦」按钮/`F` 键/双击视口三档微距特写、「实战1P」自动左停靠防遮挡与一键左右换边/收起面板（`Tab`/`H`）、相机空间矩阵共轭修正与 1:1 透视平移、以及滑条悬停滚轮微调。
+  - **外挂皮肤包外部 `display` 路由与武器双轴切换/击杀进化**：`TmlSkinAddonRegistry` / `AddonGunDisplayRouter` 支持在 `tml_skin_addons/*.json` 的 `skins[]` 中配置可选 `"display"` 无状态重定向外部异形皮肤展示定义（保留 `Z` 改装界面完整皮肤列表）；`GunExtConfig` / `GunExtServer` 新增 `tml_pve_pvp_switch`（独立按键 `GunExtPvePvpKey`）、`ammo_pool_key` 弹药池键及 `tml_kill_evolution` 击杀阶段进化。
+  - **终结特效多通道增强与原版死亡白烟屏蔽**：`KillFxDefinition` / `KillFxWorldRenderer` 新增 `KillFxDeathPoofMixin` 在终结特效活跃窗口内自动抑制原版 `LivingEntity#makePoofParticles` 死亡白烟粒子，并扩展多通道召唤贴图、逐骨 `twist_*` 扭转参数与屏幕空间冲击扭曲（`killfx_distortion`）。
+
+- **1.0.8 热修复**：
+  - **蓄力武器箭矢曳光柱改为可选（默认关闭）**：`ChargeWeaponConfig.AmmoSpec` 新增 `enable_tracer`（默认 `false`）并通过 `ChargeArrowData` 同步，配合客户端 `ChargeTracerMixin` 抑制未显式开启时的细长发光曳光柱，保留 3D 箭体、粒子尾迹及常规枪械曳光弹表现。
+  - **修复插地箭矢客户端插值滑移重影**：箭矢命中插地时双端同步调用 `setOldPosAndRot()`，并由 `ChargeArrowLerpMixin` 在 `stuck == true` 期间拦截继承自 `Entity.lerpTo` 的位置平滑插值。
 
 - **1.0.7 热修复**：
   - **修复 `.tmesh` 热启动缓存与资源重载多模组顺序竞态导致的近战/换肤模型隐形与报错**：`GunSkinReloadHook.invalidateAllCaches()` 在清空 `PolyMesh` 预烘焙缓存（`BAKE_CACHE`）时同步清理 `LrPolyMeshInjector`（`GEO_JSON_CACHE`）与 `GeoMeshProbe` 缓存，避免因 `taczmeshloader` 先于 `lrtactical` 执行重载清理而留下失去顶点映射的 `.tmesh` 存根（stub）。

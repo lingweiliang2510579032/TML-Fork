@@ -98,6 +98,8 @@ public class TacZMeshLoaderMod {
                     .addListener(com.example.taczmeshloader.bow.client.ChargeWeaponHudOverlay::onRegisterGuiOverlays);
             FMLJavaModLoadingContext.get().getModEventBus()
                     .addListener(com.example.taczmeshloader.gunext.client.GunExtHudOverlay::onRegisterGuiOverlays);
+            FMLJavaModLoadingContext.get().getModEventBus()
+                    .addListener(com.example.taczmeshloader.gunext.client.GunExtPvePvpKey::onRegisterKeyMappings);
 
             net.minecraftforge.fml.ModLoadingContext.get().registerExtensionPoint(
                     net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory.class,

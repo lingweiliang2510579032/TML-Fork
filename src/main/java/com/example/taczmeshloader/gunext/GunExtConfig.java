@@ -26,15 +26,23 @@ public final class GunExtConfig {
         public final String hintKey;
         public final boolean saveModeAmmo;
         @Nullable public final ResourceLocation sound;
+        public final String ammoPoolKey;
 
         public ModeSwitchSpec(@Nullable ResourceLocation nextId, boolean hiddenInCreative, int cooldownTicks,
                               String hintKey, boolean saveModeAmmo, @Nullable ResourceLocation sound) {
+            this(nextId, hiddenInCreative, cooldownTicks, hintKey, saveModeAmmo, sound, "");
+        }
+
+        public ModeSwitchSpec(@Nullable ResourceLocation nextId, boolean hiddenInCreative, int cooldownTicks,
+                              String hintKey, boolean saveModeAmmo, @Nullable ResourceLocation sound,
+                              String ammoPoolKey) {
             this.nextId = nextId;
             this.hiddenInCreative = hiddenInCreative;
             this.cooldownTicks = Math.max(4, Math.min(200, cooldownTicks));
             this.hintKey = hintKey == null ? "" : hintKey;
             this.saveModeAmmo = saveModeAmmo;
             this.sound = sound;
+            this.ammoPoolKey = ammoPoolKey == null ? "" : ammoPoolKey;
         }
     }
 
@@ -420,7 +428,7 @@ public final class GunExtConfig {
             this.fuseTicks = Math.max(4, Math.min(200, fuseTicks));
             this.explodeOnImpact = explodeOnImpact;
             this.explosionDamage = Math.max(0.0f, Math.min(200.0f, explosionDamage));
-            this.explosionRadius = Math.max(0.5f, Math.min(10.0f, explosionRadius));
+            this.explosionRadius = Math.max(0.0f, Math.min(10.0f, explosionRadius));
             this.breakBlocks = breakBlocks;
             this.explosionKnockback = Math.max(0.0f, Math.min(3.0f, explosionKnockback));
             this.rgbColor = rgbColor;
@@ -434,7 +442,47 @@ public final class GunExtConfig {
         }
     }
 
+    public static final class KillEvolutionSpec {
+        public final String nbtKey;
+        public final String stageNbtKey;
+        public final int[] thresholds;
+        public final boolean resetOnDeath;
+        public final boolean syncModeSwitch;
+        public final int bossKillWeight;
+        public final boolean playersOnly;
+        public final ResourceLocation[] stageSounds;
+        public final String[] stageHintKeys;
+        public final int decayTicks;
+
+        public KillEvolutionSpec(String nbtKey, String stageNbtKey, int[] thresholds,
+                                 boolean resetOnDeath, boolean syncModeSwitch,
+                                 int bossKillWeight, boolean playersOnly,
+                                 ResourceLocation[] stageSounds, String[] stageHintKeys,
+                                 int decayTicks) {
+            this.nbtKey = (nbtKey == null || nbtKey.isEmpty()) ? "TmlKillEvoCount" : nbtKey;
+            this.stageNbtKey = (stageNbtKey == null || stageNbtKey.isEmpty()) ? "TmlKillEvoStage" : stageNbtKey;
+            this.thresholds = (thresholds == null || thresholds.length == 0) ? new int[]{0, 3, 6, 9} : thresholds;
+            this.resetOnDeath = resetOnDeath;
+            this.syncModeSwitch = syncModeSwitch;
+            this.bossKillWeight = Math.max(1, Math.min(100, bossKillWeight));
+            this.playersOnly = playersOnly;
+            this.stageSounds = stageSounds == null ? new ResourceLocation[0] : stageSounds;
+            this.stageHintKeys = stageHintKeys == null ? new String[0] : stageHintKeys;
+            this.decayTicks = Math.max(0, Math.min(72000, decayTicks));
+        }
+
+        public int resolveStage(int kills) {
+            int stage = 0;
+            for (int i = 0; i < thresholds.length; i++) {
+                if (kills >= thresholds[i]) stage = i;
+                else break;
+            }
+            return stage;
+        }
+    }
+
     @Nullable public final ModeSwitchSpec modeSwitch;
+    @Nullable public final ModeSwitchSpec pvePvpSwitch;
     @Nullable public final MinigunSpinupSpec minigunSpinup;
     @Nullable public final BoundedRecoilSpec boundedRecoil;
     @Nullable public final ChainLightningSpec chainLightning;
@@ -442,13 +490,15 @@ public final class GunExtConfig {
     @Nullable public final GravityGrabSpec gravityGrab;
     @Nullable public final AutoRechargeSpec autoRecharge;
     @Nullable public final ProjectileSpec projectile;
+    @Nullable public final KillEvolutionSpec killEvolution;
     public final boolean disableAdsFlag;
 
     private static final Object LOCK = new Object();
     private static final Map<GunData, GunExtConfig> CACHE = new WeakHashMap<>();
-    private static final GunExtConfig ABSENT = new GunExtConfig(null, null, null, null, null, null, null, null, false);
+    private static final GunExtConfig ABSENT = new GunExtConfig(null, null, null, null, null, null, null, null, null, null, false);
 
     private GunExtConfig(@Nullable ModeSwitchSpec modeSwitch,
+                         @Nullable ModeSwitchSpec pvePvpSwitch,
                          @Nullable MinigunSpinupSpec minigunSpinup,
                          @Nullable BoundedRecoilSpec boundedRecoil,
                          @Nullable ChainLightningSpec chainLightning,
@@ -456,8 +506,10 @@ public final class GunExtConfig {
                          @Nullable GravityGrabSpec gravityGrab,
                          @Nullable AutoRechargeSpec autoRecharge,
                          @Nullable ProjectileSpec projectile,
+                         @Nullable KillEvolutionSpec killEvolution,
                          boolean disableAdsFlag) {
         this.modeSwitch = modeSwitch;
+        this.pvePvpSwitch = pvePvpSwitch;
         this.minigunSpinup = minigunSpinup;
         this.boundedRecoil = boundedRecoil;
         this.chainLightning = chainLightning;
@@ -465,6 +517,7 @@ public final class GunExtConfig {
         this.gravityGrab = gravityGrab;
         this.autoRecharge = autoRecharge;
         this.projectile = projectile;
+        this.killEvolution = killEvolution;
         this.disableAdsFlag = disableAdsFlag;
     }
 
@@ -498,7 +551,9 @@ public final class GunExtConfig {
 
     public static boolean isHiddenInCreative(@Nullable ResourceLocation gunId) {
         GunExtConfig cfg = ofGunId(gunId);
-        return cfg != null && cfg.modeSwitch != null && cfg.modeSwitch.hiddenInCreative;
+        if (cfg == null) return false;
+        if (cfg.modeSwitch != null && cfg.modeSwitch.hiddenInCreative) return true;
+        return cfg.pvePvpSwitch != null && cfg.pvePvpSwitch.hiddenInCreative;
     }
 
     public static int resolveEffectiveMaxCharges(
@@ -545,6 +600,8 @@ public final class GunExtConfig {
         if (sp == null || sp.isEmpty()) return null;
 
         ModeSwitchSpec modeSwitch = parseModeSwitch(asMap(sp.get("tml_mode_switch")));
+        Object rawPvePvp = sp.containsKey("tml_pve_pvp_switch") ? sp.get("tml_pve_pvp_switch") : sp.get("tml_alt_mode_switch");
+        ModeSwitchSpec pvePvpSwitch = parseModeSwitch(asMap(rawPvePvp));
         MinigunSpinupSpec minigun = parseMinigun(asMap(sp.get("tml_minigun_spinup")));
         BoundedRecoilSpec boundedRecoil = parseBoundedRecoil(asMap(sp.get("tml_bounded_recoil")));
         ChainLightningSpec chain = parseChain(asMap(sp.get("tml_chain_lightning")));
@@ -552,13 +609,86 @@ public final class GunExtConfig {
         GravityGrabSpec grab = parseGrab(asMap(sp.get("tml_gravity_grab")));
         AutoRechargeSpec recharge = parseRecharge(asMap(sp.get("tml_auto_recharge")));
         ProjectileSpec proj = parseProjectile(asMap(sp.get("tml_projectile")));
+        KillEvolutionSpec killEvo = parseKillEvolution(asMap(sp.get("tml_kill_evolution")));
         boolean disableAds = optBool(sp, "disable_ads", false);
 
-        if (modeSwitch == null && minigun == null && boundedRecoil == null && chain == null
-                && missile == null && grab == null && recharge == null && proj == null && !disableAds) {
+        if (modeSwitch == null && pvePvpSwitch == null && minigun == null && boundedRecoil == null && chain == null
+                && missile == null && grab == null && recharge == null && proj == null
+                && killEvo == null && !disableAds) {
             return null;
         }
-        return new GunExtConfig(modeSwitch, minigun, boundedRecoil, chain, missile, grab, recharge, proj, disableAds);
+        return new GunExtConfig(modeSwitch, pvePvpSwitch, minigun, boundedRecoil, chain, missile, grab, recharge, proj, killEvo, disableAds);
+    }
+
+    @Nullable
+    private static KillEvolutionSpec parseKillEvolution(@Nullable Map<?, ?> m) {
+        if (m == null) return null;
+        int[] thresholds = new int[]{0, 3, 6, 9};
+        Object tObj = m.get("thresholds");
+        if (tObj instanceof List<?> list && !list.isEmpty()) {
+            int maxLen = Math.min(16, list.size());
+            int[] parsed = new int[maxLen];
+            int prev = -1;
+            int valid = 0;
+            for (int i = 0; i < maxLen; i++) {
+                Object el = list.get(i);
+                int v = el instanceof Number n ? n.intValue() : -1;
+                if (v >= 0 && v > prev) {
+                    parsed[valid++] = v;
+                    prev = v;
+                }
+            }
+            if (valid > 0) {
+                thresholds = java.util.Arrays.copyOf(parsed, valid);
+            }
+        }
+        ResourceLocation[] sounds = parseRlArrayOrSingle(m.get("stage_sound"));
+        String[] hints = parseStrArrayOrSingle(m.get("stage_hint_key"));
+        return new KillEvolutionSpec(
+                optStr(m, "nbt_key", "TmlKillEvoCount"),
+                optStr(m, "stage_nbt_key", "TmlKillEvoStage"),
+                thresholds,
+                optBool(m, "reset_on_death", true),
+                optBool(m, "sync_mode_switch", true),
+                optInt(m, "boss_kill_weight", 1),
+                optBool(m, "players_only", false),
+                sounds,
+                hints,
+                optInt(m, "decay_ticks", 0)
+        );
+    }
+
+    private static ResourceLocation[] parseRlArrayOrSingle(@Nullable Object v) {
+        if (v == null) return new ResourceLocation[0];
+        if (v instanceof List<?> list) {
+            ResourceLocation[] out = new ResourceLocation[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                Object el = list.get(i);
+                if (el != null) {
+                    String s = el.toString().trim();
+                    if (!s.isEmpty()) out[i] = ResourceLocation.tryParse(s);
+                }
+            }
+            return out;
+        }
+        String s = v.toString().trim();
+        if (s.isEmpty()) return new ResourceLocation[0];
+        ResourceLocation rl = ResourceLocation.tryParse(s);
+        return rl == null ? new ResourceLocation[0] : new ResourceLocation[]{rl};
+    }
+
+    private static String[] parseStrArrayOrSingle(@Nullable Object v) {
+        if (v == null) return new String[0];
+        if (v instanceof List<?> list) {
+            String[] out = new String[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                Object el = list.get(i);
+                out[i] = el == null ? "" : el.toString().trim();
+            }
+            return out;
+        }
+        String s = v.toString().trim();
+        return s.isEmpty() ? new String[0] : new String[]{s};
     }
 
     @Nullable
@@ -573,7 +703,8 @@ public final class GunExtConfig {
                 optInt(m, "cooldown_ticks", 12),
                 optStr(m, "hint_key", ""),
                 optBool(m, "save_mode_ammo", true),
-                optRl(m, "sound")
+                optRl(m, "sound"),
+                optStr(m, "ammo_pool_key", "")
         );
     }
 
@@ -753,6 +884,7 @@ public final class GunExtConfig {
         GunExtBulletData.Mode mode = switch (modeStr) {
             case "bounce_grenade", "grenade", "bounce" -> GunExtBulletData.Mode.BOUNCE_GRENADE;
             case "energy_orb", "orb" -> GunExtBulletData.Mode.ENERGY_ORB;
+            case "ricochet", "pierce_ricochet", "mirror_bounce" -> GunExtBulletData.Mode.RICOCHET;
             default -> GunExtBulletData.Mode.NONE;
         };
         if (mode == GunExtBulletData.Mode.NONE) return null;
@@ -764,13 +896,13 @@ public final class GunExtConfig {
         return new ProjectileSpec(
                 mode,
                 optFloat(m, "gravity_scale", mode == GunExtBulletData.Mode.BOUNCE_GRENADE ? 1.0f : 0.0f),
-                optFloat(m, "bounce_wall_rate", 0.55f),
-                optFloat(m, "bounce_ground_rate", 0.35f),
-                optInt(m, "max_bounces", 4),
-                optInt(m, "fuse_ticks", 36),
+                optFloat(m, "bounce_wall_rate", mode == GunExtBulletData.Mode.RICOCHET ? 1.0f : 0.55f),
+                optFloat(m, "bounce_ground_rate", mode == GunExtBulletData.Mode.RICOCHET ? 1.0f : 0.35f),
+                optInt(m, "max_bounces", mode == GunExtBulletData.Mode.RICOCHET ? 1 : 4),
+                optInt(m, "fuse_ticks", mode == GunExtBulletData.Mode.RICOCHET ? 100 : 36),
                 optBool(m, "explode_on_impact", mode == GunExtBulletData.Mode.ENERGY_ORB),
-                optFloat(m, "explosion_damage", 18.0f),
-                optFloat(m, "explosion_radius", 3.5f),
+                optFloat(m, "explosion_damage", mode == GunExtBulletData.Mode.RICOCHET ? 0.0f : 18.0f),
+                optFloat(m, "explosion_radius", mode == GunExtBulletData.Mode.RICOCHET ? 0.0f : 3.5f),
                 optBool(m, "break_blocks", false),
                 optFloat(m, "explosion_knockback", 0.45f),
                 rgb,

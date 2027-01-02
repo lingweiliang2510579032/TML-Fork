@@ -30,9 +30,16 @@ public final class BoneTextureBatchPlan<T> {
         public final float[] scroll;
         public final float[] tint;
         public final float alpha;
+        public final int passOrder;
 
         public Entry(String bone, String rawTexture, T texture, boolean glow,
                      float[] scroll, float alpha, float[] tint) {
+            this(bone, rawTexture, texture, glow, scroll, alpha, tint, glow ? 1 : 0);
+        }
+
+        /** passOrder: 0=opaque, 1=glow_opaque, 2=translucent, 3=additive. */
+        public Entry(String bone, String rawTexture, T texture, boolean glow,
+                     float[] scroll, float alpha, float[] tint, int passOrder) {
             this.bone = bone;
             this.textureKey = String.valueOf(rawTexture);
             this.texture = texture;
@@ -42,6 +49,7 @@ public final class BoneTextureBatchPlan<T> {
             this.tint = tint;
             this.tintKey = tint == null ? "w" : (Math.round(tint[0] * 100f) + ","
                     + Math.round(tint[1] * 100f) + "," + Math.round(tint[2] * 100f));
+            this.passOrder = passOrder;
         }
     }
 
@@ -53,6 +61,7 @@ public final class BoneTextureBatchPlan<T> {
         private int boneIdCount;
         public T texture;
         public boolean glow;
+        public int passOrder;
         public float u, v, alpha;
         public float[] tint;
 
@@ -104,7 +113,7 @@ public final class BoneTextureBatchPlan<T> {
     private final List<Entry<T>> entries;
     private final int[][] entryBoneIds;
     private final Map<String, Integer> boneIndices = new HashMap<>();
-    private final int[] signatures, buckets, nextEntry, groupOfEntry;
+    private final int[] signatures, buckets, nextEntry, groupOfEntry, groupOrder;
     private final List<Group> groups;
     private final boolean hasScrollingEntries;
     private int groupCount;
@@ -119,6 +128,7 @@ public final class BoneTextureBatchPlan<T> {
         this.signatures = new int[n];
         this.nextEntry = new int[n];
         this.groupOfEntry = new int[n];
+        this.groupOrder = new int[n];
         this.entryBoneIds = new int[n][];
 
         Map<String, Integer> signatureIds = new HashMap<>();
@@ -173,7 +183,7 @@ public final class BoneTextureBatchPlan<T> {
         if (index < 0 || index >= groupCount) {
             throw new IndexOutOfBoundsException(index);
         }
-        return groups.get(index);
+        return groups.get(groupOrder[index]);
     }
 
     /** O(1) no-op when no entry uses UV scroll; zero-allocation bucket update otherwise. */
@@ -213,6 +223,7 @@ public final class BoneTextureBatchPlan<T> {
                     group.size = 0;
                     group.boneIdCount = 0;
                     group.glow = false;
+                    group.passOrder = 0;
                     group.texture = null;
                     break;
                 }
@@ -236,6 +247,9 @@ public final class BoneTextureBatchPlan<T> {
                 group.boneIds[group.boneIdCount++] = ids[k];
             }
             group.glow |= e.glow;
+            if (e.passOrder > group.passOrder) {
+                group.passOrder = e.passOrder;
+            }
             if (e.texture != null) {
                 group.texture = e.texture;
             }
@@ -243,6 +257,20 @@ public final class BoneTextureBatchPlan<T> {
             group.v = v;
             group.alpha = e.alpha;
             group.tint = e.tint;
+        }
+        // Stable insertion sort by passOrder: opaque(0) -> glow_opaque(1) -> translucent(2) -> additive(3).
+        for (int i = 0; i < groupCount; i++) {
+            groupOrder[i] = i;
+        }
+        for (int i = 1; i < groupCount; i++) {
+            int keyIdx = groupOrder[i];
+            int keyPass = groups.get(keyIdx).passOrder;
+            int j = i - 1;
+            while (j >= 0 && groups.get(groupOrder[j]).passOrder > keyPass) {
+                groupOrder[j + 1] = groupOrder[j];
+                j--;
+            }
+            groupOrder[j + 1] = keyIdx;
         }
     }
 }

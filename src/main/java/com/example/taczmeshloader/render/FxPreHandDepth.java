@@ -153,7 +153,10 @@ public final class FxPreHandDepth {
                     GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
                 }
                 if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-                GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+                if (!FramebufferCompatLayer.blitDepthChecked(readFbo, drawFbo, width, height, "FxPreHandDepth")) {
+                    cachedSrcTex = 0;
+                    return failure("pre-hand depth format incompatible");
+                }
                 if (!cacheHit) {
                     int error = GL11.glGetError();
                     if (error != GL11.GL_NO_ERROR) return failure("depth copy GL " + error);

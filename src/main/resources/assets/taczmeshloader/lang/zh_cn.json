@@ -126,9 +126,12 @@
   "taczmeshloader.charm_picker.open_editor": "3D位置编辑器",
   "taczmeshloader.charm_picker.back": "返回",
   "taczmeshloader.charm_editor.title": "3D 挂件编辑器",
-  "taczmeshloader.charm_editor.viewport_hint": "左键拖拽 360° 旋转 · 右键拖拽平移 · 滚轮缩放",
+  "taczmeshloader.charm_editor.viewport_hint": "左键旋转(双击聚焦) · 右键/中键平移 · 滚轮无级缩放 · 悬停滑块可滚轮微调",
   "taczmeshloader.charm_editor.view_orbit": "自由360°",
   "taczmeshloader.charm_editor.view_1p": "实战1P",
+  "taczmeshloader.charm_editor.focus_cam": "聚焦",
+  "taczmeshloader.charm_editor.focused": "已聚焦挂件 (%sx)",
+  "taczmeshloader.charm_editor.zoom_badge": "缩放 %sx",
   "taczmeshloader.charm_editor.side_cam": "正侧",
   "taczmeshloader.charm_editor.reset_cam": "重置",
   "taczmeshloader.charm_editor.gizmo_on": "轴开",
@@ -166,5 +169,6 @@
   "taczmeshloader.hud.gravity_grab_active": "重力牵引中",
   "key.categories.taczmeshloader": "TML-Fork 扩展",
   "key.taczmeshloader.melee_skill": "近战武器主动技能",
+  "key.taczmeshloader.pve_pvp_switch": "切换武器 PVE/PVP 形态",
   "taczmeshloader.hud.melee_rush_ready": "冲刺就绪"
 }

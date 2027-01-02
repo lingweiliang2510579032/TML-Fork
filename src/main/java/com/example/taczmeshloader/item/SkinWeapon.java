@@ -72,46 +72,45 @@ public final class SkinWeapon {
     ) {
         if (cardWeaponId == null || targetWeaponId == null) return false;
         if (cardWeaponId.equals(targetWeaponId)) return true;
-
-        Set<ResourceLocation> visited = new HashSet<>();
-        ResourceLocation cur = targetWeaponId;
-        for (int hop = 0; hop < 8 && cur != null && visited.add(cur); hop++) {
-            ResourceLocation next = resolveNextModePartner(cur);
-            if (next == null) break;
-            if (cardWeaponId.equals(next)) return true;
-            cur = next;
-        }
-
-        visited.clear();
-        cur = cardWeaponId;
-        for (int hop = 0; hop < 8 && cur != null && visited.add(cur); hop++) {
-            ResourceLocation next = resolveNextModePartner(cur);
-            if (next == null) break;
-            if (targetWeaponId.equals(next)) return true;
-            cur = next;
-        }
-        return false;
+        return canReachModePartner(targetWeaponId, cardWeaponId)
+                || canReachModePartner(cardWeaponId, targetWeaponId);
     }
 
-    @Nullable
-    private static ResourceLocation resolveNextModePartner(ResourceLocation id) {
-        try {
-            GunExtConfig cfg = GunExtConfig.ofGunId(id);
-            if (cfg != null && cfg.modeSwitch != null && cfg.modeSwitch.nextId != null) {
-                return cfg.modeSwitch.nextId;
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            if (ModList.get() != null && ModList.get().isLoaded("lrtactical")) {
-                MeleeModeRegistry.ModeSwitchSpec spec = MeleeModeRegistry.get(id);
-                if (spec != null && spec.nextId != null) {
-                    return spec.nextId;
+    private static boolean canReachModePartner(ResourceLocation start, ResourceLocation goal) {
+        Set<ResourceLocation> visited = new HashSet<>();
+        java.util.ArrayDeque<ResourceLocation> queue = new java.util.ArrayDeque<>();
+        visited.add(start);
+        queue.add(start);
+        while (!queue.isEmpty() && visited.size() <= 16) {
+            ResourceLocation cur = queue.poll();
+            try {
+                GunExtConfig cfg = GunExtConfig.ofGunId(cur);
+                if (cfg != null) {
+                    if (cfg.modeSwitch != null && cfg.modeSwitch.nextId != null) {
+                        ResourceLocation n1 = cfg.modeSwitch.nextId;
+                        if (goal.equals(n1)) return true;
+                        if (visited.add(n1)) queue.add(n1);
+                    }
+                    if (cfg.pvePvpSwitch != null && cfg.pvePvpSwitch.nextId != null) {
+                        ResourceLocation n2 = cfg.pvePvpSwitch.nextId;
+                        if (goal.equals(n2)) return true;
+                        if (visited.add(n2)) queue.add(n2);
+                    }
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
+            try {
+                if (ModList.get() != null && ModList.get().isLoaded("lrtactical")) {
+                    MeleeModeRegistry.ModeSwitchSpec spec = MeleeModeRegistry.get(cur);
+                    if (spec != null && spec.nextId != null) {
+                        if (goal.equals(spec.nextId)) return true;
+                        if (visited.add(spec.nextId)) queue.add(spec.nextId);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
         }
-        return null;
+        return false;
     }
 
     private static final class LrtBridge {

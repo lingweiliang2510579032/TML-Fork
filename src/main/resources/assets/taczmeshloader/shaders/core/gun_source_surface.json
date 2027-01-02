@@ -17,304 +17,79 @@
     "Normal"
   ],
   "samplers": [
-    {
-      "name": "Sampler0"
-    },
-    {
-      "name": "Sampler1"
-    },
-    {
-      "name": "Sampler2"
-    },
-    {
-      "name": "Sampler3"
-    },
-    {
-      "name": "Sampler4"
-    },
-    {
-      "name": "Sampler5"
-    },
-    {
-      "name": "SceneColor"
-    },
-    {
-      "name": "SceneDepth"
-    },
-    {
-      "name": "Sampler6"
-    },
-    {
-      "name": "Sampler7"
-    }
+    { "name": "Sampler0" },
+    { "name": "Sampler1" },
+    { "name": "Sampler2" },
+    { "name": "Sampler3" },
+    { "name": "Sampler4" },
+    { "name": "Sampler5" },
+    { "name": "Sampler6" },
+    { "name": "Sampler7" },
+    { "name": "Sampler8" },
+    { "name": "Sampler9" },
+    { "name": "Sampler10" },
+    { "name": "SceneColor" },
+    { "name": "SceneDepth" }
   ],
   "uniforms": [
-    {
-      "name": "ModelViewMat",
-      "type": "matrix4x4",
-      "count": 16,
-      "values": [
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "ProjMat",
-      "type": "matrix4x4",
-      "count": 16,
-      "values": [
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "FxViewport",
-      "type": "float",
-      "count": 2,
-      "values": [
-        1,
-        1
-      ]
-    },
-    {
-      "name": "SourceUnit",
-      "type": "float",
-      "count": 1,
-      "values": [
-        1
-      ]
-    },
-    {
-      "name": "Light0_Direction",
-      "type": "float",
-      "count": 3,
-      "values": [
-        0,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "Light1_Direction",
-      "type": "float",
-      "count": 3,
-      "values": [
-        0,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "UvScaleOffset",
-      "type": "float",
-      "count": 4,
-      "values": [
-        1,
-        1,
-        0,
-        0
-      ]
-    },
-    {
-      "name": "SurfaceMode",
-      "type": "int",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "SurfaceObjectCenterReady",
-      "type": "int",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "SurfaceObjectCenterView",
-      "type": "float",
-      "count": 3,
-      "values": [
-        0,
-        0,
-        0
-      ]
-    },
-    {
-      "name": "SurfaceDistortionPixels",
-      "type": "float",
-      "count": 1,
-      "values": [
-        1
-      ]
-    },
-    {
-      "name": "SurfaceMcLightingEnabled",
-      "type": "int",
-      "count": 1,
-      "values": [
-        1
-      ]
-    },
-    {
-      "name": "FxTime",
-      "type": "float",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "SurfaceSceneEnabled",
-      "type": "int",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "PbrFlags",
-      "type": "int",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "PbrAlphaMode",
-      "type": "int",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "PbrMaterial",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0.5,
-        0,
-        1,
-        0.5
-      ]
-    },
-    {
-      "name": "PbrBaseColor",
-      "type": "float",
-      "count": 4,
-      "values": [
-        1,
-        1,
-        1,
-        1
-      ]
-    },
-    {
-      "name": "PbrEmissive",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0,
-        0,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "PbrChannels",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0,
-        0,
-        0,
-        0.1
-      ]
-    },
-    {
-      "name": "PbrNormalParams",
-      "type": "float",
-      "count": 4,
-      "values": [
-        1,
-        0,
-        0,
-        0
-      ]
-    },
-    {
-      "name": "UvScroll",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0,
-        0,
-        0,
-        0
-      ]
-    },
-    {
-      "name": "UvFlipbook",
-      "type": "float",
-      "count": 4,
-      "values": [
-        1,
-        1,
-        0,
-        1
-      ]
-    },
-    {
-      "name": "DualFlowParams",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0,
-        0,
-        1,
-        1
-      ]
-    },
-    {
-      "name": "DualFlowBlend",
-      "type": "float",
-      "count": 4,
-      "values": [
-        0,
-        0,
-        0,
-        0
-      ]
-    }
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+    { "name": "EnvViewToWorld", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+    { "name": "FxViewport", "type": "float", "count": 2, "values": [1,1] },
+    { "name": "SourceUnit", "type": "float", "count": 1, "values": [1] },
+    { "name": "Light0_Direction", "type": "float", "count": 3, "values": [0,0,1] },
+    { "name": "Light1_Direction", "type": "float", "count": 3, "values": [0,0,1] },
+    { "name": "UvScaleOffset", "type": "float", "count": 4, "values": [1,1,0,0] },
+    { "name": "SurfaceMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "SurfaceObjectCenterReady", "type": "int", "count": 1, "values": [0] },
+    { "name": "SurfaceObjectCenterView", "type": "float", "count": 3, "values": [0,0,0] },
+    { "name": "SurfaceDistortionPixels", "type": "float", "count": 1, "values": [1] },
+    { "name": "SurfaceMcLightingEnabled", "type": "int", "count": 1, "values": [1] },
+    { "name": "FxTime", "type": "float", "count": 1, "values": [0] },
+    { "name": "SurfaceSceneEnabled", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrFlags", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrAlphaMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrMaterial", "type": "float", "count": 4, "values": [0.5,0,1,0.5] },
+    { "name": "PbrBaseColor", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "PbrEmissive", "type": "float", "count": 4, "values": [0,0,0,1] },
+    { "name": "PbrChannels", "type": "float", "count": 4, "values": [0,0,0,0.1] },
+    { "name": "PbrNormalParams", "type": "float", "count": 4, "values": [1,0,0,0] },
+    { "name": "UvScroll", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "UvFlipbook", "type": "float", "count": 4, "values": [1,1,0,1] },
+    { "name": "DualFlowParams", "type": "float", "count": 4, "values": [0,0,1,1] },
+    { "name": "DualFlowBlend", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "DepthBias", "type": "float", "count": 1, "values": [0] },
+    { "name": "PbrExtFlags", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrFlowParams", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrDetailParams", "type": "float", "count": 4, "values": [1,1,0.5,0] },
+    { "name": "PbrFresnelRim", "type": "float", "count": 4, "values": [1,1,1,0] },
+    { "name": "PbrFresnelParams", "type": "float", "count": 4, "values": [3,1,0,0] },
+    { "name": "PbrIridescence", "type": "float", "count": 4, "values": [0,0,1,2.5] },
+    { "name": "PbrClearcoat", "type": "float", "count": 4, "values": [0,0.08,0,0] },
+    { "name": "PbrReverseFresnel", "type": "float", "count": 4, "values": [0,2,0.15,0.9] },
+    { "name": "PbrFlipbookWrap", "type": "float", "count": 4, "values": [0,1,0,0] },
+    { "name": "BloomPassOnly", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrEnvParams", "type": "float", "count": 4, "values": [0,1,0,1] },
+    { "name": "PbrLodTone", "type": "float", "count": 4, "values": [0,1,1,0] },
+    { "name": "PbrIridExt", "type": "float", "count": 4, "values": [0,0.85,0,0] },
+    { "name": "PbrFlowOverlay", "type": "float", "count": 4, "values": [0,-1,0,0] },
+    { "name": "PbrFlowUvScale", "type": "float", "count": 4, "values": [1,1,0,0] },
+    { "name": "PbrFlowColR", "type": "float", "count": 4, "values": [1,0,0,0] },
+    { "name": "PbrFlowColG", "type": "float", "count": 4, "values": [0,1,0,0] },
+    { "name": "PbrFlowColB", "type": "float", "count": 4, "values": [0,0,1,0] },
+    { "name": "PbrOnePassMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "PbrShAr", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShAg", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShAb", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShBr", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShBg", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShBb", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrShC", "type": "float", "count": 4, "values": [0,0,0,1] },
+    { "name": "PbrGlintParams", "type": "float", "count": 4, "values": [0,32,0.22,0] },
+    { "name": "PbrCamoWeights", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "PbrCamoCol0", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "PbrCamoCol1", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "PbrCamoCol2", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "PbrCamoCol3", "type": "float", "count": 4, "values": [1,1,1,1] }
   ]
 }

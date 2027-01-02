@@ -344,6 +344,66 @@ public final class HotbarGpuWarmup {
             collectSingleAttachmentWarmup(iGun.getAttachmentId(stack, type), priorityTextures);
             collectSingleAttachmentWarmup(iGun.getBuiltInAttachmentId(stack, type), priorityTextures);
         }
+
+        // Pre-warm linked mode-switch & PVE/PVP partner gun displays/VBOs so first press of G / Side Button has zero hitch
+        collectLinkedModePartnerWarmup(stack, iGun, priorityTextures);
+    }
+
+    private static void collectLinkedModePartnerWarmup(
+            ItemStack baseStack,
+            IGun iGun,
+            Map<ResourceLocation, Boolean> priorityTextures
+    ) {
+        ResourceLocation rootId = iGun.getGunId(baseStack);
+        if (rootId == null) return;
+        Set<ResourceLocation> visited = new java.util.HashSet<>();
+        Deque<ResourceLocation> queue = new ArrayDeque<>();
+        visited.add(rootId);
+        queue.add(rootId);
+        while (!queue.isEmpty() && visited.size() <= 8) {
+            ResourceLocation cur = queue.poll();
+            com.example.taczmeshloader.gunext.GunExtConfig cfg =
+                    com.example.taczmeshloader.gunext.GunExtConfig.ofGunId(cur);
+            if (cfg == null) continue;
+            ResourceLocation[] edges = new ResourceLocation[]{
+                    cfg.modeSwitch != null ? cfg.modeSwitch.nextId : null,
+                    cfg.pvePvpSwitch != null ? cfg.pvePvpSwitch.nextId : null
+            };
+            for (ResourceLocation nextId : edges) {
+                if (nextId == null || !visited.add(nextId)) continue;
+                queue.add(nextId);
+                try {
+                    ItemStack partnerStack = baseStack.copy();
+                    iGun.setGunId(partnerStack, nextId);
+                    ResourceLocation partnerGeo = GunSkinCatalog.geoOfStack(partnerStack);
+                    if (partnerGeo != null) {
+                        addGeoTextures(partnerGeo, priorityTextures);
+                    }
+                    GunDisplayInstance display = TimelessAPI.getGunDisplay(partnerStack).orElse(null);
+                    if (display != null) {
+                        BedrockGunModel gunModel = display.getGunModel();
+                        boolean isTmlGunModel = (gunModel instanceof NativeGunModel) || (gunModel instanceof TaczPolyMeshGunModel);
+                        if (isTmlGunModel) {
+                            addTexture(priorityTextures, display.getModelTexture(), true);
+                            addTexture(priorityTextures, display.getHUDTexture(), false);
+                            addTexture(priorityTextures, display.getHudEmptyTexture(), false);
+                            addTexture(priorityTextures, display.getSlotTexture(), false);
+                            addTexture(priorityTextures, getShellTextureCompat(display), false);
+                        }
+                        if (gunModel instanceof NativeGunModel nativeGun) {
+                            nativeGun.collectWarmupTextures(partnerStack, priorityTextures);
+                        } else if (gunModel instanceof TaczPolyMeshGunModel polyGun) {
+                            polyGun.collectWarmupTextures(priorityTextures);
+                            if (polyGun.sourceGeo() != null) {
+                                addGeoTextures(polyGun.sourceGeo(), priorityTextures);
+                            }
+                            enqueueModelVbo(polyGun.getPolyMeshModel());
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     private static void collectSingleAttachmentWarmup(

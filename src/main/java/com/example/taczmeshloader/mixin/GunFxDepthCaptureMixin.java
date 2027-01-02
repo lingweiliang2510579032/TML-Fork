@@ -12,9 +12,9 @@ import org.spongepowered.asm.mixin.Mixin;import org.spongepowered.asm.mixin.Shad
   double item=com.tacz.guns.client.event.CameraSetupEvent.ITEM_MODEL_FOV_DYNAMICS.get();double world=com.tacz.guns.client.event.CameraSetupEvent.WORLD_FOV_DYNAMICS.get();
   float scale=item>0&&world>0?(float)(Math.tan(Math.toRadians(item)/2)/Math.tan(Math.toRadians(world)/2)):1f;
   if(!Float.isFinite(scale)||scale<=0)return;
-  if(com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack()
-          &&!OculusStateGuard.isOculusHandPass()
-          &&FxHeldDepth.hasOculusCaptureThisFrame())return;
+  if((OculusStateGuard.isShaderPipelineLoaded()
+          ||com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack())
+          &&!OculusStateGuard.isOculusHandPass())return;
   var buffers=mc.renderBuffers().bufferSource();
   if(!MeshyBuffers.endOculusBatch(buffers))buffers.endBatch();
   FxHeldDepth.capture(source,1f,scale,polyMeshModel.wasCutoutDirectVbo());

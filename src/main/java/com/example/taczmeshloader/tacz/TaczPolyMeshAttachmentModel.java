@@ -374,17 +374,31 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         if (!excluded.contains(leaf)) leaf.visible = true;
     }
 
+    private void renderBoneTexturePass(
+            PoseStack poseStack,
+            MultiBufferSource bufferSource,
+            @Nullable ItemStack currentGunItem,
+            int light, int overlay, boolean useVBO) {
+        if (polyMeshModel == null || !polyMeshModel.hasBoneOverrides()) return;
+        MultiBufferSource.BufferSource bs = (bufferSource instanceof MultiBufferSource.BufferSource mbs)
+                ? mbs : Minecraft.getInstance().renderBuffers().bufferSource();
+        com.example.taczmeshloader.lrtactical.LrBoneTexturePass.render(
+                polyMeshModel, poseStack, bs, currentGunItem,
+                skinNbtKey != null ? skinNbtKey : "MeshSkin",
+                light, overlay, useVBO);
+    }
+
     /**
      * scope/sight 一人称時の PolyMesh 描画。ステンシルバッファの残留値を利用して穴描画。
      */
     private void renderPolyMeshThroughStencilHole(
             PoseStack poseStack,
             MultiBufferSource bufferSource,
+            @Nullable ItemStack currentGunItem,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
 
-        // ★ 诊断（限频 1s）：一次性把"进镜合成链"的每个判定值打出来，替代反复猜测
-        //   （混沌那把镜当时就是靠这套日志定位的）
+        // 限频 1s 诊断：一次性输出进镜合成链关键判定状态
         if (TmlDebug.ENABLED) {
             com.example.taczmeshloader.util.ScopeDbg.log("enter-ADS", "isScope=" + isScope()
                     + " adsBodyVisible=" + adsBodyVisible
@@ -398,6 +412,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
 
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
         flushPolyCutout(bufferSource, tex);
+        renderBoneTexturePass(poseStack, bufferSource, currentGunItem, light, overlay, useVBO);
 
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
@@ -525,6 +540,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     private void renderPolyOcularScopeADS(
             PoseStack poseStack,
             MultiBufferSource bufferSource,
+            @Nullable ItemStack currentGunItem,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO, float callerAlpha) {
 
@@ -538,6 +554,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         setPolyExcludes("scope_body", "ocular");
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
         flushPolyCutout(bufferSource, tex);
+        renderBoneTexturePass(poseStack, bufferSource, currentGunItem, light, overlay, useVBO);
 
         // ---- 2) 镜片 mesh 写模板值 1 ----
         RenderSystem.colorMask(false, false, false, false);
@@ -548,6 +565,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         setPolyExcludes("scope_body", "ocular_ring");
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
         flushPolyCutout(bufferSource, tex);
+        renderBoneTexturePass(poseStack, bufferSource, currentGunItem, light, overlay, useVBO);
         RenderSystem.stencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
         RenderSystem.stencilMask(0xFF);
         RenderSystem.depthMask(true);
@@ -569,6 +587,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             setPolyExcludes("ocular_ring", "ocular");
             polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
             flushPolyCutout(bufferSource, tex);
+            renderBoneTexturePass(poseStack, bufferSource, currentGunItem, light, overlay, useVBO);
         }
 
         // ---- 3.6) 开镜星流叠加层（仅对显式声明 ads_starflow 的镜生效，严格按 stencil != 1 裁掉镜孔）----
@@ -651,15 +670,46 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
      * 非 scope/sight 時（通常描画）の PolyMesh 描画。
      */
 
+    private boolean attachDiagLogged;
+
     private void renderPolyMeshNormalAttachment(
             PoseStack poseStack,
             MultiBufferSource bufferSource,
+            @Nullable ItemStack currentGunItem,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
-
-        polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-        if (polyMeshModel.hasTranslucentMeshes()) {
-            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+        if (TmlDebug.ENABLED && !attachDiagLogged) {
+            attachDiagLogged = true;
+            org.joml.Matrix4f m = poseStack.last().pose();
+            MESH_LOG.info("[AttachDiag] normal tex={} useVBO={} bones={} roots={} pos=({},{},{}) isScope={} isSight={} trans={} hasPoly={} boneOverrides={}",
+                    tex, useVBO, polyMeshModel == null ? -1 : polyMeshModel.getDebugBoneCount(),
+                    getShouldRender().size(),
+                    String.format(java.util.Locale.ROOT, "%.3f", m.m30()),
+                    String.format(java.util.Locale.ROOT, "%.3f", m.m31()),
+                    String.format(java.util.Locale.ROOT, "%.3f", m.m32()),
+                    isScope(), isSight(),
+                    polyMeshModel != null && polyMeshModel.hasTranslucentMeshes(),
+                    hasPolyMesh(),
+                    polyMeshModel != null && polyMeshModel.hasBoneOverrides());
+        }
+        boolean surface = com.example.taczmeshloader.render.GunSurfacePass.begin(polyMeshModel, useVBO);
+        try {
+            polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            if (TmlDebug.ENABLED) {
+                com.example.taczmeshloader.render.FramebufferCompatLayer.logOnce("attach_after:" + tex + ":" + useVBO,
+                        "[AttachDiag] afterCutout tex={} useVBO={} directVbo={} hasTrans={}",
+                        tex, useVBO, polyMeshModel.wasCutoutDirectVbo(), polyMeshModel.hasTranslucentMeshes());
+            }
+            renderBoneTexturePass(poseStack, bufferSource, currentGunItem, light, overlay, useVBO);
+            if (polyMeshModel.hasTranslucentMeshes()) {
+                polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            }
+            if (surface) {
+                com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, tex, light,
+                        currentGunItem != null ? currentGunItem : ItemStack.EMPTY);
+            }
+        } finally {
+            if (surface) com.example.taczmeshloader.render.GunSurfacePass.end(polyMeshModel);
         }
     }
 
@@ -824,6 +874,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             polyMeshModel.setOcularBonesHidden(ScopeMeshPassPolicy.hideOcular(customPolyOcularPass, transformType.firstPerson(), isScope(), isSight()));
             polyMeshModel.setOcularRingBonesHidden(ScopeMeshPassPolicy.hideRing(customPolyOcularPass, transformType.firstPerson(), isScope()));
             super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay);
+            com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
             restorePartVisibilityForPolyMesh();
 
             if (!isGuiLike) {
@@ -833,7 +884,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             if (polyOcularAds) {
                 // ocular=真实镜片 mesh 时走完整 poly 模板 ADS 通道（实验B：光影下也启用）
                 // （scope_body/ocular 已排除，ocular_ring 保留）
-                renderPolyOcularScopeADS(poseStack, bufferSource, useTex, light, overlay, useVBO, callerAlpha);
+                renderPolyOcularScopeADS(poseStack, bufferSource, currentGunItem, useTex, light, overlay, useVBO, callerAlpha);
             } else {
                 // 非"镜内合成"状态（世界视图 / 第一人称但还没进镜）：
                 // ★ `division` 分划平面是 ADS 专用件，这里必须排除——
@@ -841,9 +892,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 //   像素比对显示 4x 与 10x 画面几乎相同、比 2x 多出一块高亮实心面）。
                 setPolyExcludes("division");
                 if (isFirstPersonScopeOrSight) {
-                    renderPolyMeshThroughStencilHole(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                    renderPolyMeshThroughStencilHole(poseStack, bufferSource, currentGunItem, useTex, light, overlay, useVBO);
                 } else {
-                    renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                    renderPolyMeshNormalAttachment(poseStack, bufferSource, currentGunItem, useTex, light, overlay, useVBO);
                 }
                 applyMeshExclusion(false);   // 恢复（函数末尾还会再调一次，幂等）
                 // 星流叠加层（皮肤"星空流动"）：只在非开镜合成路径画（开镜时镜筒按模板画，叠加层无模板约束会糊满镜孔）

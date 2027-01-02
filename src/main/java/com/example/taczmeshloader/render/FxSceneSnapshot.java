@@ -46,12 +46,11 @@ public final class FxSceneSnapshot {
                 if (sourceBuffer == GL11.GL_NONE) return 0;
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, drawFbo);
                 sourceReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-                GL11.glReadBuffer(sourceBuffer);
-                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);
-                GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
-                GL30.glBlitFramebuffer(vp[0], vp[1], vp[0] + w, vp[1] + h,
-                        0, 0, w, h, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+                if (!FramebufferCompatLayer.copyColorChecked(drawFbo, sourceBuffer, fbo, GL30.GL_COLOR_ATTACHMENT0,
+                        vp[0], vp[1], vp[0] + w, vp[1] + h, w, h, "FxSceneSnapshot")) {
+                    return 0;
+                }
             } else {
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
                 GL11.glReadBuffer(GL11.GL_BACK);

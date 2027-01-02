@@ -131,7 +131,7 @@ public final class MeshyRenderTypes extends RenderType {
         return rt;
     }
 
-    /** Alpha-blended bone-glow material with dynamic TextureMat scroll (at most 2 RenderTypes per texture). */
+    /** Alpha-blended bone-glow material with unified unlit vertex layout (matches static/dynamic PolyMesh VBOs). */
     public static synchronized RenderType glowTranslucent(ResourceLocation texture, float u, float v) {
         flowScrollU = u;
         flowScrollV = v;
@@ -140,27 +140,22 @@ public final class MeshyRenderTypes extends RenderType {
         RenderType cached = GLOW_TRANSLUCENT_CACHE.get(key);
         if (cached != null) return cached;
         if (GLOW_TRANSLUCENT_CACHE.size() > 1024) GLOW_TRANSLUCENT_CACHE.clear();
-        CompositeState.CompositeStateBuilder state = CompositeState.builder()
-                .setShaderState(scrolling ? RENDERTYPE_ENERGY_SWIRL_SHADER : RENDERTYPE_ENTITY_TRANSLUCENT_SHADER)
-                .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
-                .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
-                .setCullState(NO_CULL)
-                .setWriteMaskState(COLOR_WRITE)
-                .setDepthTestState(LEQUAL_DEPTH_TEST);
-        if (scrolling) {
-            state.setTexturingState(FLOW_SCROLL_TEXTURING)
-                    .setLightmapState(NO_LIGHTMAP)
-                    .setOverlayState(NO_OVERLAY);
-        } else {
-            state.setLightmapState(LIGHTMAP)
-                    .setOverlayState(OVERLAY);
-        }
         RenderType rt = create(
                 "meshy_glow_translucent",
                 DefaultVertexFormat.NEW_ENTITY,
                 VertexFormat.Mode.QUADS,
-                8192, false, true,
-                state.createCompositeState(false));
+                8192, false, false,
+                CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENERGY_SWIRL_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTexturingState(scrolling ? FLOW_SCROLL_TEXTURING : IDENTITY_TEXTURING)
+                        .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(NO_CULL)
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setLightmapState(NO_LIGHTMAP)
+                        .setOverlayState(NO_OVERLAY)
+                        .createCompositeState(false));
         GLOW_TRANSLUCENT_CACHE.put(key, rt);
         return rt;
     }

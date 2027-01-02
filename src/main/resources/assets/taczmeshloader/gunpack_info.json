@@ -1,11 +1,11 @@
 {
-  "version": "1.0.7",
+  "version": "1.0.9",
   "name": "TML-Fork 扩展资源",
   "description": "网格枪械加载器 / 皮肤与配件扩展",
   "license": "GPL-3.0-only",
   "authors": [
     "TML-Fork"
   ],
-  "date": "2026-12-29",
+  "date": "2027-01-02",
   "url": ""
 }

@@ -1,5 +1,7 @@
 package com.example.taczmeshloader.client;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -628,11 +630,17 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
                     }
                 }
                 case "skins" -> {
-                    com.google.gson.JsonElement skinsEl = JsonParser.parseReader(r);
+                    JsonElement skinsEl = JsonParser.parseReader(r);
                     GunSkinCatalog.fillSkinsElement(skinsEl, skinInfo);
+                    registerSurfaceQualityHints(skinsEl);
                     collectTextureStringsFromElement(skinsEl, "skins", resources, plan, geoBucket);
                 }
-                case "starflow", "emissive", "linefx", "dissolve", "fx", "surface_materials", "surface", "surface_defaults" ->
+                case "surface_materials", "surface", "surface_defaults" -> {
+                    JsonElement surfaceEl = JsonParser.parseReader(r);
+                    registerSurfaceQualityHints(surfaceEl);
+                    collectTextureStringsFromElement(surfaceEl, key, resources, plan, geoBucket);
+                }
+                case "starflow", "emissive", "linefx", "dissolve", "fx" ->
                         collectAllTextureStrings(r, key, resources, plan, geoBucket);
                 default -> r.skipValue();
             }
@@ -690,7 +698,9 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
             if ("texture".equals(key)) {
                 collectAllTextureStrings(r, "texture", resources, plan, geoBucket);
             } else if ("surface_material".equals(key)) {
-                collectAllTextureStrings(r, "surface_material", resources, plan, geoBucket);
+                JsonElement surfaceEl = JsonParser.parseReader(r);
+                registerSurfaceQualityHints(surfaceEl);
+                collectTextureStringsFromElement(surfaceEl, "surface_material", resources, plan, geoBucket);
             } else {
                 r.skipValue();
             }
@@ -702,9 +712,114 @@ public final class MeshTextureWarmup extends SimplePreparableReloadListener<Mesh
                                                WarmupPlan plan, Set<ResourceLocation> geoBucket) {
         try (JsonReader r = new JsonReader(new InputStreamReader(resource.open(), StandardCharsets.UTF_8))) {
             r.setLenient(true);
-            collectAllTextureStrings(r, "", resources, plan, geoBucket);
+            JsonElement el = JsonParser.parseReader(r);
+            registerSurfaceQualityHints(el);
+            collectTextureStringsFromElement(el, "", resources, plan, geoBucket);
         } catch (Exception ignored) {
         }
+    }
+
+    private static void registerSurfaceQualityHints(JsonElement el) {
+        if (el == null || el.isJsonNull()) return;
+        if (el.isJsonArray()) {
+            for (JsonElement child : el.getAsJsonArray()) {
+                registerSurfaceQualityHints(child);
+            }
+            return;
+        }
+        if (!el.isJsonObject()) return;
+        JsonObject obj = el.getAsJsonObject();
+        JsonObject pbrSub = getObjectMember(obj, "pbr");
+        JsonObject holoSub = getObjectMember(obj, "hologram");
+        boolean skipDownsample = optBoolFlag(obj, "skip_downsample", false)
+                || optBoolFlag(obj, "no_resize", false)
+                || (pbrSub != null && (optBoolFlag(pbrSub, "skip_downsample", false) || optBoolFlag(pbrSub, "no_resize", false)))
+                || (holoSub != null && (optBoolFlag(holoSub, "skip_downsample", false) || optBoolFlag(holoSub, "no_resize", false)));
+        JsonObject animSub = getObjectMember(obj, "uv_animation");
+        JsonObject fbObj = animSub != null ? getObjectMember(animSub, "flipbook") : null;
+        if (fbObj == null) {
+            fbObj = getObjectMember(obj, "flipbook");
+        }
+        int cols = 1;
+        int rows = 1;
+        if (fbObj != null && optBoolFlag(fbObj, "enabled", true)) {
+            cols = Math.max(1, optIntPositive(fbObj, "cols", 1));
+            rows = Math.max(1, optIntPositive(fbObj, "rows", 1));
+        }
+        if (skipDownsample || cols > 1 || rows > 1) {
+            Set<ResourceLocation> targets = new LinkedHashSet<>();
+            collectSurfaceHintTextures(obj, "", targets);
+            for (ResourceLocation loc : targets) {
+                if (skipDownsample) {
+                    TmlTextureQuality.protectSurfaceTexture(loc);
+                }
+                if (cols > 1 || rows > 1) {
+                    TmlTextureQuality.registerFlipbookGrid(loc, cols, rows);
+                }
+            }
+        }
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            JsonElement val = entry.getValue();
+            if (val != null && (val.isJsonObject() || val.isJsonArray())) {
+                registerSurfaceQualityHints(val);
+            }
+        }
+    }
+
+    private static void collectSurfaceHintTextures(JsonElement el, String key, Set<ResourceLocation> out) {
+        if (el == null || el.isJsonNull()) return;
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()) {
+            String val = el.getAsString();
+            if (isLikelyTextureField(key) || val.contains("/")) {
+                ResourceLocation loc = resolveTexture(val);
+                if (loc != null) out.add(loc);
+            }
+            return;
+        }
+        if (el.isJsonArray()) {
+            for (JsonElement child : el.getAsJsonArray()) {
+                collectSurfaceHintTextures(child, key, out);
+            }
+            return;
+        }
+        if (el.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry : el.getAsJsonObject().entrySet()) {
+                String k = entry.getKey();
+                JsonElement v = entry.getValue();
+                if (v == null || v.isJsonNull()) continue;
+                if (v.isJsonPrimitive()) {
+                    collectSurfaceHintTextures(v, k, out);
+                } else if ("textures".equals(k) || "skins".equals(k) || "pbr".equals(k)
+                        || "hologram".equals(k) || "uv_animation".equals(k) || "dual_flow".equals(k)
+                        || "surface_material".equals(k)) {
+                    collectSurfaceHintTextures(v, k, out);
+                }
+            }
+        }
+    }
+
+    private static JsonObject getObjectMember(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key)) return null;
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonObject() ? el.getAsJsonObject() : null;
+    }
+
+    private static boolean optBoolFlag(JsonObject obj, String key, boolean def) {
+        if (obj == null || !obj.has(key)) return def;
+        JsonElement el = obj.get(key);
+        return el != null && el.isJsonPrimitive() ? el.getAsBoolean() : def;
+    }
+
+    private static int optIntPositive(JsonObject obj, String key, int def) {
+        if (obj == null || !obj.has(key)) return def;
+        JsonElement el = obj.get(key);
+        if (el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+            try {
+                return Math.max(1, Math.round(el.getAsFloat()));
+            } catch (Exception ignored) {
+            }
+        }
+        return def;
     }
 
     private static void collectAllTextureStrings(JsonReader r, String currentKey,

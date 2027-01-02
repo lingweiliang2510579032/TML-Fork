@@ -41,6 +41,9 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
 
     @Unique @Nullable private GunExtBulletData tml$gunExtBulletData;
     @Unique @Nullable private float[] tml$cachedTracerRgb;
+    @Unique @Nullable private Vec3 tml$ricochetTickStart;
+    @Unique @Nullable private Vec3 tml$ricochetTickVel;
+    @Unique private boolean tml$bouncedThisTick;
 
     @Override
     @Nullable
@@ -63,7 +66,8 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
     private void tml$readGunExtBullet(FriendlyByteBuf buffer, CallbackInfo ci) {
         this.tml$gunExtBulletData = GunExtBulletData.read(buffer);
         this.tml$cachedTracerRgb = null;
-        if (this.tml$gunExtBulletData != null) {
+        if (this.tml$gunExtBulletData != null
+                && this.tml$gunExtBulletData.mode != GunExtBulletData.Mode.NONE) {
             EntityKineticBullet self = (EntityKineticBullet) (Object) this;
             if (self.level().isClientSide()) {
                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> new Runnable() {
@@ -164,10 +168,43 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
                         }
                     }
                 }
+            } else if (d.mode == GunExtBulletData.Mode.RICOCHET && d.bouncesLeft > 0) {
+                Vec3 vel = self.getDeltaMovement();
+                if (vel.lengthSqr() > 1e-6) {
+                    Vec3 start = self.position();
+                    BlockHitResult hit = self.level().clip(new ClipContext(
+                            start, start.add(vel),
+                            ClipContext.Block.COLLIDER,
+                            ClipContext.Fluid.NONE,
+                            self));
+                    if (hit.getType() == HitResult.Type.BLOCK) {
+                        Direction dir = hit.getDirection();
+                        Vec3 n = new Vec3(dir.getStepX(), dir.getStepY(), dir.getStepZ());
+                        double vn = vel.dot(n);
+                        if (vn < -1e-5) {
+                            d.bouncesLeft--;
+                            Vec3 nv = vel.subtract(n.scale(2.0 * vn)).scale(d.bounceWallRate);
+                            Vec3 bouncePt = hit.getLocation().add(n.scale(0.06));
+                            self.setPos(bouncePt.x - nv.x, bouncePt.y - nv.y, bouncePt.z - nv.z);
+                            self.setDeltaMovement(nv);
+                            tml$snapBulletRotation(self, nv);
+                        }
+                    }
+                }
             }
             return;
         }
         d.ageTicks++;
+        if (d.mode == GunExtBulletData.Mode.RICOCHET) {
+            this.tml$ricochetTickStart = self.position();
+            this.tml$ricochetTickVel = self.getDeltaMovement();
+            this.tml$bouncedThisTick = false;
+            if (d.ageTicks >= d.fuseTicks) {
+                self.discard();
+                ci.cancel();
+            }
+            return;
+        }
         if (d.resting) {
             self.setDeltaMovement(Vec3.ZERO);
         }
@@ -311,6 +348,41 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
         GunExtBulletData d = this.tml$gunExtBulletData;
         if (d == null || d.mode == GunExtBulletData.Mode.NONE) return;
 
+        if (d.mode == GunExtBulletData.Mode.RICOCHET && d.bouncesLeft > 0) {
+            Direction dir = result.getDirection();
+            Vec3 n = new Vec3(dir.getStepX(), dir.getStepY(), dir.getStepZ());
+            Vec3 v = self.getDeltaMovement();
+            double vn = v.dot(n);
+            if (vn < -1e-5) {
+                d.bouncesLeft--;
+                Vec3 nv = v.subtract(n.scale(2.0 * vn)).scale(d.bounceWallRate);
+                Vec3 hit = result.getLocation();
+                Vec3 bouncePt = hit.add(n.scale(0.06));
+                if (!d.bounced) {
+                    d.bounced = true;
+                    if (d.postBounceFuseTicks > 0) {
+                        d.fuseTicks = Math.min(d.fuseTicks, d.ageTicks + d.postBounceFuseTicks);
+                        if ((Object) self instanceof ChargeBulletAccessor acc) {
+                            acc.tml$setLife(Math.max(20, d.fuseTicks + 10));
+                        }
+                    }
+                }
+                this.tml$bouncedThisTick = true;
+                self.setPos(bouncePt.x - nv.x, bouncePt.y - nv.y, bouncePt.z - nv.z);
+                self.setDeltaMovement(nv);
+                tml$snapBulletRotation(self, nv);
+                GunExtNetwork.sendNearby(sl, bouncePt.x, bouncePt.y, bouncePt.z, 64.0,
+                        GunExtNetwork.SyncS2CPacket.bulletState(
+                                self.getId(), bouncePt.x, bouncePt.y, bouncePt.z, nv.x, nv.y, nv.z, false));
+                if (d.soundBounce != null) {
+                    GunExtNetwork.sendNearby(sl, hit.x, hit.y, hit.z, 32.0,
+                            GunExtNetwork.SyncS2CPacket.clientSound(hit.x, hit.y, hit.z, d.soundBounce, 0.90f, 1.0f));
+                }
+                ci.cancel();
+                return;
+            }
+        }
+
         if (d.mode == GunExtBulletData.Mode.BOUNCE_GRENADE && !d.explodeOnImpact) {
             Direction dir = result.getDirection();
             Vec3 v = self.getDeltaMovement();
@@ -383,14 +455,99 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
         LivingEntity hitLiving = result.getEntity() instanceof LivingEntity le ? le : null;
         GunExtBulletData d = this.tml$gunExtBulletData;
 
+        if (hitLiving != null && d != null && d.mode == GunExtBulletData.Mode.RICOCHET) {
+            if (d.sweptEntityIds == null) {
+                d.sweptEntityIds = new java.util.HashSet<>();
+            }
+            d.sweptEntityIds.add(hitLiving.getId());
+        }
+
         if (hitLiving != null && (d == null || d.mode != GunExtBulletData.Mode.HOMING_MISSILE)) {
             GunExtServer.triggerChainLightning(sl, self, hitLiving, self.getDamage(result.getLocation()));
         }
 
         if (d != null && d.mode != GunExtBulletData.Mode.NONE && !d.exploded
-                && (d.explodeOnImpact || d.mode != GunExtBulletData.Mode.BOUNCE_GRENADE)) {
+                && (d.explodeOnImpact || (d.mode != GunExtBulletData.Mode.BOUNCE_GRENADE
+                        && d.mode != GunExtBulletData.Mode.RICOCHET))) {
             tml$detonate(sl, self, d, result.getLocation(), hitLiving);
         }
+    }
+
+    @Inject(method = "onBulletTick", at = @At("TAIL"), remap = false)
+    private void tml$tickExtBulletTail(CallbackInfo ci) {
+        GunExtBulletData d = this.tml$gunExtBulletData;
+        if (d == null || d.mode != GunExtBulletData.Mode.RICOCHET) return;
+        EntityKineticBullet self = (EntityKineticBullet) (Object) this;
+        if (!(self.level() instanceof ServerLevel sl)) return;
+
+        Vec3 start = this.tml$ricochetTickStart;
+        Vec3 vel = this.tml$ricochetTickVel;
+        this.tml$ricochetTickStart = null;
+        this.tml$ricochetTickVel = null;
+
+        if (!d.explodeOnImpact && d.explosionRadius > 0.05f && start != null && vel != null && vel.lengthSqr() > 1e-6) {
+            Vec3 rawEnd = start.add(vel);
+            BlockHitResult bh = sl.clip(new ClipContext(
+                    start, rawEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, self));
+            Vec3 end = bh.getType() != HitResult.Type.MISS ? bh.getLocation() : rawEnd;
+            Vec3 seg = end.subtract(start);
+            double segLenSq = seg.lengthSqr();
+            if (segLenSq > 1e-6) {
+                double hw = d.explosionRadius;
+                net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(start, end).inflate(hw + 0.6, 0.75, hw + 0.6);
+                Entity owner = self.getOwner();
+                for (LivingEntity cand : sl.getEntitiesOfClass(LivingEntity.class, box)) {
+                    if (!cand.isAlive() || cand == owner
+                            || cand instanceof net.minecraft.world.entity.decoration.ArmorStand) {
+                        continue;
+                    }
+                    if (cand instanceof net.minecraft.world.entity.player.Player && !d.selfDamage) {
+                        continue;
+                    }
+                    if (owner != null && cand.isAlliedTo(owner)) {
+                        continue;
+                    }
+                    if (d.sweptEntityIds != null && d.sweptEntityIds.contains(cand.getId())) {
+                        continue;
+                    }
+                    Vec3 c = cand.getBoundingBox().getCenter();
+                    double t = Math.max(0.0, Math.min(1.0, c.subtract(start).dot(seg) / segLenSq));
+                    Vec3 closest = start.add(seg.scale(t));
+                    double dx = c.x - closest.x;
+                    double dz = c.z - closest.z;
+                    double dy = Math.abs(c.y - closest.y);
+                    double allowH = hw + cand.getBbWidth() * 0.5;
+                    double allowV = 0.45 + cand.getBbHeight() * 0.55;
+                    if ((dx * dx + dz * dz) <= allowH * allowH && dy <= allowV) {
+                        if (d.sweptEntityIds == null) {
+                            d.sweptEntityIds = new java.util.HashSet<>();
+                        }
+                        d.sweptEntityIds.add(cand.getId());
+                        float dmg = d.explosionDamage > 0f ? d.explosionDamage : self.getDamage(c);
+                        net.minecraft.world.damagesource.DamageSource src = (owner instanceof LivingEntity lo)
+                                ? sl.damageSources().mobProjectile(self, lo)
+                                : sl.damageSources().thrown(self, owner);
+                        cand.invulnerableTime = 0;
+                        cand.hurt(src, dmg);
+                    }
+                }
+            }
+        }
+        if (this.tml$bouncedThisTick && d.sweptEntityIds != null) {
+            d.sweptEntityIds.clear();
+            this.tml$bouncedThisTick = false;
+        }
+    }
+
+    @Unique
+    private static void tml$snapBulletRotation(EntityKineticBullet self, Vec3 v) {
+        double horiz = Math.sqrt(v.x * v.x + v.z * v.z);
+        float yaw = (float) Math.toDegrees(net.minecraft.util.Mth.atan2(v.x, v.z));
+        float pitch = (float) Math.toDegrees(net.minecraft.util.Mth.atan2(v.y, horiz));
+        self.setYRot(yaw);
+        self.setXRot(pitch);
+        self.yRotO = yaw;
+        self.xRotO = pitch;
     }
 
     @Unique

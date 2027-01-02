@@ -112,7 +112,7 @@ public class PolyMeshModel {
         public boolean matches(net.minecraft.world.item.ItemStack stack) {
             String v = "";
             if (stack != null && !stack.isEmpty() && stack.getTag() != null && stack.getTag().contains(key)) {
-                v = stack.getTag().getString(key);
+                v = com.example.taczmeshloader.util.NbtMatchUtil.readMatchString(stack.getTag(), key);
             }
             if (v == null || v.isEmpty()) {
                 return defaultWhenMissing || values.contains("");
