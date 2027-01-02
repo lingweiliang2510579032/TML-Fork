@@ -26,7 +26,7 @@
 |---|---|---|
 | 加载器 | Forge `47.x`（推荐 `47.4.10+`） | NeoForge `21.1.x` |
 | TaCZ | `1.1.7` ~ `1.2.0-hotfix2` | 官方 NeoForge `1.2.0+` |
-| TML-Fork | `1.0.7`（`reobfJar` 产物） | `1.0.7` |
+| TML-Fork | `1.0.9`（`reobfJar` 产物） | `1.0.9` |
 | LRTactical（可选） | `0.4.3` ~ `0.4.4` | `0.4.4` / `1.2.1.1` 移植版 |
 | 光影（可选） | Oculus `1.8.0` 及兼容版 | Iris 及兼容版 |
 
@@ -175,6 +175,7 @@
 | `fx` | `enabled`、`mesh_vertices`、`emitters` | 发射器系统，见 [FX_GUIDE.md](FX_GUIDE.md#4-数据驱动发射器-extrasfxemitters) |
 | `dissolve` | `enabled`、`layers[]` | 检视溶解与网格描边，见 [FX_GUIDE.md](FX_GUIDE.md#22-dissolve检视溶解与网格描边) |
 | `surface` | `{ "skins": { "<skin_id>": {...} } }` | LRTactical 近战表面材质，见 [FX_GUIDE.md](FX_GUIDE.md#33-近战-extrassurface) |
+| `native_rig` | `enabled`（`false`）、`arm_mode`、`left_upper_arm_bone`/`left_forearm_bone`/`left_hand_bone`、`right_upper_arm_bone`/`right_forearm_bone`/`right_hand_bone`、`left_shoulder_anchor`/`right_shoulder_anchor`、`upper_arm_length`/`forearm_length`、`arm_scale`、`camera_bone`、`camera_pos_scale`/`camera_rot_scale`、`viewmodel_fov`/`viewmodel_near`、`disable_default_bob`/`disable_default_sprint_lean`/`disable_default_crouch_offset` | 可选第一人称玩家自身 MC 手臂（兼容 Steve / Alex / YSM）双段骨骼对位与相机骨轨驱动 |
 
 ---
 
@@ -214,6 +215,7 @@
       "texture": "<namespace>:<texture_path>",
       "icon": "<namespace>:<texture_path>",
       "slot": "<namespace>:<texture_path>",
+      "display": "<namespace>:<display_id>",
       "rush_vfx_color": "#38D6FF"
     }
   ],
@@ -261,7 +263,7 @@
 
 ### 6.1 挂饰 / 玩偶（`assets/<namespace>/tml/charms/<id>.json`）
 
-- 武器默认提供挂件槽位、图鉴与游戏内 3D 挂件编辑器（5 档物理模式：自动/刚性/紧致/标准/宽松、骨骼切换、7 轴滑条与导出 `charm_socket` / `doll_socket` JSON）。
+- 武器默认提供挂件槽位、图鉴与游戏内 3D 挂件编辑器（支持围绕挂件实时 3D 挂点的 `0.20x ~ 28.0x` 对数无级缩放、`F` 键/双击视口/「聚焦」按钮微距特写、「实战1P」自动左停靠防遮挡与 `Tab`/`H` 折叠面板、1:1 透视平移、滑条悬停滚轮微调、5 档物理模式、骨骼切换与导出 `charm_socket` / `doll_socket` JSON）。
 - 显式指定或关闭挂点：在武器 `extras` 写 `charm_socket` / `doll_socket`（子字段：`bone`、`offset` `[x,y,z]`、`rotation_deg` `[x,y,z]`、`scale`、以及按皮肤覆写的 `skin_overrides: { "<skin_id>": { "bone", "offset", "rotation_deg", "scale" } }`；关闭写 `{ "disabled": true }`）。
 - 模型朝向约定：背侧插销 `-X`、正面 `+X`、上方 `+Y`。
 
@@ -281,9 +283,9 @@
 
 扫描 `display/guns` 与 `display/melee`（或其对应 `_geo.json` 的 `extras`）：设置 `"killfx_slot": true` 启用槽位。核心字段：
 
-- 顶层：`display_name_key`、`icon`、`sound`、`sound_volume`、`sound_pitch`、`variants`（按皮肤覆写 `texture` / `emissive_texture` / `hud_banner_texture` / `sound`）。
+- 顶层：`display_name_key`、`icon`、`sound`、`sound_volume`、`sound_pitch`、`suppress_vanilla_corpse`（终结特效活跃期间自动抑制原版死亡白烟粒子）、`distortion`（屏幕空间冲击扭曲：`strength`/`falloff`/`speed`/`duration_sec`）、`variants`（按皮肤覆写 `texture` / `emissive_texture` / `hud_banner_texture` / `sound`）。
 - `trigger`：`rules`（可选 `"boss"`、`"elite"`、`"streak"`、`"last_hostile_in_radius"`、`"any"` / `"always"`，默认 `["boss", "elite", "last_hostile_in_radius"]`）、`last_hostile_radius`（`24.0`）、`streak_count`（`0`）、`streak_window_ticks`（`100`）、`cooldown_ticks`（`100`）、`broadcast_radius`（`48.0`）、`elite_min_health`（`40.0`）、`boss_min_health`（`150.0`）、`singleplayer_only`（`false`）。
-- `summon_model`：`geo`、`texture`、`emissive_texture`、`animation`、`clip`（`"lastkill"`）、`duration_sec`（`2.5`）、`scale`（`1.0`）、`y_offset`（`0.0`）、`face_killer`（`true`）。
+- `summon_model`：`geo`、`texture`、`emissive_texture`、`animation`、`clip`（`"lastkill"`）、`duration_sec`（`2.5`）、`scale`（`1.0`）、`y_offset`（`0.0`）、`face_killer`（`true`）、`vfx_profile`（可选多通道贴图 `mask_tex`/`dissolve_tex`/`twist_tex`/`wave_tex`/`motion_vector_tex`、软粒子 `soft_particle_fade`、菲涅尔与序列帧）及逐骨 `bones.<bone>`（支持 `twist_scale`/`twist_axis`/`twist_speed`、`uv_scroll`、`hdr_scale`）。
 
 ### 6.3 击杀图标（`assets/<namespace>/tml/killicons/<id>.json`）
 
@@ -314,8 +316,10 @@
 |---|---|
 | `hip_auto_shoot` | 布尔；腰射长按连发、开镜单发 |
 | `draw_bolt_feed_time` | 浮点（秒）；切枪上膛完成时刻 |
-| `tml_charge_weapon` | `skin_nbt_key`（`"MeshSkin"`）、`ammo_nbt_key`（`"TmlActiveAmmo"`）、`charge_time_sec`（`0.70`）、`min_charge_ratio`（`0.12`）、`cooldown_sec`（`0.30`）、`switch_cooldown_sec`（`0.38`）、`hud_charge_style`（`"bar"`/`"bow_arc"`）、`hud_arc_color`（`"#30FCE2"`）、`hud_crosshair_bars`（`false`）、`damage_curve`（`min` `7.0`/`max` `34.0`/`headshot_multiplier` `2.2`）、`speed_curve`（`1.1`/`4.5`）、`gravity_curve`（`0.06`/`0.013`）、`spread_curve`（`1.5`/`0.06`）、`sounds`（`charge`/`charge_aim`/`full_charge`/`switch_ammo`/`reload`/`equip`）、`skins`（`fan_mode`/`shot_count`/`spread_deg`/`consume_per_arrow`/`damage_scale` 及 `sounds`）、`ammo_types[]`（必填 `id`；支持 `name_key`/`hud_color`/`tracer_color`/`arrow_variant`/`damage_scale`/`speed_scale`/`gravity_scale`/`pierce`/`armor_ignore`/`shoot_sound`/`impact_sound`/`trail_particle`/`recoverable`/`max_recover_count`/`max_recover_per_shot`/`recover_lifetime_ticks`/`recover_from_entities` 与 `effect`：`type` 取 `normal`/`penetrate`/`explosion`/`burn`/`ice`/`venom` 及对应 `radius`/`delay_ticks`/`duration_ticks`/`aoe_damage`/`tick_damage`/`knockback`/`fire_seconds`/`freeze_ticks`/`poison_ticks` 等） |
-| `tml_mode_switch` | `next_id`、`hidden_in_creative`（`false`）、`cooldown_ticks`（`12`）、`hint_key`（`""`）、`save_mode_ammo`（`true`）、`sound` |
+| `tml_charge_weapon` | `skin_nbt_key`（`"MeshSkin"`）、`ammo_nbt_key`（`"TmlActiveAmmo"`）、`charge_time_sec`（`0.70`）、`min_charge_ratio`（`0.12`）、`cooldown_sec`（`0.30`）、`switch_cooldown_sec`（`0.38`）、`hud_charge_style`（`"bar"`/`"bow_arc"`）、`hud_arc_color`（`"#30FCE2"`）、`hud_crosshair_bars`（`false`）、`damage_curve`（`min` `7.0`/`max` `34.0`/`headshot_multiplier` `2.2`）、`speed_curve`（`1.1`/`4.5`）、`gravity_curve`（`0.06`/`0.013`）、`spread_curve`（`1.5`/`0.06`）、`sounds`（`charge`/`charge_aim`/`full_charge`/`switch_ammo`/`reload`/`equip`）、`skins`（`fan_mode`/`shot_count`/`spread_deg`/`consume_per_arrow`/`damage_scale` 及 `sounds`）、`ammo_types[]`（必填 `id`；支持 `enable_tracer`（布尔，默认 `false`，关闭细长曳光柱并保留 3D 箭体与粒子）、`name_key`/`hud_color`/`tracer_color`/`arrow_variant`/`damage_scale`/`speed_scale`/`gravity_scale`/`pierce`/`armor_ignore`/`shoot_sound`/`impact_sound`/`trail_particle`/`recoverable`/`max_recover_count`/`max_recover_per_shot`/`recover_lifetime_ticks`/`recover_from_entities` 与 `effect`：`type` 取 `normal`/`penetrate`/`explosion`/`burn`/`ice`/`venom` 及对应 `radius`/`delay_ticks`/`duration_ticks`/`aoe_damage`/`tick_damage`/`knockback`/`fire_seconds`/`freeze_ticks`/`poison_ticks` 等） |
+| `tml_mode_switch` | `next_id`、`hidden_in_creative`（`false`）、`cooldown_ticks`（`12`）、`hint_key`（`""`）、`save_mode_ammo`（`true`）、`ammo_pool_key`（`""`）、`sound` |
+| `tml_pve_pvp_switch`（别名 `tml_alt_mode_switch`） | 子字段同 `tml_mode_switch`；由独立按键 `key.taczmeshloader.pve_pvp_switch` 触发第二维双模式切换 |
+| `tml_kill_evolution` | `nbt_key`（`"TmlKillEvoCount"`）、`stage_nbt_key`（`"TmlKillEvoStage"`）、`thresholds`（`[0,3,6,9]`）、`reset_on_death`（`true`）、`sync_mode_switch`（`true`）、`boss_kill_weight`（`1`）、`players_only`（`false`）、`decay_ticks`（`0`，`0` 不衰减）、`stage_sound`、`stage_hint_key`（配合骨骼/材质/特效 `nbt_match` 实现按击杀阶段切换表现） |
 | `tml_projectile` | `mode`（`"bounce_grenade"`/`"energy_orb"`）、`gravity_scale`（榴弹 `1.0`/能量球 `0.0`）、`bounce_wall_rate`（`0.55`）、`bounce_ground_rate`（`0.35`）、`max_bounces`（`4`）、`fuse_ticks`（`36`）、`post_bounce_fuse_ticks`（`0`）、`explode_on_impact`、`explosion_damage`（`18.0`）、`explosion_radius`（`3.5`）、`explosion_knockback`（`0.45`）、`break_blocks`（`false`）、`self_damage`、`hold_to_throw`（`false`）、`orb_color`/`rgb_color`、`orb_scale`（`0.34`）、`sound_bounce`/`sound_explode`/`sound_hold_start` |
 | `tml_auto_recharge` | `max_charges`（`5`）、`recharge_ticks`（`95`）、`disable_manual_reload`（`true`）、`disable_auto_reload`（`true`）、`recharge_in_inventory`（`true`）、`hud_color`（`0x38D6FF`）、`sound_ready` |
 | `tml_minigun_spinup` | `spinup_ticks`（`13`）、`spindown_ticks`（`20`）、`keep_warm_on_rmb`（`true`）、`disable_ads`（`true`）、`allow_lmb_spinup`（`true`）、`spin_bone`、`spin_axis`（`"z"`）/`spin_axis_vec`、`spin_deg_per_sec`（`1440`）、`warm_spin_deg_per_sec`、`show_hud_bar`（`true`）、`warm_loop_ticks`（`14`）、`sound_spinup`/`sound_warm_loop`/`sound_spindown` |
@@ -346,7 +350,7 @@
 - TML-Fork 解析的其它贴图字段可引用 `.jpg` / `.jpeg`（须写完整路径 `<namespace>:textures/<path>.jpg`）。
 - `nzm_presentations/` 引用的原生动画 JSON 支持 `.json.gz`（TaCZ `*.animation.json` 保持 `.json`）。
 - 打包 `.zip` 顶层须直接包含 `gunpack.meta.json`、`assets/`、`data/`、`tacz_sounds/`；JSON 须为无 BOM UTF-8；音效为 `.ogg` 且两处 `tacz_sounds/` 同步；不将模组 `.jar` 打入枪包 `.zip`。
-- `main` 分支 [`tools/`](../../../tree/main/tools) 目录提供通用 CLI 脚本入口。
+- `main` 分支 [`tools/`](../tools/README.md) 目录提供通用 CLI 脚本入口。
 
 ### 8.1 加载验收与日志定位前缀
 

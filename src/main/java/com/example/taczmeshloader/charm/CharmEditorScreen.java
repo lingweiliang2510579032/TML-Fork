@@ -1,7 +1,6 @@
 package com.example.taczmeshloader.charm;
 
 import com.example.taczmeshloader.util.WeaponIdHelper;
-import com.tacz.guns.client.gui.GunRefitScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -14,8 +13,10 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.DoubleConsumer;
@@ -29,6 +30,7 @@ import java.util.function.DoubleSupplier;
 public final class CharmEditorScreen extends Screen {
 
     private static final int PANEL_WIDTH = 208;
+    private static final int COLLAPSED_HEIGHT = 21;
 
     @Nullable private final Screen parent;
     private final int gunSlot;
@@ -37,13 +39,23 @@ public final class CharmEditorScreen extends Screen {
     private int panelBottom;
     private int boneSectionY;
 
+    private CharmUiStyle.TacticalButton dockSideBtn;
+    private CharmUiStyle.TacticalButton collapseBtn;
     private CharmUiStyle.TacticalButton viewModeBtn;
     private CharmUiStyle.TacticalButton gizmoBtn;
     private CharmUiStyle.TacticalButton boneSelectBtn;
     private CharmUiStyle.TacticalButton physBtn;
     private CharmUiStyle.TacticalButton adsHideBtn;
+    private final List<PrecisionSlider> sliders = new ArrayList<>(7);
 
     private int dragMode = 0; // 0 = none, 1 = orbit, 2 = pan
+    private boolean orbitDragActivated = false;
+    private double pressStartX = 0.0;
+    private double pressStartY = 0.0;
+    private long lastViewportLeftClickMs = 0L;
+    private double lastClickX = 0.0;
+    private double lastClickY = 0.0;
+
     private int animCycleIndex = 0;
     @Nullable private Component statusBanner = null;
     private long statusBannerExpireMs = 0L;
@@ -56,6 +68,7 @@ public final class CharmEditorScreen extends Screen {
 
     @Override
     protected void init() {
+        sliders.clear();
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             onClose();
@@ -89,37 +102,67 @@ public final class CharmEditorScreen extends Screen {
             CharmEditorSession.begin(gunSlot, gun, def, defaultSock, initial);
         }
 
-        panelLeft = this.width - PANEL_WIDTH - 4;
+        boolean dockLeft = CharmEditorSession.isPanelDockLeft();
+        boolean collapsed = CharmEditorSession.isPanelCollapsed();
+
+        panelLeft = dockLeft ? 4 : (this.width - PANEL_WIDTH - 4);
         panelTop = 4;
-        panelBottom = this.height - 4;
+        panelBottom = collapsed ? (panelTop + COLLAPSED_HEIGHT) : (this.height - 4);
+
+        dockSideBtn = addRenderableWidget(new CharmUiStyle.TacticalButton(
+                panelLeft + PANEL_WIDTH - 36, panelTop + 3, 15, 12,
+                Component.literal(dockLeft ? ">>" : "<<"), b -> {
+            CharmEditorSession.togglePanelDockSide();
+            rebuildWidgets();
+        }));
+
+        collapseBtn = addRenderableWidget(new CharmUiStyle.TacticalButton(
+                panelLeft + PANEL_WIDTH - 19, panelTop + 3, 13, 12,
+                Component.literal(collapsed ? "+" : "-"), b -> {
+            CharmEditorSession.togglePanelCollapsed();
+            rebuildWidgets();
+        }));
+
+        if (collapsed) {
+            return;
+        }
 
         int innerX = panelLeft + 6;
         int innerW = PANEL_WIDTH - 12;
         int y = panelTop + 21;
 
-        int wView = 72;
-        int wBtn = (innerW - wView - 6) / 3;
+        int wView = 54;
+        int wAct = 34;
+        int wGizmo = innerW - (wView + wAct * 3 + 8);
+
         viewModeBtn = addRenderableWidget(new CharmUiStyle.TacticalButton(innerX, y, wView, 15, viewModeLabel(), b -> {
+            boolean prevDock = CharmEditorSession.isPanelDockLeft();
             CharmEditorSession.toggleViewMode();
-            syncWidgetsFromDraft();
+            if (prevDock != CharmEditorSession.isPanelDockLeft()) {
+                rebuildWidgets();
+            } else {
+                syncWidgetsFromDraft();
+            }
         }).selected(CharmEditorSession.isViewOrbitMode()));
 
-        addRenderableWidget(new CharmUiStyle.TacticalButton(innerX + wView + 2, y, wBtn, 15,
+        addRenderableWidget(new CharmUiStyle.TacticalButton(innerX + wView + 2, y, wAct, 15,
+                Component.translatable("taczmeshloader.charm_editor.focus_cam"),
+                b -> focusCharmAndNotify()).accent(true));
+
+        addRenderableWidget(new CharmUiStyle.TacticalButton(innerX + wView + 4 + wAct, y, wAct, 15,
                 Component.translatable("taczmeshloader.charm_editor.side_cam"), b -> {
-            CharmEditorSession.setViewOrbitMode(true);
             CharmEditorSession.setSideProfileCamera();
             syncWidgetsFromDraft();
         }));
 
-        addRenderableWidget(new CharmUiStyle.TacticalButton(innerX + wView + 4 + wBtn, y, wBtn, 15,
+        addRenderableWidget(new CharmUiStyle.TacticalButton(innerX + wView + 6 + wAct * 2, y, wAct, 15,
                 Component.translatable("taczmeshloader.charm_editor.reset_cam"), b -> {
-            CharmEditorSession.setViewOrbitMode(true);
             CharmEditorSession.resetCamera();
             syncWidgetsFromDraft();
         }));
 
         gizmoBtn = addRenderableWidget(new CharmUiStyle.TacticalButton(
-                innerX + wView + 6 + wBtn * 2, y, innerW - (wView + 6 + wBtn * 2), 15,
+                innerX + wView + 8 + wAct * 3, y, wGizmo, 15,
                 gizmoLabel(), b -> {
             CharmEditorSession.toggleGizmo();
             syncWidgetsFromDraft();
@@ -256,11 +299,7 @@ public final class CharmEditorScreen extends Screen {
     @Override
     public void onClose() {
         CharmEditorSession.end();
-        Minecraft mc = Minecraft.getInstance();
-        mc.setScreen(parent);
-        if (parent instanceof GunRefitScreen grs) {
-            CharmRefitScreenHook.refresh(grs);
-        }
+        Minecraft.getInstance().setScreen(parent);
     }
 
     @Override
@@ -272,19 +311,13 @@ public final class CharmEditorScreen extends Screen {
     }
 
     @Override
-    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        CharmUiStyle.drawPanel(g, panelLeft, panelTop, PANEL_WIDTH, panelBottom - panelTop);
-        int footRuleY = Math.max(panelTop + 206, panelBottom - 25);
-        g.fill(panelLeft + 6, footRuleY, panelLeft + PANEL_WIDTH - 6, footRuleY + 1, 0x2AF3EFE0);
-    }
-
-    @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         if (boneSelectBtn != null) {
             boneSelectBtn.setMessage(boneLabel());
         }
 
-        super.render(g, mouseX, mouseY, partialTick);
+        boolean collapsed = CharmEditorSession.isPanelCollapsed();
+        CharmUiStyle.drawPanel(g, panelLeft, panelTop, PANEL_WIDTH, panelBottom - panelTop);
 
         CharmDefinition def = CharmCatalog.get(CharmEditorSession.getCharmId());
         Component header;
@@ -302,21 +335,87 @@ public final class CharmEditorScreen extends Screen {
                 ? "taczmeshloader.charm.mount_type.doll"
                 : "taczmeshloader.charm.mount_type.pendant";
         CharmUiStyle.drawHeaderBar(g, this.font, panelLeft, panelTop, PANEL_WIDTH, header,
-                Component.translatable(mountKey));
+                Component.translatable(mountKey), 36);
 
-        CharmUiStyle.drawSectionLabel(g, this.font, panelLeft + 6, boneSectionY, PANEL_WIDTH - 12,
-                Component.translatable("taczmeshloader.charm_editor.bone_label"));
+        if (!collapsed) {
+            CharmUiStyle.drawSectionLabel(g, this.font, panelLeft + 6, boneSectionY, PANEL_WIDTH - 12,
+                    Component.translatable("taczmeshloader.charm_editor.bone_label"));
 
+            int footRuleY = Math.max(panelTop + 206, panelBottom - 25);
+            g.fill(panelLeft + 6, footRuleY, panelLeft + PANEL_WIDTH - 6, footRuleY + 1, 0x2AF3EFE0);
+        }
+
+        int hintX = (CharmEditorSession.isPanelDockLeft() && !collapsed) ? (panelLeft + PANEL_WIDTH + 6) : 6;
+        int hintY = (CharmEditorSession.isPanelDockLeft() && collapsed) ? (panelBottom + 4) : 6;
         Component hint = Component.translatable("taczmeshloader.charm_editor.viewport_hint");
+        String zoomStr = String.format(Locale.ROOT, "%.1fx", CharmEditorSession.getZoom());
+        Component zoomBadge = Component.translatable("taczmeshloader.charm_editor.zoom_badge", zoomStr);
         int hw = this.font.width(hint);
-        g.fill(6, 6, 14 + hw, 20, CharmUiStyle.BG_CARD);
-        g.renderOutline(6, 6, 8 + hw, 14, CharmUiStyle.BORDER_SUBTLE);
-        g.drawString(this.font, hint, 10, 9, CharmUiStyle.TEXT_MUTED, false);
+        int zw = this.font.width(zoomBadge);
+        int maxHintW = Math.max(80, this.width - hintX - (CharmEditorSession.isPanelDockLeft() ? 8 : (collapsed ? 8 : PANEL_WIDTH + 12)));
+        if (hw + zw + 22 <= maxHintW) {
+            g.fill(hintX, hintY, hintX + 8 + hw, hintY + 14, CharmUiStyle.BG_CARD);
+            g.renderOutline(hintX, hintY, 8 + hw, 14, CharmUiStyle.BORDER_SUBTLE);
+            g.drawString(this.font, hint, hintX + 4, hintY + 3, CharmUiStyle.TEXT_MUTED, false);
+
+            int zx = hintX + 11 + hw;
+            g.fill(zx, hintY, zx + 8 + zw, hintY + 14, CharmUiStyle.BG_CARD);
+            g.renderOutline(zx, hintY, 8 + zw, 14, CharmUiStyle.BORDER_GOLD_DIM);
+            g.drawString(this.font, zoomBadge, zx + 4, hintY + 3, CharmUiStyle.TEXT_GOLD, false);
+        } else {
+            g.fill(hintX, hintY, hintX + 8 + zw, hintY + 14, CharmUiStyle.BG_CARD);
+            g.renderOutline(hintX, hintY, 8 + zw, 14, CharmUiStyle.BORDER_GOLD_DIM);
+            g.drawString(this.font, zoomBadge, hintX + 4, hintY + 3, CharmUiStyle.TEXT_GOLD, false);
+        }
 
         if (statusBanner != null && System.currentTimeMillis() < statusBannerExpireMs) {
-            int toastW = Math.min(panelLeft - 14, Math.max(120, this.font.width(statusBanner) + 16));
-            CharmUiStyle.drawStatusToast(g, this.font, 6, 23, toastW, statusBanner);
+            int toastW = Math.min(Math.max(120, maxHintW), Math.max(120, this.font.width(statusBanner) + 16));
+            CharmUiStyle.drawStatusToast(g, this.font, hintX, hintY + 17, toastW, statusBanner);
         }
+
+        super.render(g, mouseX, mouseY, partialTick);
+    }
+
+    private boolean isInsidePanel(double mouseX, double mouseY) {
+        return mouseX >= panelLeft && mouseX <= (panelLeft + PANEL_WIDTH)
+                && mouseY >= panelTop && mouseY <= panelBottom;
+    }
+
+    private float computeViewportOffsetRatioX() {
+        if (CharmEditorSession.isPanelCollapsed() || this.width <= PANEL_WIDTH + 20) {
+            return 0.0f;
+        }
+        float freeCenterPx = CharmEditorSession.isPanelDockLeft()
+                ? ((panelLeft + PANEL_WIDTH) + this.width) * 0.5f
+                : (panelLeft * 0.5f);
+        return (freeCenterPx - (this.width * 0.5f)) / (float) this.width;
+    }
+
+    private void focusCharmAndNotify() {
+        float aspect = this.height > 0 ? ((float) this.width / (float) this.height) : 1.777f;
+        CharmEditorSession.focusOnCharm(computeViewportOffsetRatioX(), aspect);
+        syncWidgetsFromDraft();
+        String zStr = String.format(Locale.ROOT, "%.1f", CharmEditorSession.getZoom());
+        showStatus(Component.translatable("taczmeshloader.charm_editor.focused", zStr));
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_TAB || keyCode == GLFW.GLFW_KEY_H) {
+            CharmEditorSession.togglePanelCollapsed();
+            rebuildWidgets();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_F) {
+            focusCharmAndNotify();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_R) {
+            CharmEditorSession.resetCamera();
+            syncWidgetsFromDraft();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
@@ -324,21 +423,34 @@ public final class CharmEditorScreen extends Screen {
         if (super.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
-        if (mouseX < panelLeft) {
+        if (!isInsidePanel(mouseX, mouseY)) {
             if (button == 0) {
-                dragMode = 1;
-                if (!CharmEditorSession.isOrbitMode()) {
-                    CharmEditorSession.setViewOrbitMode(true);
-                    syncWidgetsFromDraft();
+                long now = System.currentTimeMillis();
+                if (now - lastViewportLeftClickMs < 280L
+                        && Math.hypot(mouseX - lastClickX, mouseY - lastClickY) < 8.0) {
+                    lastViewportLeftClickMs = 0L;
+                    dragMode = 0;
+                    focusCharmAndNotify();
+                    return true;
+                }
+                lastViewportLeftClickMs = now;
+                lastClickX = mouseX;
+                lastClickY = mouseY;
+                pressStartX = mouseX;
+                pressStartY = mouseY;
+                if (hasShiftDown()) {
+                    dragMode = 2;
+                } else {
+                    dragMode = 1;
+                    orbitDragActivated = CharmEditorSession.isOrbitMode();
+                    if (orbitDragActivated) {
+                        CharmEditorSession.reanchorPivotToCharm();
+                    }
                 }
                 return true;
             }
-            if (button == 1) {
+            if (button == 1 || button == 2) {
                 dragMode = 2;
-                if (!CharmEditorSession.isOrbitMode()) {
-                    CharmEditorSession.setViewOrbitMode(true);
-                    syncWidgetsFromDraft();
-                }
                 return true;
             }
         }
@@ -348,11 +460,23 @@ public final class CharmEditorScreen extends Screen {
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
         if (dragMode == 1 && button == 0) {
-            CharmEditorSession.addOrbitDelta((float) (dragX * 0.65), (float) (-dragY * 0.55));
+            if (!orbitDragActivated) {
+                if (Math.hypot(mouseX - pressStartX, mouseY - pressStartY) < 2.0) {
+                    return true;
+                }
+                CharmEditorSession.setViewOrbitMode(true);
+                CharmEditorSession.reanchorPivotToCharm();
+                orbitDragActivated = true;
+                syncWidgetsFromDraft();
+            }
+            float damp = 1.0f / Math.max(1.0f, (float) Math.pow(Math.max(1.0f, CharmEditorSession.getZoom()), 0.22));
+            CharmEditorSession.addOrbitDelta((float) (dragX * 0.60 * damp), (float) (dragY * 0.52 * damp));
             return true;
         }
-        if (dragMode == 2 && button == 1) {
-            CharmEditorSession.addPanDelta((float) (dragX * 0.0028), (float) (-dragY * 0.0028));
+        if (dragMode == 2 && (button == 1 || button == 2 || button == 0)) {
+            float depth = CharmEditorSession.getActivePivotDepth();
+            float scalePerPx = (2.0f * depth * 0.7002f) / Math.max(120.0f, (float) this.height);
+            CharmEditorSession.addPanDelta((float) dragX * scalePerPx, (float) (-dragY) * scalePerPx);
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
@@ -361,13 +485,26 @@ public final class CharmEditorScreen extends Screen {
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         dragMode = 0;
+        orbitDragActivated = false;
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (mouseX < panelLeft) {
-            CharmEditorSession.addZoomDelta(scrollY > 0 ? 0.10f : -0.10f);
+        if (scrollY == 0.0) {
+            return false;
+        }
+        if (!CharmEditorSession.isPanelCollapsed()) {
+            for (PrecisionSlider slider : sliders) {
+                if (slider.isMouseOver(mouseX, mouseY)) {
+                    slider.stepByWheel(scrollY);
+                    return true;
+                }
+            }
+        }
+        if (!isInsidePanel(mouseX, mouseY)) {
+            float step = hasShiftDown() ? 1.36f : 1.18f;
+            CharmEditorSession.zoomByFactor(scrollY > 0 ? step : (1.0f / step));
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -380,16 +517,18 @@ public final class CharmEditorScreen extends Screen {
     ) {
         int btnW = 14;
         addRenderableWidget(new CharmUiStyle.TacticalButton(x, y, btnW, 13, Component.literal("-"), b -> {
-            double mul = hasShiftDown() ? 5.0 : 1.0;
+            double mul = hasShiftDown() ? 5.0 : (hasControlDown() || hasAltDown() ? 0.2 : 1.0);
             setter.accept(Mth.clamp(getter.getAsDouble() - step * mul, min, max));
         }));
 
-        addRenderableWidget(new PrecisionSlider(
+        PrecisionSlider slider = new PrecisionSlider(
                 x + btnW + 2, y, totalW - (btnW * 2 + 4), 13,
-                label, min, max, resetValue, format, axisColor, getter, setter));
+                label, min, max, step, resetValue, format, axisColor, getter, setter);
+        sliders.add(slider);
+        addRenderableWidget(slider);
 
         addRenderableWidget(new CharmUiStyle.TacticalButton(x + totalW - btnW, y, btnW, 13, Component.literal("+"), b -> {
-            double mul = hasShiftDown() ? 5.0 : 1.0;
+            double mul = hasShiftDown() ? 5.0 : (hasControlDown() || hasAltDown() ? 0.2 : 1.0);
             setter.accept(Mth.clamp(getter.getAsDouble() + step * mul, min, max));
         }));
     }
@@ -498,6 +637,12 @@ public final class CharmEditorScreen extends Screen {
     }
 
     private void syncWidgetsFromDraft() {
+        if (dockSideBtn != null) {
+            dockSideBtn.setMessage(Component.literal(CharmEditorSession.isPanelDockLeft() ? ">>" : "<<"));
+        }
+        if (collapseBtn != null) {
+            collapseBtn.setMessage(Component.literal(CharmEditorSession.isPanelCollapsed() ? "+" : "-"));
+        }
         if (viewModeBtn != null) {
             viewModeBtn.setMessage(viewModeLabel());
             viewModeBtn.selected(CharmEditorSession.isViewOrbitMode());
@@ -565,6 +710,7 @@ public final class CharmEditorScreen extends Screen {
         private final Component label;
         private final double min;
         private final double max;
+        private final double step;
         private final double resetValue;
         private final String format;
         private final int axisColor;
@@ -574,18 +720,25 @@ public final class CharmEditorScreen extends Screen {
 
         PrecisionSlider(
                 int x, int y, int width, int height,
-                Component label, double min, double max, double resetValue,
+                Component label, double min, double max, double step, double resetValue,
                 String format, int axisColor, DoubleSupplier getter, DoubleConsumer setter
         ) {
             super(x, y, width, height, label);
             this.label = label;
             this.min = min;
             this.max = max;
+            this.step = step;
             this.resetValue = resetValue;
             this.format = format;
             this.axisColor = axisColor;
             this.getter = getter;
             this.setter = setter;
+        }
+
+        void stepByWheel(double wheelDelta) {
+            double dir = wheelDelta > 0 ? 1.0 : -1.0;
+            double mul = hasShiftDown() ? 5.0 : (hasControlDown() || hasAltDown() ? 0.2 : 1.0);
+            setter.accept(Mth.clamp(getter.getAsDouble() + dir * step * mul, min, max));
         }
 
         @Override

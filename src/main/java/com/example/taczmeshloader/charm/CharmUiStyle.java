@@ -65,11 +65,29 @@ public final class CharmUiStyle {
             Component title,
             @Nullable Component rightTag
     ) {
-        g.drawString(font, title, x + 8, y + 6, TEXT_PRIMARY, false);
+        drawHeaderBar(g, font, x, y, w, title, rightTag, 0);
+    }
+
+    public static void drawHeaderBar(
+            GuiGraphics g,
+            Font font,
+            int x,
+            int y,
+            int w,
+            Component title,
+            @Nullable Component rightTag,
+            int rightReservedPx
+    ) {
+        int maxTitleEnd = x + w - 8 - rightReservedPx;
         if (rightTag != null) {
             int rw = font.width(rightTag);
-            g.drawString(font, rightTag, x + w - 8 - rw, y + 6, TEXT_GOLD, false);
+            int tagX = maxTitleEnd - rw;
+            g.drawString(font, rightTag, tagX, y + 6, TEXT_GOLD, false);
+            maxTitleEnd = tagX - 6;
         }
+        int availTitleW = Math.max(24, maxTitleEnd - (x + 8));
+        String titleStr = font.plainSubstrByWidth(title.getString(), availTitleW);
+        g.drawString(font, titleStr, x + 8, y + 6, TEXT_PRIMARY, false);
         g.fill(x + 6, y + 17, x + w - 6, y + 18, 0x33F3EFE0);
     }
 

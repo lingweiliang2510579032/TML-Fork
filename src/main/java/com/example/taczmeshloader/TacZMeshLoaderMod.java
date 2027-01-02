@@ -86,6 +86,7 @@ public class TacZMeshLoaderMod {
             modEventBus.addListener(KillFxWorldRenderer::onRegisterShaders);
             modEventBus.addListener(ChargeWeaponHudOverlay::onRegisterGuiLayers);
             modEventBus.addListener(com.example.taczmeshloader.gunext.client.GunExtHudOverlay::onRegisterGuiLayers);
+            modEventBus.addListener(com.example.taczmeshloader.gunext.client.GunExtPvePvpKey::onRegisterKeyMappings);
             if (net.neoforged.fml.ModList.get().isLoaded("lrtactical")) {
                 modEventBus.addListener(com.example.taczmeshloader.lrtactical.LrMeleeSkillHudOverlay::onRegisterGuiLayers);
                 modEventBus.addListener(com.example.taczmeshloader.lrtactical.LrMeleeRushKey::onRegisterKeyMappings);

@@ -269,8 +269,12 @@ public final class SurfaceGlState implements AutoCloseable {
         GlStateManager._bindTexture((texId > 0 && GL11.glIsTexture(texId)) ? texId : 0);
     }
 
+    static int textureStateCapacity() {
+        return TEXTURE_STATES != null ? TEXTURE_STATES.length : 12;
+    }
+
     static int currentTexBinding(int unit) {
-        if (MIRRORS_READY) {
+        if (MIRRORS_READY && TEXTURE_STATES != null && unit >= 0 && unit < TEXTURE_STATES.length) {
             try {
                 return TEX_BINDING.getInt(TEXTURE_STATES[unit]);
             } catch (IllegalAccessException ignored) {

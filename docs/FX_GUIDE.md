@@ -35,8 +35,8 @@
 | `blend`（别名 `blend_mode` / `mode`） | 字符串；缺省按 `alpha < 0.999 ? "translucent" : "opaque"` | 枪械路径混合模式。`1.20.1` 支持 `"additive"`/`"add"`、`"translucent"`/`"alpha"`/`"blend"`、`"opaque"`/`"cutout"`/`"solid"`（亦接受骨骼顶层 `glow_blend`/`blend_mode`/`blend` 及 `glow.additive`/`glow.translucent` 布尔别名）；`1.21.1` 支持 `"additive"`/`"add"`、`"translucent"`/`"alpha"`/`"blend"`、`"opaque"`/`"solid"` |
 | `opaque` | 布尔 / `false` | 设为 `true` 时使用不透明全亮且写深度的 `glow_opaque` 通道（`additive` 与 `translucent` 不写深度） |
 | `speed_u` / `speed_v` | 浮点 / `0.0` | UV 滚动速度（单位：UV/秒） |
-| `alpha` | 浮点 / `1.0` | 透明度/亮度乘数（范围 `[0, 1]`，超出将被钳制） |
-| `tint` | `[r, g, b]` 或 `{ "<skin_id>": [r, g, b] }` / 白色 | RGB 染色乘数（各通道范围 `[0, 1]`，超出将被钳制） |
+| `alpha` | 浮点 / `1.0` | 透明度/亮度乘数 |
+| `tint` | `[r, g, b]` 或 `{ "<skin_id>": [r, g, b] }` / 白色 | RGB 染色乘数 |
 
 > LRTactical 近战骨骼渲染（`LrBoneTexturePass`）仅按 `glow.opaque` 区分 `glow_opaque` 与默认加法 `glow`，不读取 `glow.blend`。`glow.opaque` 参与深度写入，适合实心全亮核心部件；未写 `opaque` 的发光体在阴影通道会被跳过。
 
@@ -98,6 +98,9 @@
 | `ao` / `occlusion` / `ambient_occlusion` | `Sampler4` | 环境光遮蔽贴图 |
 | `emissive` / `emission` / `glow` | `Sampler5` | 自发光贴图 |
 | `flow` / `secondary` / `dual_flow` / `dual_flow_texture` | `Sampler7` | 双层流动第二纹理 |
+| `flowmap` / `flow_map` | `Sampler8` | 方向流场贴图（RG 向量编码） |
+| `detail_normal` / `detail_normal_map` | `Sampler9` | 微表面细节法线贴图 |
+| `env_map` / `env_cubemap` / `ibl` / `reflection_map` | `Sampler10` | 可选环境反射贴图（缺省时自动使用内置零采样器程序化工作室反射） |
 
 常用标量与开关（位于 `surface_material` 或其子对象 `pbr` 中）：
 
@@ -114,7 +117,12 @@
 | `roughness_channel` / `metallic_channel` / `ao_channel` | `0..3` 或 `"r"`/`"g"`/`"b"`/`"a"` | 打包图通道映射（`packed_orm: true` 时默认 `ao=0(R)`、`roughness=1(G)`、`metallic=2(B)`；非打包时均为 `0`） |
 | `normal_scale` / `normal_flip_y` | 浮点 `1.0` / 布尔 `false` | 法线强度与绿通道翻转（`false` 为 OpenGL Y+，`true` 翻转为 DirectX Y- 兼容） |
 | `animate_emissive_only` | 布尔 / `false` | 仅对自发光层应用 UV 动画 |
-| `depth_write` | 布尔 / 非半透明 `true`，半透明 `false` | 控制是否写入深度缓冲 |
+| `depth_write` / `depth_bias` | 布尔 / 浮点 `0.0` | 深度写入开关与裁剪空间微深度偏置 |
+| `lod_bias` / `tone_mapping` | 浮点 `0.0` / `"aces"`\|`"shoulder"`\|`"linear"` | 纹理采样 LOD 偏置与色调映射模式 |
+| `clearcoat` / `iridescence` / `fresnel_rim` / `reverse_fresnel` | 可选对象 | 清漆高光层、薄膜虹彩层、正向边缘菲涅尔与反向边缘淡出 |
+| `hologram` | 可选对象 | 切换至 `gun_hologram` 全息投影着色器（支持 `scanline_*`、`glitch_*`、`edge_aa`、`fresnel_fade`、`lod_bias`） |
+| `material_v2` | 可选对象 | 扩展 PBR 控制（`one_pass_linear_hdr` 单次线性 HDR/光影直通、`sh9_ibl` 三阶球谐漫反射、`glint_params` 微片闪点、`camo_weights`/`camo_col0..3` 四区迷彩混合） |
+| `bloom` | 布尔或浮点 `0.0..1.0` | 材质级自发光 HDR 泛光强度（`1.20.1` 与 `1.21.1` 双端支持，自动经 `FramebufferCompatLayer` 适配光影 FBO 格式） |
 | `skins` | `{ "<skin_id>": { "<slot>": "<texture>" } }` | 按皮肤覆写贴图槽 |
 
 ### 3.2 UV 动画字段

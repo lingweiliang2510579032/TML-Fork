@@ -359,14 +359,24 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
     private void renderPolyMeshNormalAttachment(
             PoseStack poseStack,
             MultiBufferSource bufferSource,
+            @Nullable ItemStack currentGunItem,
             ResourceLocation tex,
             int light, int overlay, boolean useVBO) {
 
-        polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-        if (polyMeshModel.hasTranslucentMeshes()) {
-            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+        boolean surface = com.example.taczmeshloader.render.GunSurfacePass.begin(polyMeshModel, useVBO);
+        try {
+            polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, false);
+            if (polyMeshModel.hasTranslucentMeshes()) {
+                polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            }
+            if (surface) {
+                com.example.taczmeshloader.render.GunSurfacePass.draw(polyMeshModel, poseStack, tex, light,
+                        currentGunItem != null ? currentGunItem : ItemStack.EMPTY);
+            }
+        } finally {
+            if (surface) com.example.taczmeshloader.render.GunSurfacePass.end(polyMeshModel);
         }
-        renderPerBoneTexturesAndGlow(poseStack, bufferSource, light, overlay, false);
     }
 
     private void renderPerBoneTexturesAndGlow(PoseStack poseStack, MultiBufferSource bufferSource,
@@ -376,7 +386,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         boolean inShadow = com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass();
         float timeSec = (System.nanoTime() % 1_000_000_000_000L) * 1.0e-9f;
         for (BoneTexGroup g : groups) {
-            if (inShadow && g.glow && !"opaque".equals(g.blendMode)) continue;
+            if (inShadow && ((g.glow && !"opaque".equals(g.blendMode)) || "glass".equals(g.blendMode))) continue;
             float u = g.speedU * timeSec;
             float v = g.speedV * timeSec;
             RenderType rt;
@@ -393,6 +403,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 } else {
                     rt = com.example.taczmeshloader.render.MeshyRenderTypes.glowAdditive(g.texture, u, v);
                 }
+            } else if ("glass".equals(g.blendMode)) {
+                drawLight = light;
+                rt = RenderType.entityTranslucent(g.texture);
             } else {
                 drawLight = light;
                 rt = RenderType.entityCutoutNoCull(g.texture);
@@ -407,6 +420,8 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                 polyMeshModel.renderSubsetConsumer(poseStack, vc, g.bones, drawLight, overlay, 1f, 1f, 1f, 1f);
                 if (flushImmediately || g.glow) {
                     com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, rt);
+                } else if ("glass".equals(g.blendMode)) {
+                    com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, g.texture);
                 } else {
                     com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, g.texture);
                 }
@@ -440,6 +455,11 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                     if (sc != null) { su = sc[0]; sv = sc[1]; }
                     float[] ti = polyMeshModel.getGlowTint(boneName, id);
                     if (ti != null) { tr = ti[0]; tg = ti[1]; tb = ti[2]; }
+                } else {
+                    String lower = boneName.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.contains("translucent") || lower.contains("lens_glass")) {
+                        mode = "glass";
+                    }
                 }
                 String key = texLoc + "|" + glow + "|" + mode + "|" + alpha + "|" + su + "|" + sv + "|" + tr + "|" + tg + "|" + tb;
                 byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(boneName);
@@ -579,6 +599,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         }
         try {
             super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
+            com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
             final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh();
 
             if (!isGuiLike) {
@@ -595,7 +616,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                         renderStarflowPass(poseStack, bufferSource, activeSkin, overlay, alpha, true);
                     }
                 } else {
-                    renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, useVBO);
+                    renderPolyMeshNormalAttachment(poseStack, bufferSource, currentGunItem, useTex, light, overlay, useVBO);
                     renderStarflowPass(poseStack, bufferSource, activeSkin, overlay, alpha, false);
                 }
             } finally {
@@ -653,6 +674,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
                                                  boolean hideOcularMeshes, boolean hideOcularRingMeshes,
                                                  ResourceLocation useTex, Set<String> overrideSet) {
         super.render(attachmentItem, currentGunItem, poseStack, transformType, renderType, light, overlay, alpha, bufferSource);
+        com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
 
         final List<BedrockPart> shownParts = restorePartVisibilityForPolyMesh();
         final boolean useScopeBodyLayer = transformType.firstPerson() && isScope();
@@ -663,7 +685,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             com.tacz.guns.compat.ar.ARCompat.setRenderLayer(-943 + 1);
         }
         try {
-            renderPolyMeshNormalAttachment(poseStack, bufferSource, useTex, light, overlay, false);
+            renderPolyMeshNormalAttachment(poseStack, bufferSource, currentGunItem, useTex, light, overlay, false);
             renderStarflowPass(poseStack, bufferSource, resolveActiveSkinId(currentGunItem), overlay, alpha, useScopeBodyLayer);
         } finally {
             if (useScopeBodyLayer) {

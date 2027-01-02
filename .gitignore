@@ -25,3 +25,5 @@ src/**/*.zip
 # Build JAR artifacts (never commit)
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+__pycache__/
+*.py[cod]

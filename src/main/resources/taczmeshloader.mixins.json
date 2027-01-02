@@ -42,10 +42,13 @@
     "ClientAttachmentIndexMixin",
     "ClientBlockIndexMixin",
     "SimpleTextureQualityMixin",
+    "TimelessApiAddonDisplayMixin",
+    "AnimateGeoItemRendererAddonMixin",
     "GunDisplayInstanceMixin",
     "GunSlotSkinMixin",
     "BedrockAttachmentModelMixin",
     "BedrockGunModelCharmMixin",
+    "CharmEditorRefitMixin",
     "CharmEditorCameraMixin",
     "DrawContextMixin",
     "ExternalGunItemVboRendererMixin",
@@ -69,6 +72,8 @@
     "bow.ChargeReloadMixin",
     "bow.ChargeShootKeyMixin",
     "FxAfterHandRenderMixin",
+    "BloomRenderMixin",
+    "rig.NativeRigMotionSuppressMixin",
     "NativeVanillaHeldItemShadowMixin",
     "NativeShadowRouteDrawMixin",
     "NativeShadowRouteCloseMixin",
@@ -95,7 +100,8 @@
     "gunext.GunExtLocalShootMixin",
     "gunext.GunExtShootKeyMixin",
     "tso.TsoPipLensRendererMixin",
-    "tso.BedrockGunModelStencilMixin"
+    "tso.BedrockGunModelStencilMixin",
+    "KillFxDeathPoofMixin"
   ],
   "injectors": {
     "defaultRequire": 1

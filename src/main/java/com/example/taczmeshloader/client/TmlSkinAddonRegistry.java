@@ -38,6 +38,9 @@ public final class TmlSkinAddonRegistry {
     private static volatile List<AddonManifest> ALL_MANIFESTS = List.of();
     private static volatile Map<String, Integer> RUSH_COLOR_BY_WEAPON_SKIN = Map.of();
     private static volatile Map<String, Integer> RUSH_COLOR_BY_SKIN = Map.of();
+    private static volatile Map<ResourceLocation, Map<String, ResourceLocation>> DISPLAY_BY_WEAPON = Map.of();
+    private static volatile Map<ResourceLocation, Map<String, ResourceLocation>> DISPLAY_BY_GEO = Map.of();
+    private static volatile boolean HAS_DISPLAY_OVERRIDES = false;
     private static volatile boolean EXPLICITLY_LOADED = false;
 
     private TmlSkinAddonRegistry() {}
@@ -54,6 +57,7 @@ public final class TmlSkinAddonRegistry {
         @Nullable public final JsonObject thirdPersonHandModels;
         @Nullable public final String displayModel;
         @Nullable public final Integer rushVfxColor;
+        @Nullable public final ResourceLocation displayId;
 
         public AddonSkinEntry(
                 String id,
@@ -68,6 +72,24 @@ public final class TmlSkinAddonRegistry {
                 @Nullable String displayModel,
                 @Nullable Integer rushVfxColor
         ) {
+            this(id, name, texture, textureFile, iconFile, slotFile, sort,
+                    model, thirdPersonHandModels, displayModel, rushVfxColor, null);
+        }
+
+        public AddonSkinEntry(
+                String id,
+                @Nullable String name,
+                @Nullable String texture,
+                @Nullable ResourceLocation textureFile,
+                @Nullable ResourceLocation iconFile,
+                @Nullable ResourceLocation slotFile,
+                @Nullable Integer sort,
+                @Nullable String model,
+                @Nullable JsonObject thirdPersonHandModels,
+                @Nullable String displayModel,
+                @Nullable Integer rushVfxColor,
+                @Nullable ResourceLocation displayId
+        ) {
             this.id = id;
             this.name = name;
             this.texture = texture;
@@ -79,6 +101,7 @@ public final class TmlSkinAddonRegistry {
             this.thirdPersonHandModels = thirdPersonHandModels;
             this.displayModel = displayModel;
             this.rushVfxColor = rushVfxColor;
+            this.displayId = displayId;
         }
     }
 
@@ -265,9 +288,11 @@ public final class TmlSkinAddonRegistry {
                         : null;
                 String displayModel = readOptString(sObj, "display_model");
                 Integer rushColor = sObj.has("rush_vfx_color") ? parseColorRgb(sObj.get("rush_vfx_color")) : null;
+                String displayRaw = readOptString(sObj, "display");
+                ResourceLocation displayId = displayRaw != null ? ResourceLocation.tryParse(displayRaw) : null;
                 skins.add(new AddonSkinEntry(
                         id, name, texRaw, texFile, iconFile, slotFile, sort,
-                        model, tpHands, displayModel, rushColor
+                        model, tpHands, displayModel, rushColor, displayId
                 ));
             }
         }
@@ -421,6 +446,8 @@ public final class TmlSkinAddonRegistry {
         List<AddonManifest> all = new ArrayList<>();
         Map<String, Integer> rushByWeaponSkin = new HashMap<>();
         Map<String, Integer> rushBySkin = new HashMap<>();
+        Map<ResourceLocation, Map<String, ResourceLocation>> dispByWeapon = new HashMap<>();
+        Map<ResourceLocation, Map<String, ResourceLocation>> dispByGeo = new HashMap<>();
 
         for (Map.Entry<ResourceLocation, JsonObject> e : mergedRaw.entrySet()) {
             try {
@@ -429,7 +456,16 @@ public final class TmlSkinAddonRegistry {
                 all.add(manifest);
                 byGeo.computeIfAbsent(manifest.targetGeo, k -> new ArrayList<>()).add(manifest);
                 for (AddonSkinEntry skin : manifest.skins) {
-                    if ("base".equals(skin.id) || skin.rushVfxColor == null) continue;
+                    if ("base".equals(skin.id)) continue;
+                    if (skin.displayId != null) {
+                        if (manifest.targetWeaponId != null) {
+                            dispByWeapon.computeIfAbsent(manifest.targetWeaponId, k -> new HashMap<>())
+                                    .putIfAbsent(skin.id, skin.displayId);
+                        }
+                        dispByGeo.computeIfAbsent(manifest.targetGeo, k -> new HashMap<>())
+                                .putIfAbsent(skin.id, skin.displayId);
+                    }
+                    if (skin.rushVfxColor == null) continue;
                     if (manifest.targetWeaponId != null) {
                         rushByWeaponSkin.putIfAbsent(manifest.targetWeaponId + "|" + skin.id, skin.rushVfxColor);
                     }
@@ -444,10 +480,21 @@ public final class TmlSkinAddonRegistry {
         for (Map.Entry<ResourceLocation, List<AddonManifest>> e : byGeo.entrySet()) {
             frozenByGeo.put(e.getKey(), Collections.unmodifiableList(e.getValue()));
         }
+        Map<ResourceLocation, Map<String, ResourceLocation>> frozenDispWeapon = new HashMap<>(dispByWeapon.size() * 2 + 1);
+        for (Map.Entry<ResourceLocation, Map<String, ResourceLocation>> e : dispByWeapon.entrySet()) {
+            frozenDispWeapon.put(e.getKey(), Collections.unmodifiableMap(e.getValue()));
+        }
+        Map<ResourceLocation, Map<String, ResourceLocation>> frozenDispGeo = new HashMap<>(dispByGeo.size() * 2 + 1);
+        for (Map.Entry<ResourceLocation, Map<String, ResourceLocation>> e : dispByGeo.entrySet()) {
+            frozenDispGeo.put(e.getKey(), Collections.unmodifiableMap(e.getValue()));
+        }
         BY_TARGET_GEO = Collections.unmodifiableMap(frozenByGeo);
         ALL_MANIFESTS = Collections.unmodifiableList(all);
         RUSH_COLOR_BY_WEAPON_SKIN = Collections.unmodifiableMap(rushByWeaponSkin);
         RUSH_COLOR_BY_SKIN = Collections.unmodifiableMap(rushBySkin);
+        DISPLAY_BY_WEAPON = Collections.unmodifiableMap(frozenDispWeapon);
+        DISPLAY_BY_GEO = Collections.unmodifiableMap(frozenDispGeo);
+        HAS_DISPLAY_OVERRIDES = !frozenDispWeapon.isEmpty() || !frozenDispGeo.isEmpty();
         EXPLICITLY_LOADED = true;
     }
 
@@ -517,11 +564,47 @@ public final class TmlSkinAddonRegistry {
         return RUSH_COLOR_BY_SKIN.get(skinId);
     }
 
+    public static boolean hasDisplayOverrides() {
+        ensureSeededFromDiskIfNeeded();
+        return HAS_DISPLAY_OVERRIDES;
+    }
+
+    @Nullable
+    public static ResourceLocation findDisplayOverride(
+            @Nullable ResourceLocation weaponId,
+            @Nullable ResourceLocation targetGeo,
+            @Nullable String skinId
+    ) {
+        if (skinId == null || skinId.isEmpty() || "base".equals(skinId)) return null;
+        ensureSeededFromDiskIfNeeded();
+        if (!HAS_DISPLAY_OVERRIDES) return null;
+        if (weaponId != null) {
+            Map<String, ResourceLocation> bySkin = DISPLAY_BY_WEAPON.get(weaponId);
+            if (bySkin != null) {
+                ResourceLocation hit = bySkin.get(skinId);
+                if (hit != null) return hit;
+            }
+        }
+        if (targetGeo != null) {
+            ResourceLocation normGeo = normalizeGeoLocation(targetGeo);
+            if (normGeo != null) {
+                Map<String, ResourceLocation> bySkin = DISPLAY_BY_GEO.get(normGeo);
+                if (bySkin != null) {
+                    return bySkin.get(skinId);
+                }
+            }
+        }
+        return null;
+    }
+
     public static synchronized void clear() {
         BY_TARGET_GEO = Map.of();
         ALL_MANIFESTS = List.of();
         RUSH_COLOR_BY_WEAPON_SKIN = Map.of();
         RUSH_COLOR_BY_SKIN = Map.of();
+        DISPLAY_BY_WEAPON = Map.of();
+        DISPLAY_BY_GEO = Map.of();
+        HAS_DISPLAY_OVERRIDES = false;
         EXPLICITLY_LOADED = false;
     }
 }

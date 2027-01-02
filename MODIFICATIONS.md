@@ -1,8 +1,25 @@
 # 修改声明（MC 1.21.1 NeoForge 分支）
 
-本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.7`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
+本分支是 [VellEagle/TacZMeshLoader](https://github.com/VellEagle/TacZMeshLoader)（`1.21.1` 分支）的独立修改维护版本（当前版本 **`1.0.9`**），原作者为 VellEagle。Minecraft `1.20.1` Forge 对应版本位于 [`main`](../../tree/main) 分支。
 
 ## 主要修改内容
+
+### `1.0.9`（2027-01-02）
+
+- **同步通用渲染管线、全量 HDR 泛光后处理与无光影安全加固**：
+  - 完整对齐 4 级 HDR 泛光后处理管线（`BloomPostProcessor`、`BloomRenderMixin`、`BloomSourceRequest` 与 `shaders/post`、`shaders/program`）及跨格式帧缓冲兼容层（`FramebufferCompatLayer`），根治 Iris 光影异构附件拷贝 `GL 1282` 报错；
+  - 同步扩展 `GunSurfacePlan` / `GunSurfacePass` / `gun_source_surface`（流场 `flowmap`、细节法线、清漆、虹彩、菲涅尔、`material_v2` 球谐/微片闪点/四区迷彩/单次 ToneMapping 门控）与独立全息着色器 `gun_hologram`，将 `Sampler0..10` 归一化至槽位 `0..10` 并保护无 Iris 12 槽位上限与裸纹理绑定恢复；同步 `FxIndependentAnimation` `lerp_mode: "step"` 与 `MeshyRenderTypes.glowTranslucent` 统一顶点布局。
+- **同步第一人称玩家手臂骨骼对位、3D 挂件编辑器重构、外部 `display` 路由与玩法扩展**：
+  - 新增 `engine/rig/`（驱动玩家自身 MC 手臂的双段骨骼对位与 6-DoF 相机骨轨驱动）；
+  - 重构 `CharmEditorSession` / `CharmEditorScreen` / `CharmRenderer` 并补齐 `CharmEditorRefitMixin`（围绕挂点 `0.20x ~ 28.0x` 对数无级缩放、`F` 键/双击视口一键微距聚焦、实战 1P 自动左停靠与折叠面板、1:1 透视跟手平移、滑条悬停滚轮微调）；
+  - 新增外挂皮肤包外部 `display` 路由（`AddonGunDisplayRouter`、`TimelessApiAddonDisplayMixin`、`AnimateGeoItemRendererAddonMixin`）、`tml_pve_pvp_switch` 双轴模式切换（`GunExtPvePvpKey`）、`ammo_pool_key` 与 `tml_kill_evolution`（基于 `TmlItemData` `CustomData` 组件）；
+  - 同步 `KillFxDeathPoofMixin` 原版死亡白烟屏蔽、多通道召唤贴图、逐骨扭转及 `killfx_distortion` 空间扭曲着色器，更新版本至 `1.0.9`。
+
+### `1.0.8`（2026-12-31）
+
+- **同步蓄力武器可选曳光与插地箭矢防滑移修复**：
+  - `ChargeWeaponConfig.AmmoSpec` 新增 `enable_tracer`（默认 `false`）并经 `ChargeArrowData` 同步，客户端 `ChargeTracerMixin` 默认隐藏细长曳光柱并保留 3D 箭体与粒子；
+  - 插地锁定双端调用 `setOldPosAndRot()` 并由 `ChargeArrowLerpMixin`（适配 `1.21.1` 6 参 `Entity#lerpTo`）拦截插地期间的客户端位置插值。
 
 ### `1.0.7`（2026-12-29）
 

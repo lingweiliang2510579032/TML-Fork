@@ -183,10 +183,19 @@ public final class FxSceneCapture {
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
                 oldSourceReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
                 GL11.glReadBuffer(colorBuffer);
-                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
                 if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-                GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                        GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+                if (!FramebufferCompatLayer.blitDepthChecked(sourceDrawFbo, sceneFbo, width, height, "FxSceneCapture.beginFrame")) {
+                    // Format changed underneath cached target; recreate next frame cleanly without GL 1282.
+                    inspectedFbo = -1;
+                    int liveFmt = FramebufferCompatLayer.inspectDepthFormat(sourceDrawFbo, width, height);
+                    if (liveFmt != 0 && liveFmt != depthFormat) {
+                        destroyTargets();
+                        createTargets(requestedWidth, requestedHeight, liveFmt);
+                        FramebufferCompatLayer.blitDepthChecked(sourceDrawFbo, sceneFbo, width, height, "FxSceneCapture.beginFrame.retry");
+                    } else {
+                        return unsupported("depth format mismatch in beginFrame");
+                    }
+                }
                 if (glErrorBudget > 0) {
                     glErrorBudget--;
                     int error = GL11.glGetError();
@@ -282,11 +291,10 @@ public final class FxSceneCapture {
             }
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
             readBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-            GL11.glReadBuffer(attachment);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
             if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                    GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            if (!FramebufferCompatLayer.copyColorChecked(sourceDrawFbo, attachment, sceneFbo, GL30.GL_COLOR_ATTACHMENT0,
+                    0, 0, width, height, width, height, "FxSceneCapture.beginAfterHand"))
+                return unsupported("after-hand HDR color copy incompatible");
             if (glErrorBudget > 0 && GL11.glGetError() != GL11.GL_NO_ERROR)
                 return unsupported("after-hand HDR color copy failed");
             afterHandColorAttachment = attachment;
@@ -431,11 +439,11 @@ public final class FxSceneCapture {
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceDrawFbo);
         int oldReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
         try {
-            GL11.glReadBuffer(afterHandColorAttachment);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, sceneFbo);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                    GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            if (!FramebufferCompatLayer.copyColorChecked(sourceDrawFbo, afterHandColorAttachment, sceneFbo, GL30.GL_COLOR_ATTACHMENT0,
+                    0, 0, width, height, width, height, "FxSceneCapture.copyWarped")) {
+                colorReady = false;
+            }
             if (glErrorBudget > 0) {
                 int error = GL11.glGetError();
                 if (error != GL11.GL_NO_ERROR) {
@@ -471,11 +479,9 @@ public final class FxSceneCapture {
             for (int i = 0; i < drawBuffers.length; i++) drawBuffers[i] = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0 + i);
         }
         try {
-            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
-            GL11.glDrawBuffer(afterHandColorAttachment); // Never overwrite unrelated MRT outputs.
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                    GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            FramebufferCompatLayer.copyColorChecked(sceneFbo, GL30.GL_COLOR_ATTACHMENT0, sourceDrawFbo, afterHandColorAttachment,
+                    0, 0, width, height, width, height, "FxSceneCapture.presentColor");
         } finally {
             if (!isMainTarget) {
                 GL20.glDrawBuffers(drawBuffers);
@@ -710,6 +716,7 @@ public final class FxSceneCapture {
         if (program != 0) GL20.glDeleteProgram(program);
         if (vao != 0) GL30.glDeleteVertexArrays(vao);
         program = vao = 0;
+        FramebufferCompatLayer.release();
         failures.clear();
         described = false;
     }

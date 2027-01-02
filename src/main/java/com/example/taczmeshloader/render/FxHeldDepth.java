@@ -102,6 +102,12 @@ public final class FxHeldDepth {
 
     private static int resolveOculusHandDepthTexture(int expectedW, int expectedH) {
         if (!OculusStateGuard.isOculusHandPass()) return 0;
+        return resolveOculusDepthForComposite(expectedW, expectedH);
+    }
+
+    /** Returns Oculus/Iris active depth texture (including hand depth) matching the viewport size, or 0. */
+    static int resolveOculusDepthForComposite(int expectedW, int expectedH) {
+        if (!OculusStateGuard.isShaderPipelineLoaded()) return 0;
         if (!irisDiscovered) discoverIris();
         if (!irisAvailable) return 0;
         try {
@@ -120,6 +126,26 @@ public final class FxHeldDepth {
         } catch (ReflectiveOperationException | RuntimeException err) {
             warnFail("iris depth lookup failed: " + err);
             return 0;
+        }
+    }
+
+    /** Copies updated composite depth (hand + deferred gun surfaces) into FxHeldDepth for held particles. */
+    static void syncFromOculusCompositeDepth(int srcFbo, int srcW, int srcH, int srcFmt) {
+        long cur = BloomPostProcessor.currentFrameId();
+        if (cur <= 0 || readyFrame != cur || !capturedOculus || fbo == 0 || srcFbo == 0
+                || width != srcW || height != srcH || format != srcFmt) {
+            return;
+        }
+        int prevRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int prevDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        try {
+            if (scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            FramebufferCompatLayer.blitDepthChecked(srcFbo, fbo, srcW, srcH, "FxHeldDepth.syncOpaque");
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevRead);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
+            if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
         }
     }
 
@@ -265,16 +291,36 @@ public final class FxHeldDepth {
                 cachedOculusH = h;
                 cachedOculusFmt = internal;
             }
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFboToBlit);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);
-            if (glErrorBudget > 0 && GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                cachedOculusTex = -1;
-                cachedOculusFmt = 0;
-                warnFail("private depth FBO incomplete");
-                return;
+            if (usingOculusDepth && recreated && irisAvailable) {
+                try {
+                    Object pm = irisManagerMethod.invoke(null);
+                    Object pl = pm != null ? irisPipelineMethod.invoke(pm) : null;
+                    Object tg = (pl != null && irisTargetsField.getDeclaringClass().isInstance(pl)) ? irisTargetsField.get(pl) : null;
+                    if (tg != null) {
+                        FramebufferCompatLayer.syncIrisDepthFormatIfStale(tg, w, h, internal);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (TmlDebug.ENABLED && recreated) {
+                int mainTexId = main != null ? main.getDepthTextureId() : -1;
+                LogUtils.getLogger().info("[FxHeldDepth] target recreated: {}x{} fmt=0x{} oculus={} oculusTex={} mainTex={} mainStencil={}",
+                        w, h, Integer.toHexString(internal), usingOculusDepth, oculusDepthTex, mainTexId, mainStencil);
             }
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+            if (!FramebufferCompatLayer.blitDepthChecked(readFboToBlit, fbo, w, h, "FxHeldDepth")) {
+                cachedOculusTex = -1;
+                cachedOculusFmt = 0;
+                int liveFmt = FramebufferCompatLayer.inspectDepthFormat(readFboToBlit, w, h);
+                if (liveFmt == 0) {
+                    warnFail("depth format unavailable on live FBO");
+                    return;
+                }
+                ensureTarget(w, h, liveFmt);
+                if (!FramebufferCompatLayer.blitDepthChecked(readFboToBlit, fbo, w, h, "FxHeldDepth.retry")) {
+                    warnFail("depth format mismatch after recreate fmt=0x" + Integer.toHexString(liveFmt));
+                    return;
+                }
+            }
             if (glErrorBudget > 0) {
                 glErrorBudget--;
                 int err = GL11.glGetError();

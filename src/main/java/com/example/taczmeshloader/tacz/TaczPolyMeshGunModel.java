@@ -75,6 +75,12 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private final Map<String, String> skinIronViewBones = new LinkedHashMap<>();
     private final Map<String, List<BedrockPart>> skinSightPathCache = new java.util.HashMap<>();
     private volatile boolean hideFirstPersonArms = false;
+    private boolean suppressSuperRenderHand = false;
+    private volatile com.example.taczmeshloader.engine.rig.RigBoneProfile rigBoneProfile =
+            com.example.taczmeshloader.engine.rig.RigBoneProfile.DISABLED;
+    private volatile java.util.List<String> rigCaptureBonesCache = null;
+    private final com.example.taczmeshloader.engine.rig.McFirstPersonArmRenderer rigArmRenderer =
+            new com.example.taczmeshloader.engine.rig.McFirstPersonArmRenderer();
     private volatile boolean reloadEjectFired = false;
     private volatile String reloadEjectAction = "";
     private volatile float reloadEjectFrom = 0f;
@@ -163,6 +169,18 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             return;
         }
 
+        final boolean isFirstPersonFx = transformType.firstPerson()
+                && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                && !com.tacz.guns.compat.iris.IrisCompat.isRenderShadow();
+        final long renderFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        final boolean shaderPipeLoaded = com.example.taczmeshloader.render.OculusStateGuard.isShaderPipelineLoaded()
+                || com.tacz.guns.compat.iris.IrisCompat.isUsingRenderPack();
+        final boolean oculusHandPass = com.example.taczmeshloader.render.OculusStateGuard.isOculusHandPass();
+        if (isFirstPersonFx && shaderPipeLoaded && renderFrame > 0L
+                && fxHandProjectionFrame == renderFrame && fxHandProjectionOculus && !oculusHandPass) {
+            return;
+        }
+
         this.lastSkinStack = stack;
         if (this.independentClip != null && transformType.firstPerson()) {
             double indepTime = com.example.taczmeshloader.render.FxParticles.independentAnimationTime(this);
@@ -174,13 +192,31 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 this.independentBinding.apply(indepTime);
             }
         }
-        final boolean isFirstPersonFx = transformType.firstPerson()
-                && !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
-                && !com.tacz.guns.compat.iris.IrisCompat.isRenderShadow();
         if (isFirstPersonFx) {
             LAST_LOCAL_FP_MODEL = this;
             captureFxHandProjection(com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix(),
-                    com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix());
+                    com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix(), oculusHandPass);
+            if (this.polyMeshModel != null) {
+                if (this.rigBoneProfile.enabled) {
+                    if (rigCaptureBonesCache == null) {
+                        java.util.LinkedHashSet<String> rb = new java.util.LinkedHashSet<>();
+                        if (!this.rigBoneProfile.leftHandBone.isEmpty()) rb.add(this.rigBoneProfile.leftHandBone);
+                        if (!this.rigBoneProfile.leftForeArmBone.isEmpty()) rb.add(this.rigBoneProfile.leftForeArmBone);
+                        if (!this.rigBoneProfile.leftUpperArmBone.isEmpty()) rb.add(this.rigBoneProfile.leftUpperArmBone);
+                        if (!this.rigBoneProfile.rightHandBone.isEmpty()) rb.add(this.rigBoneProfile.rightHandBone);
+                        if (!this.rigBoneProfile.rightForeArmBone.isEmpty()) rb.add(this.rigBoneProfile.rightForeArmBone);
+                        if (!this.rigBoneProfile.rightUpperArmBone.isEmpty()) rb.add(this.rigBoneProfile.rightUpperArmBone);
+                        rigCaptureBonesCache = rb.isEmpty() ? java.util.List.of() : java.util.List.copyOf(rb);
+                    }
+                    if (!rigCaptureBonesCache.isEmpty()) {
+                        this.polyMeshModel.getSocketPoseProvider().registerCaptureBones("native_rig", rigCaptureBonesCache);
+                    } else {
+                        this.polyMeshModel.getSocketPoseProvider().unregisterConsumer("native_rig");
+                    }
+                } else {
+                    this.polyMeshModel.getSocketPoseProvider().unregisterConsumer("native_rig");
+                }
+            }
             if (hasFxParticles()) {
                 activeFxEmitters();
             }
@@ -277,6 +313,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 ? this.skinBoneOffsets.get(activeSkin) : null;
         if (AR_TEST_ENABLED && !isGuiLike && !tmlGunSurface
                 && !this.polyMeshModel.tml$hasActiveLayerThisFrame()
+                && !(isFirstPersonFx && this.rigBoneProfile.enabled)
                 && !(isFirstPersonFx && com.example.taczmeshloader.render.GunFxDepthPolicy.enabled(this))
                 && alpha >= 1.0F
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
@@ -359,82 +396,114 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 }
             }
             poseStack.pushPose();
-            // TaCZ: Scope Overhaul 導入時：TacZ が描画の最後に行うステンシルのクリアを止めてもらい、
-            // スコープが書き込んだステンシルをそのまま残す（BedrockGunModelStencilMixin）。
-            // こうすると、下でスコープをもう一度描き直す必要がなくなる。
-            // （描き直すと TSO のレンズ処理・ガラス効果が 1 フレームに 2 回走り、
-            //   レンズの映像がずれて重なったり、照準が揺れ続けたりする）
-            final boolean requestKeepStencil = com.example.taczmeshloader.compat.tso.TsoCompat.isLoaded();
-            if (requestKeepStencil) {
-                com.example.taczmeshloader.compat.tso.TsoCompat.beginKeepGunStencil();
-            }
-            final boolean stencilKept;
+            final boolean pushedVmProj = isFirstPersonFx && this.rigBoneProfile.enabled
+                    && com.example.taczmeshloader.engine.rig.ViewModelCameraController.pushViewModelProjection(
+                            this.rigBoneProfile, getFirstPersonFov());
             try {
-                super.render(poseStack, stack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
-            } finally {
-                // Mixin が実際にクリアを止めたかどうか（止められなかった場合は従来通りの処理に戻す）
-                stencilKept = requestKeepStencil
-                        && com.example.taczmeshloader.compat.tso.TsoCompat.endKeepGunStencil();
-            }
-
-            final ItemStack scopeItem = getCurrentAttachmentItem().get(com.tacz.guns.api.item.attachment.AttachmentType.SCOPE);
-            final com.tacz.guns.api.item.IAttachment iAttachment = com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scopeItem);
-            final boolean hasScope = scopePosPath != null && scopeItem != null && !scopeItem.isEmpty();
-
-            if (!isGuiLike) {
-                mc2.gameRenderer.lightTexture().turnOnLightLayer();
-            }
-            if (hasScope && iAttachment != null) {
-                // ステンシルが残っている場合は、スコープの描き直しは不要
-                if (scopePosPath != null && !stencilKept) {
-                    poseStack.pushPose();
-                    for (com.tacz.guns.client.model.bedrock.BedrockPart p : scopePosPath) {
-                        p.translateAndRotateAndScale(poseStack);
-                    }
-                    // 【TacZ 1.2.0 対応】旧 6 引数版 renderAttachment は削除されたため、
-                    // アタッチメント種別と描画先バッファを渡す新しい版を使う。
-                    // 【TacZ 1.2.0 新スコープレンズ対応】この描き直しはステンシルを作り直すためだけのもの。
-                    // TacZ 1.2.0 はスコープを描くたびにレンズを記録するため、そのままだとレンズ効果
-                    // （歪み・縁の暗さ・暗視・サーマル）が 2 回重ねがけされる。描き直しの間だけ
-                    // レンズの記録を止める（ScopeLensRendererMixin）。1 回目の記録はそのまま使われる。
-                    reRenderingScope = true;
-                    try {
-                        com.tacz.guns.client.model.functional.AttachmentRender.renderAttachment(
-                                scopeItem, getCurrentGunItem(), com.tacz.guns.api.item.attachment.AttachmentType.SCOPE,
-                                poseStack, transformType, safeLight, safeOverlay, bufferSource);
-                    } finally {
-                        reRenderingScope = false;
-                    }
-                    poseStack.popPose();
+                // TaCZ: Scope Overhaul 導入時：TacZ が描画の最後に行うステンシルのクリアを止めてもらい、
+                // スコープが書き込んだステンシルをそのまま残す（BedrockGunModelStencilMixin）。
+                // こうすると、下でスコープをもう一度描き直す必要がなくなる。
+                // （描き直すと TSO のレンズ処理・ガラス効果が 1 フレームに 2 回走り、
+                //   レンズの映像がずれて重なったり、照準が揺れ続けたりする）
+                final boolean requestKeepStencil = com.example.taczmeshloader.compat.tso.TsoCompat.isLoaded();
+                if (requestKeepStencil) {
+                    com.example.taczmeshloader.compat.tso.TsoCompat.beginKeepGunStencil();
                 }
-                java.util.Optional<com.tacz.guns.client.resource.index.ClientAttachmentIndex> attachmentIndex =
-                        com.tacz.guns.api.TimelessAPI.getClientAttachmentIndex(iAttachment.getAttachmentId(scopeItem));
-                final boolean[] stencilUsed = {false};
-                attachmentIndex.ifPresent(index -> {
-                    // 【TacZ 1.2.0 対応】TacZ 1.2.0 は「長筒スコープ（scope のみ）」用の
-                    // GL_EQUAL 0 の分岐を廃止し、scope なら常に GL_GREATER 127 を使うよう
-                    // 変更したため、銃本体のキューブと同じ条件にそろえる。
-                    if (index.isScope()) {
-                        com.tacz.guns.util.RenderHelper.enableItemEntityStencilTest();
-                        com.mojang.blaze3d.systems.RenderSystem.stencilFunc(org.lwjgl.opengl.GL11.GL_GREATER, 127, 0xFF);
-                        stencilUsed[0] = true;
-                    }
-                });
-                com.mojang.blaze3d.systems.RenderSystem.stencilOp(
-                        org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP);
-                renderPolyMeshWithStencil(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
-                if (stencilUsed[0]) {
-                    com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
+                final boolean rigControlsArms = this.rigBoneProfile.enabled
+                        && (this.rigBoneProfile.hasLeftArmBones() || this.rigBoneProfile.hasRightArmBones());
+                final boolean allowRigArms = isFirstPersonFx && rigControlsArms
+                        && !this.hideFirstPersonArms
+                        && super.getRenderHand()
+                        && com.tacz.guns.client.animation.screen.RefitTransform.getOpeningProgress() == 0.0f
+                        && !(mc2.screen instanceof com.tacz.guns.client.gui.GunRefitScreen);
+                final boolean stencilKept;
+                if (rigControlsArms) {
+                    this.suppressSuperRenderHand = true;
                 }
-                com.mojang.blaze3d.systems.RenderSystem.clearStencil(0);
-                com.mojang.blaze3d.systems.RenderSystem.clear(org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT, Minecraft.ON_OSX);
-            } else {
-                renderPolyMeshNormal(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
-                if (stencilKept) {
-                    // TacZ が本来行うはずだった後始末（Mixin で止めた分）をここで行う
-                    com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
+                try {
+                    super.render(poseStack, stack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
+                    com.example.taczmeshloader.render.FramebufferCompatLayer.syncIrisDepthFormatIfMainStencilChanged();
+                } finally {
+                    this.suppressSuperRenderHand = false;
+                    // Mixin が実際にクリアを止めたかどうか（止められなかった場合は従来通りの処理に戻す）
+                    stencilKept = requestKeepStencil
+                            && com.example.taczmeshloader.compat.tso.TsoCompat.endKeepGunStencil();
+                }
+
+                final ItemStack scopeItem = getCurrentAttachmentItem().get(com.tacz.guns.api.item.attachment.AttachmentType.SCOPE);
+                final com.tacz.guns.api.item.IAttachment iAttachment = com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scopeItem);
+                final boolean hasScope = scopePosPath != null && scopeItem != null && !scopeItem.isEmpty();
+
+                if (!isGuiLike) {
+                    mc2.gameRenderer.lightTexture().turnOnLightLayer();
+                }
+                if (hasScope && iAttachment != null) {
+                    // ステンシルが残っている場合は、スコープの描き直しは不要
+                    if (scopePosPath != null && !stencilKept) {
+                        poseStack.pushPose();
+                        for (com.tacz.guns.client.model.bedrock.BedrockPart p : scopePosPath) {
+                            p.translateAndRotateAndScale(poseStack);
+                        }
+                        // 【TacZ 1.2.0 対応】旧 6 引数版 renderAttachment は削除されたため、
+                        // アタッチメント種別と描画先バッファを渡す新しい版を使う。
+                        // 【TacZ 1.2.0 新スコープレンズ対応】この描き直しはステンシルを作り直すためだけのもの。
+                        // TacZ 1.2.0 はスコープを描くたびにレンズを記録するため、そのままだとレンズ効果
+                        // （歪み・縁の暗さ・暗視・サーマル）が 2 回重ねがけされる。描き直しの間だけ
+                        // レンズの記録を止める（ScopeLensRendererMixin）。1 回目の記録はそのまま使われる。
+                        reRenderingScope = true;
+                        try {
+                            com.tacz.guns.client.model.functional.AttachmentRender.renderAttachment(
+                                    scopeItem, getCurrentGunItem(), com.tacz.guns.api.item.attachment.AttachmentType.SCOPE,
+                                    poseStack, transformType, safeLight, safeOverlay, bufferSource);
+                        } finally {
+                            reRenderingScope = false;
+                        }
+                        poseStack.popPose();
+                    }
+                    java.util.Optional<com.tacz.guns.client.resource.index.ClientAttachmentIndex> attachmentIndex =
+                            com.tacz.guns.api.TimelessAPI.getClientAttachmentIndex(iAttachment.getAttachmentId(scopeItem));
+                    final boolean[] stencilUsed = {false};
+                    attachmentIndex.ifPresent(index -> {
+                        // 【TacZ 1.2.0 対応】TacZ 1.2.0 は「長筒スコープ（scope のみ）」用の
+                        // GL_EQUAL 0 の分岐を廃止し、scope なら常に GL_GREATER 127 を使うよう
+                        // 変更したため、銃本体のキューブと同じ条件にそろえる。
+                        if (index.isScope()) {
+                            com.tacz.guns.util.RenderHelper.enableItemEntityStencilTest();
+                            com.mojang.blaze3d.systems.RenderSystem.stencilFunc(org.lwjgl.opengl.GL11.GL_GREATER, 127, 0xFF);
+                            stencilUsed[0] = true;
+                        }
+                    });
+                    com.mojang.blaze3d.systems.RenderSystem.stencilOp(
+                            org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP, org.lwjgl.opengl.GL11.GL_KEEP);
+                    renderPolyMeshWithStencil(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
+                    if (stencilUsed[0]) {
+                        com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
+                    }
                     com.mojang.blaze3d.systems.RenderSystem.clearStencil(0);
                     com.mojang.blaze3d.systems.RenderSystem.clear(org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT, Minecraft.ON_OSX);
+                } else {
+                    renderPolyMeshNormal(poseStack, bufferSource, effectiveTexture, safeLight, safeOverlay, useVBO);
+                    if (stencilKept) {
+                        // TacZ が本来行うはずだった後始末（Mixin で止めた分）をここで行う
+                        com.tacz.guns.util.RenderHelper.disableItemEntityStencilTest();
+                        com.mojang.blaze3d.systems.RenderSystem.clearStencil(0);
+                        com.mojang.blaze3d.systems.RenderSystem.clear(org.lwjgl.opengl.GL11.GL_STENCIL_BUFFER_BIT, Minecraft.ON_OSX);
+                    }
+                }
+                if (tmlGunSurface) {
+                    com.example.taczmeshloader.render.GunSurfacePass.draw(this.polyMeshModel, poseStack, effectiveTexture, safeLight, stack);
+                }
+                if (allowRigArms && polyMeshModel != null) {
+                    var spp = polyMeshModel.getSocketPoseProvider();
+                    org.joml.Matrix4f lHand = this.rigBoneProfile.hasLeftArmBones() ? spp.getCapturedPose(this.rigBoneProfile.leftHandBone) : null;
+                    org.joml.Matrix4f lFore = !this.rigBoneProfile.leftForeArmBone.isEmpty() ? spp.getCapturedPose(this.rigBoneProfile.leftForeArmBone) : null;
+                    org.joml.Matrix4f rHand = this.rigBoneProfile.hasRightArmBones() ? spp.getCapturedPose(this.rigBoneProfile.rightHandBone) : null;
+                    org.joml.Matrix4f rFore = !this.rigBoneProfile.rightForeArmBone.isEmpty() ? spp.getCapturedPose(this.rigBoneProfile.rightForeArmBone) : null;
+                    rigArmRenderer.renderArms(lHand, lFore, rHand, rFore, this.rigBoneProfile, safeLight, null, null);
+                }
+            } finally {
+                if (pushedVmProj) {
+                    com.example.taczmeshloader.engine.rig.ViewModelCameraController.popViewModelProjection();
                 }
             }
             if (!isGuiLike) {
@@ -450,7 +519,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                         this, this.polyMeshModel, stack, poseStack, bufferSource, transformType, safeLight, safeOverlay);
             }
             if (isFirstPersonFx && com.example.taczmeshloader.render.GunFxDepthPolicy.enabled(this)
-                    && validLocalOwner(mc2) && !activeFxEmitters().isEmpty()) {
+                    && validLocalOwner(mc2) && !activeFxEmitters().isEmpty()
+                    && !(shaderPipeLoaded && !oculusHandPass)) {
                 double itemFov = com.tacz.guns.client.event.CameraSetupEvent.ITEM_MODEL_FOV_DYNAMICS.get();
                 double worldFov = com.tacz.guns.client.event.CameraSetupEvent.WORLD_FOV_DYNAMICS.get();
                 float scale = itemFov > 0 && worldFov > 0
@@ -471,7 +541,6 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 offsetParts[i].offsetZ = savedOffsets[base + 2];
             }
             if (tmlGunSurface) {
-                com.example.taczmeshloader.render.GunSurfacePass.draw(this.polyMeshModel, poseStack, effectiveTexture, safeLight, stack);
                 com.example.taczmeshloader.render.GunSurfacePass.end(this.polyMeshModel);
             }
             this.polyMeshModel.tml$endFrame();
@@ -1025,7 +1094,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     public boolean hasMeshData() { return polyMeshModel != null && polyMeshModel.hasAnyMesh(); }
 
     public float getFirstPersonFov() {
+        if (this.rigBoneProfile.enabled && this.rigBoneProfile.viewModelFov > 0f) {
+            return this.rigBoneProfile.viewModelFov;
+        }
         return this.gunConfig != null ? this.gunConfig.firstPersonFov : 0f;
+    }
+
+    public com.example.taczmeshloader.engine.rig.RigBoneProfile getRigBoneProfile() {
+        return this.rigBoneProfile;
     }
 
     /** LODモデル用テクスチャを固定する。checkLod介入時に呼ぶ。 */
@@ -1297,6 +1373,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     private final org.joml.Matrix4f fxHeldToWorld = new org.joml.Matrix4f();
     private final org.joml.Matrix4f fxProjectionScratch = new org.joml.Matrix4f();
     private long fxHandProjectionFrame = -1L;
+    private boolean fxHandProjectionOculus = false;
     private long fxMatchedProjectionFrame = -1L;
     private boolean fxMatchedProjection = false;
 
@@ -1319,6 +1396,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         this.reloadEjectFired = false;
         if (cfg == null) {
             hideFirstPersonArms = false;
+            rigBoneProfile = com.example.taczmeshloader.engine.rig.RigBoneProfile.DISABLED;
+            rigCaptureBonesCache = null;
             reloadEjectAction = "";
             reloadEjectFrom = 0f;
             reloadEjectTo = 0f;
@@ -1332,11 +1411,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             fxBridgeSelected = List.of();
             fxDeferUntilHand = false;
             fxHandProjectionFrame = -1L;
+            fxHandProjectionOculus = false;
             fxMatchedProjectionFrame = -1L;
             fxMatchedProjection = false;
             return;
         }
         hideFirstPersonArms = cfg.hideFirstPersonArms;
+        rigBoneProfile = cfg.nativeRig != null
+                ? cfg.nativeRig
+                : com.example.taczmeshloader.engine.rig.RigBoneProfile.DISABLED;
+        rigCaptureBonesCache = null;
         reloadEjectAction = cfg.reloadEjectAction == null ? "" : cfg.reloadEjectAction;
         reloadEjectFrom = cfg.reloadEjectFrom;
         reloadEjectTo = cfg.reloadEjectTo;
@@ -1373,6 +1457,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     @Override
     public boolean getRenderHand() {
+        if (this.suppressSuperRenderHand) {
+            return false;
+        }
         return !this.hideFirstPersonArms && super.getRenderHand();
     }
 
@@ -1465,7 +1552,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     public double getShotFxChainRange() { return SHOT_FX_CHAIN_RANGE; }
     public double getShotFxChainJitter() { return SHOT_FX_CHAIN_JITTER; }
 
-    private void captureFxHandProjection(org.joml.Matrix4f preRenderProjection, org.joml.Matrix4f preRenderModelView) {
+    private void captureFxHandProjection(org.joml.Matrix4f preRenderProjection, org.joml.Matrix4f preRenderModelView, boolean oculusHandPass) {
         fxHandProjection.set(preRenderProjection);
         if (preRenderModelView != null && preRenderModelView.isFinite()) {
             fxHandView.set(preRenderModelView);
@@ -1473,6 +1560,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             fxHandView.identity();
         }
         fxHandProjectionFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
+        fxHandProjectionOculus = oculusHandPass;
         fxMatchedProjection = false;
         fxMatchedProjectionFrame = -1L;
     }

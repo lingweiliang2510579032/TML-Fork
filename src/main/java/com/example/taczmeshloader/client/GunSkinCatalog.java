@@ -313,6 +313,8 @@ public final class GunSkinCatalog {
         if (held == null || held.isEmpty()) return false;
         ResourceLocation main = geoOfStack(held);
         if (main != null && main.equals(modelGeo)) return true;
+        ResourceLocation baseGeo = baseGeoOfStack(held);
+        if (baseGeo != null && baseGeo.equals(modelGeo)) return true;
         IGun gun = IGun.getIGunOrNull(held);
         if (gun == null) return false;
         try {
@@ -359,9 +361,34 @@ public final class GunSkinCatalog {
         return null;
     }
 
+    @Nullable
+    public static ResourceLocation baseGeoOfStack(@Nullable ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        IGun gun = IGun.getIGunOrNull(stack);
+        if (gun == null) return null;
+        try {
+            var instance = AddonGunDisplayRouter.getBaseGunDisplay(stack).orElse(null);
+            if (instance instanceof GunDisplayIdAccess access) {
+                ResourceLocation geo = resolveGunDisplayGeo(access.taczmeshloader$displayId());
+                if (geo != null) return geo;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            ResourceLocation displayId = gun.getGunDisplayId(stack);
+            if (displayId != null && !"tacz:default".equals(displayId.toString())) {
+                return resolveGunDisplayGeo(displayId);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     public static Info forStack(@Nullable ItemStack stack) {
         if (stack == null || stack.isEmpty()) return EMPTY_INFO;
-        ResourceLocation geo = geoOfStack(stack);
+        IGun gun = IGun.getIGunOrNull(stack);
+        ResourceLocation geo = (gun != null) ? baseGeoOfStack(stack) : null;
+        if (geo == null) geo = geoOfStack(stack);
         if (geo == null) return EMPTY_INFO;
         return load(geo);
     }

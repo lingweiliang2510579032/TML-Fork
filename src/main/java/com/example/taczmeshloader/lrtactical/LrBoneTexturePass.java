@@ -22,7 +22,8 @@ public final class LrBoneTexturePass {
     private static String classifyMode(PolyMeshModel model, String boneName) {
         if (model.isGlowOpaque(boneName)) return "glow_opaque";
         if (model.isGlowBone(boneName)) return "glow";
-        if (boneName.toLowerCase(Locale.ROOT).contains("translucent")) return "glass";
+        String lower = boneName.toLowerCase(Locale.ROOT);
+        if (lower.contains("translucent") || lower.contains("lens_glass")) return "glass";
         return "opaque";
     }
 
@@ -93,8 +94,14 @@ public final class LrBoneTexturePass {
                     passLight = FULL_BRIGHT;
                 } else if ("glow".equals(actual)) {
                     float[] scroll = model.getGlowScroll(bone);
-                    float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
-                    type = MeshyRenderTypes.starflow(texture, scroll == null ? 0 : (t * scroll[0]) % 1, scroll == null ? 0 : (t * scroll[1]) % 1);
+                    float su = 0f, sv = 0f;
+                    if (scroll != null && (scroll[0] != 0f || scroll[1] != 0f)) {
+                        float t = (float) ((System.nanoTime() / 1e9) % 3600.0);
+                        su = (t * scroll[0]) % 1f;
+                        sv = (t * scroll[1]) % 1f;
+                    }
+                    MeshyRenderTypes.setStarflowOffset(su, sv, 1f, 1f);
+                    type = MeshyRenderTypes.starflow(texture);
                     float[] tint = model.getGlowTint(bone, skin);
                     if (tint != null) { r = tint[0]; g = tint[1]; b = tint[2]; }
                     a = model.getGlowAlpha(bone);

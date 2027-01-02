@@ -26,10 +26,13 @@ public final class SurfaceSceneSnapshot implements AutoCloseable {
             if(internal!=GL14.GL_DEPTH_COMPONENT16&&internal!=GL14.GL_DEPTH_COMPONENT24&&internal!=GL30.GL_DEPTH_COMPONENT32F&&internal!=GL30.GL_DEPTH24_STENCIL8&&internal!=GL30.GL_DEPTH32F_STENCIL8)return false;
             int sourceBuffer=GL11.glGetInteger(GL20.GL_DRAW_BUFFER0);if(sourceBuffer==GL11.GL_NONE)return false;
             ensure(viewport[2],viewport[3],internal);
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,draw);sourceReadBuffer=GL11.glGetInteger(GL11.GL_READ_BUFFER);GL11.glReadBuffer(sourceBuffer);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,fbo);GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,draw);sourceReadBuffer=GL11.glGetInteger(GL11.GL_READ_BUFFER);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL30.glBlitFramebuffer(viewport[0],viewport[1],viewport[0]+width,viewport[1]+height,0,0,width,height,GL11.GL_COLOR_BUFFER_BIT|GL11.GL_DEPTH_BUFFER_BIT,GL11.GL_NEAREST);
+            boolean colorOk = FramebufferCompatLayer.copyColorChecked(draw, sourceBuffer, fbo, GL30.GL_COLOR_ATTACHMENT0,
+                    viewport[0], viewport[1], viewport[0]+width, viewport[1]+height, width, height, "SurfaceSceneSnapshot");
+            boolean depthOk = FramebufferCompatLayer.blitDepthChecked(draw, fbo,
+                    viewport[0], viewport[1], viewport[0]+width, viewport[1]+height, 0, 0, width, height, "SurfaceSceneSnapshot");
+            if (!colorOk || !depthOk) return false;
             copies++;return true;
         }finally{
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,draw);

@@ -167,6 +167,19 @@ public final class OculusStateGuard {
         }
     }
 
+    /** True whenever Iris has a shaderpack pipeline loaded, even in sub-passes where shader override temporarily pauses. */
+    public static boolean isShaderPipelineLoaded() {
+        if (!IRIS_PRESENT) return false;
+        try {
+            Object pm = GET_PIPELINE_MANAGER.invoke();
+            if (pm == null) return false;
+            Object pipe = GET_PIPELINE_NULLABLE.invoke(pm);
+            return pipe != null && SHADER_RENDERING_PIPELINE_CLASS.isInstance(pipe);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** True when Iris/Oculus is extending BufferBuilder vertex formats (IrisVertexFormats.ENTITY). */
     public static boolean shouldUseExtendedVertexFormat() {
         if (!IRIS_PRESENT) return false;
@@ -259,6 +272,7 @@ public final class OculusStateGuard {
         lastPipelineVersion = ver;
         lastOverrideState = override;
         if (changed) {
+            BloomPostProcessor.onPipelineTransition();
             sanitizeAfterPipelineTransition(override);
         } else if (!override) {
             unlockLeakedLocksWhenShadersOff();

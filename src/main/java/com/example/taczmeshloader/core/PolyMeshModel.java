@@ -109,7 +109,8 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
         }
 
         public boolean matches(@Nullable net.minecraft.nbt.CompoundTag tag) {
-            String v = (tag != null && tag.contains(key)) ? tag.getString(key) : "";
+            String v = (tag != null && tag.contains(key))
+                    ? com.example.taczmeshloader.util.NbtMatchUtil.readMatchString(tag, key) : "";
             if (v == null || v.isEmpty()) {
                 return defaultWhenMissing || values.contains("");
             }
@@ -149,6 +150,9 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
     private boolean lastCutoutDirectVbo = false;
     private boolean socketCaptureEnabled = true;
+    private long lastCapturePathVersion = -1L;
+    private final Set<String> fxCapturePath = new HashSet<>();
+    private final Deque<String> capturePathScratch = new ArrayDeque<>();
 
     public boolean wasCutoutDirectVbo() { return lastCutoutDirectVbo; }
 
@@ -158,6 +162,61 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
     public void setFxCaptureBones(Collection<String> names) {
         socketPoseProvider.registerCaptureBones("fx_legacy", names);
+        syncCapturePathFromProvider();
+    }
+
+    private void syncCapturePathFromProvider() {
+        long ver = socketPoseProvider.getVersion();
+        if (ver == lastCapturePathVersion) return;
+        lastCapturePathVersion = ver;
+        fxCapturePath.clear();
+        if (socketPoseProvider.hasCaptureBones()) {
+            capturePathScratch.clear();
+            rebuildFxCapturePath(root, capturePathScratch);
+        }
+    }
+
+    private boolean isFxCaptureTarget(String bone) {
+        return !fxCapturePath.isEmpty() && fxCapturePath.contains(bone);
+    }
+
+    private boolean rebuildFxCapturePath(IPolyMeshBone bone, Deque<String> path) {
+        path.addLast(bone.getName());
+        boolean hit = socketPoseProvider.isCaptureBone(bone.getName());
+        for (IPolyMeshBone child : bone.getChildren()) {
+            if (rebuildFxCapturePath(child, path)) hit = true;
+        }
+        if (hit) fxCapturePath.addAll(path);
+        path.removeLast();
+        return hit;
+    }
+
+    private void captureBonePose(IPolyMeshBone bone, PoseStack ps) {
+        if (!socketCaptureEnabled) return;
+        if (socketPoseProvider.isCaptureBone(bone.getName())) {
+            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
+        }
+    }
+
+    private void captureOnlyRec(IPolyMeshBone bone, PoseStack ps) {
+        ps.pushPose();
+        try {
+            bone.applyTransform(ps);
+            captureBonePose(bone, ps);
+            for (IPolyMeshBone child : bone.getChildren()) {
+                if (isFxCaptureTarget(child.getName())) {
+                    captureOnlyRec(child, ps);
+                }
+            }
+        } finally {
+            ps.popPose();
+        }
+    }
+
+    private boolean handleInvisibleCaptureTarget(IPolyMeshBone bone, PoseStack ps) {
+        if (fxCapturePath.isEmpty() || !fxCapturePath.contains(bone.getName())) return false;
+        captureOnlyRec(bone, ps);
+        return true;
     }
 
     @Nullable
@@ -805,6 +864,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
                                  ResourceLocation tex, int light, int overlay, boolean useVBO) {
         if (socketPoseProvider.hasCaptureBones()) {
             socketPoseProvider.beginFrame();
+            syncCapturePathFromProvider();
         }
         lastCutoutDirectVbo = false;
         tml$setCutoutFrame(tex, light);
@@ -946,8 +1006,11 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
     }
 
     private void renderBonesVBO(IPolyMeshBone bone, PoseStack ps, int light, boolean translucentPass) {
-        if (!bone.isVisible()) return;
-        if (!meshAncestorBones.contains(bone.getName())) return;
+        if (!bone.isVisible()) {
+            handleInvisibleCaptureTarget(bone, ps);
+            return;
+        }
+        if (!meshAncestorBones.contains(bone.getName()) && !isFxCaptureTarget(bone.getName())) return;
         if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
         if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
         if (ocularRingBonesHidden && ocularRingBones.contains(bone.getName())) return;
@@ -955,9 +1018,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
         ps.pushPose();
         bone.applyTransform(ps);
-        if (socketCaptureEnabled && socketPoseProvider.isCaptureBone(bone.getName())) {
-            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
-        }
+        captureBonePose(bone, ps);
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
         boolean inspectFaded = inspectFadeAlpha < 0.999f && inspectFadeBones.contains(bone.getName());
@@ -996,8 +1057,11 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
     private void renderBonesConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
                                      int light, int overlay, float r, float g, float b, float a,
                                      boolean translucentPass) {
-        if (!bone.isVisible()) return;
-        if (!meshAncestorBones.contains(bone.getName())) return;
+        if (!bone.isVisible()) {
+            handleInvisibleCaptureTarget(bone, ps);
+            return;
+        }
+        if (!meshAncestorBones.contains(bone.getName()) && !isFxCaptureTarget(bone.getName())) return;
         if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
         if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
         if (ocularRingBonesHidden && ocularRingBones.contains(bone.getName())) return;
@@ -1005,9 +1069,7 @@ public class PolyMeshModel implements com.example.taczmeshloader.render.dissolve
 
         ps.pushPose();
         bone.applyTransform(ps);
-        if (socketCaptureEnabled && socketPoseProvider.isCaptureBone(bone.getName())) {
-            socketPoseProvider.captureBone(bone.getName(), ps.last().pose());
-        }
+        captureBonePose(bone, ps);
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
         boolean inspectFaded = inspectFadeAlpha < 0.999f && inspectFadeBones.contains(bone.getName());

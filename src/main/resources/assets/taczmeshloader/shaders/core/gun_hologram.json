@@ -1,0 +1,39 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "srcalpha",
+    "dstrgb": "1-srcalpha",
+    "srcalpha": "srcalpha",
+    "dstalpha": "1-srcalpha"
+  },
+  "vertex": "taczmeshloader:gun_hologram",
+  "fragment": "taczmeshloader:gun_hologram",
+  "attributes": [
+    "Position",
+    "Color",
+    "UV0",
+    "UV1",
+    "UV2",
+    "Normal"
+  ],
+  "samplers": [
+    {
+      "name": "Sampler0"
+    }
+  ],
+  "uniforms": [
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1] },
+    { "name": "UvScaleOffset", "type": "float", "count": 4, "values": [1,1,0,0] },
+    { "name": "DepthBias", "type": "float", "count": 1, "values": [0] },
+    { "name": "FxTime", "type": "float", "count": 1, "values": [0] },
+    { "name": "UvScroll", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "UvFlipbook", "type": "float", "count": 4, "values": [1,1,0,1] },
+    { "name": "PbrFlipbookWrap", "type": "float", "count": 4, "values": [0,1,0,0] },
+    { "name": "HoloTintAlpha", "type": "float", "count": 4, "values": [1,1,1,1] },
+    { "name": "HoloScanline", "type": "float", "count": 4, "values": [0,0,0,0] },
+    { "name": "HoloGlitch", "type": "float", "count": 4, "values": [0,1,0,0] },
+    { "name": "HoloExtra", "type": "float", "count": 4, "values": [0,1,0,0] },
+    { "name": "HoloParams2", "type": "float", "count": 4, "values": [0,0,0,0] }
+  ]
+}

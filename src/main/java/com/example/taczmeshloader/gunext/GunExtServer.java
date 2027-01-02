@@ -75,6 +75,7 @@ public final class GunExtServer {
 
     private static final String NBT_MODE_AMMO = "TmlModeAmmo";
     private static final String NBT_RECHARGE_TICK = "TmlRechargeTick";
+    private static final String NBT_KILL_EVO_LAST_TICK = "TmlKillEvoLastTick";
     private static final TagKey<EntityType<?>> BOSS_TAG = Tags.EntityTypes.BOSSES;
 
     private static final class SpinState {
@@ -172,14 +173,23 @@ public final class GunExtServer {
     // -------------------------------------------------------------------------
 
     public static void handleModeSwitch(ServerPlayer player) {
+        applyWeaponModeSwitch(player, false);
+    }
+
+    public static void handlePvePvpSwitch(ServerPlayer player) {
+        applyWeaponModeSwitch(player, true);
+    }
+
+    private static void applyWeaponModeSwitch(ServerPlayer player, boolean pvePvpAxis) {
         if (player == null || !player.isAlive() || player.isSpectator()) return;
         ItemStack stack = player.getMainHandItem();
         if (stack.isEmpty() || !(stack.getItem() instanceof IGun gun)) return;
 
         ResourceLocation currentId = gun.getGunId(stack);
         GunExtConfig cfg = GunExtConfig.of(stack);
-        if (cfg == null || cfg.modeSwitch == null || cfg.modeSwitch.nextId == null) return;
-        GunExtConfig.ModeSwitchSpec spec = cfg.modeSwitch;
+        if (cfg == null) return;
+        GunExtConfig.ModeSwitchSpec spec = pvePvpAxis ? cfg.pvePvpSwitch : cfg.modeSwitch;
+        if (spec == null || spec.nextId == null) return;
         if (spec.nextId.equals(currentId)) return;
 
         CommonGunIndex targetIdx = TimelessAPI.getCommonGunIndex(spec.nextId).orElse(null);
@@ -197,25 +207,30 @@ public final class GunExtServer {
         SPIN_STATES.remove(player.getUUID());
         MISSILE_MODE_PLAYERS.remove(player.getUUID());
 
+        GunData targetData = targetIdx.getGunData();
+        GunExtConfig targetExt = GunExtConfig.of(targetData);
+
         int savedCurAmmo = spec.saveModeAmmo ? Math.max(0, gun.getCurrentAmmoCount(stack) + (gun.hasBulletInBarrel(stack) ? 1 : 0)) : 0;
         if (spec.saveModeAmmo) {
+            String curPoolKey = !spec.ammoPoolKey.isEmpty() ? spec.ammoPoolKey : currentId.toString();
             com.example.taczmeshloader.util.TmlItemData.updateTag(stack, root -> {
                 CompoundTag ammoMap = root.contains(NBT_MODE_AMMO) ? root.getCompound(NBT_MODE_AMMO) : new CompoundTag();
-                ammoMap.putInt(currentId.toString(), savedCurAmmo);
+                ammoMap.putInt(curPoolKey, savedCurAmmo);
                 root.put(NBT_MODE_AMMO, ammoMap);
             });
         }
 
-        GunData targetData = targetIdx.getGunData();
         gun.setGunId(stack, spec.nextId);
         gun.setBulletInBarrel(stack, false);
 
         if (spec.saveModeAmmo) {
             CompoundTag curRoot = com.example.taczmeshloader.util.TmlItemData.getTag(stack);
             CompoundTag ammoMap = curRoot != null ? curRoot.getCompound(NBT_MODE_AMMO) : new CompoundTag();
-            String targetKey = spec.nextId.toString();
+            GunExtConfig.ModeSwitchSpec targetSpec = targetExt != null
+                    ? (pvePvpAxis ? targetExt.pvePvpSwitch : targetExt.modeSwitch) : null;
+            String targetKey = (targetSpec != null && !targetSpec.ammoPoolKey.isEmpty())
+                    ? targetSpec.ammoPoolKey : spec.nextId.toString();
             int targetMax = Math.max(0, com.tacz.guns.util.AttachmentDataUtils.getAmmoCountWithAttachment(stack, targetData));
-            GunExtConfig targetExt = GunExtConfig.of(targetData);
             if (targetExt != null && targetExt.autoRecharge != null) {
                 targetMax = Math.max(targetExt.autoRecharge.maxCharges, targetMax);
             }
@@ -223,6 +238,9 @@ public final class GunExtServer {
             gun.setCurrentAmmoCount(stack, restored);
         }
         com.example.taczmeshloader.util.TmlItemData.updateTag(stack, root -> root.remove(NBT_RECHARGE_TICK));
+        if (cfg.killEvolution != null && !cfg.killEvolution.syncModeSwitch) {
+            resetKillEvolutionOnStack(stack, cfg.killEvolution);
+        }
 
         List<FireMode> fireModes = targetData.getFireModeSet();
         if (fireModes != null && !fireModes.isEmpty()) {
@@ -303,6 +321,7 @@ public final class GunExtServer {
                 }
             }
             case MISSILE_MODE_STOP -> MISSILE_MODE_PLAYERS.remove(player.getUUID());
+            case PVE_PVP_SWITCH -> handlePvePvpSwitch(player);
         }
     }
 
@@ -1042,11 +1061,15 @@ public final class GunExtServer {
         if ((Object) bullet instanceof ChargeBulletAccessor acc) {
             if (data.gravityScale == 0.0f) {
                 acc.tml$setGravity(0.0f);
-            } else if (cfg.projectile.mode == GunExtBulletData.Mode.BOUNCE_GRENADE) {
+            } else if (cfg.projectile.mode == GunExtBulletData.Mode.BOUNCE_GRENADE
+                    || cfg.projectile.mode == GunExtBulletData.Mode.RICOCHET) {
                 acc.tml$setGravity(0.042f * data.gravityScale);
-                if (!data.explodeOnImpact) {
+                if (!data.explodeOnImpact && cfg.projectile.mode == GunExtBulletData.Mode.BOUNCE_GRENADE) {
                     acc.tml$setPierce(Math.max(16, data.bouncesLeft + 8));
                 }
+            }
+            if (cfg.projectile.mode == GunExtBulletData.Mode.RICOCHET) {
+                acc.tml$setPierce(Math.max(acc.tml$getPierce(), 32));
             }
             acc.tml$setExplosion(false);
             acc.tml$setIsTracerAmmo(false);
@@ -1111,6 +1134,11 @@ public final class GunExtServer {
 
         // 4. Homing missile pools recharge & HUD sync
         tickMissilePools(player, nowTick);
+
+        // 5. Optional kill-evolution idle decay (sampled once per second per player)
+        if ((nowTick % 20L) == 0L && player.isAlive()) {
+            tickKillEvolutionDecay(player, nowTick);
+        }
     }
 
     @SubscribeEvent
@@ -1274,6 +1302,87 @@ public final class GunExtServer {
         }
     }
 
+    private static void resetKillEvolutionOnStack(ItemStack stack, GunExtConfig.KillEvolutionSpec spec) {
+        if (stack == null || stack.isEmpty()) return;
+        CompoundTag tag = com.example.taczmeshloader.util.TmlItemData.getTag(stack);
+        if (tag == null || (!tag.contains(spec.nbtKey) && !tag.contains(spec.stageNbtKey) && !tag.contains(NBT_KILL_EVO_LAST_TICK))) {
+            return;
+        }
+        com.example.taczmeshloader.util.TmlItemData.updateTag(stack, root -> {
+            root.remove(spec.nbtKey);
+            root.remove(spec.stageNbtKey);
+            root.remove(NBT_KILL_EVO_LAST_TICK);
+        });
+    }
+
+    private static void tickKillEvolutionDecay(ServerPlayer player, long nowTick) {
+        boolean anyChanged = false;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack st = player.getInventory().getItem(i);
+            if (st.isEmpty() || !(st.getItem() instanceof IGun)) continue;
+            GunExtConfig cfg = GunExtConfig.of(st);
+            if (cfg == null || cfg.killEvolution == null || cfg.killEvolution.decayTicks <= 0) continue;
+            GunExtConfig.KillEvolutionSpec spec = cfg.killEvolution;
+            CompoundTag tag = com.example.taczmeshloader.util.TmlItemData.getTag(st);
+            if (tag == null || !tag.contains(spec.nbtKey)) continue;
+            long last = tag.getLong(NBT_KILL_EVO_LAST_TICK);
+            if (nowTick > last && (nowTick - last) >= spec.decayTicks) {
+                resetKillEvolutionOnStack(st, spec);
+                anyChanged = true;
+            }
+        }
+        if (anyChanged) {
+            player.getInventory().setChanged();
+            player.inventoryMenu.broadcastChanges();
+        }
+    }
+
+    private static void recordKillEvolution(ServerPlayer killer, LivingEntity victim) {
+        if (killer == victim || !killer.isAlive()) return;
+        ItemStack stack = killer.getMainHandItem();
+        if (stack.isEmpty() || !(stack.getItem() instanceof IGun)) return;
+        GunExtConfig cfg = GunExtConfig.of(stack);
+        if (cfg == null || cfg.killEvolution == null) return;
+        GunExtConfig.KillEvolutionSpec spec = cfg.killEvolution;
+        if (spec.playersOnly && !(victim instanceof Player)) return;
+
+        int weight = victim.getType().is(BOSS_TAG) ? spec.bossKillWeight : 1;
+        CompoundTag existing = com.example.taczmeshloader.util.TmlItemData.getTag(stack);
+        int prevKills = (existing != null && existing.contains(spec.nbtKey)) ? Math.max(0, existing.getInt(spec.nbtKey)) : 0;
+        int prevStage = spec.resolveStage(prevKills);
+        int newKills = Math.min(1_000_000, prevKills + weight);
+        int newStage = spec.resolveStage(newKills);
+        long nowTick = killer.serverLevel().getGameTime();
+
+        com.example.taczmeshloader.util.TmlItemData.updateTag(stack, tag -> {
+            tag.putInt(spec.nbtKey, newKills);
+            tag.putInt(spec.stageNbtKey, newStage);
+            if (spec.decayTicks > 0) {
+                tag.putLong(NBT_KILL_EVO_LAST_TICK, nowTick);
+            }
+        });
+        killer.getInventory().setChanged();
+        killer.inventoryMenu.broadcastChanges();
+
+        if (newStage > prevStage) {
+            if (spec.stageSounds.length > 0) {
+                int sIdx = spec.stageSounds.length == 1 ? 0 : Math.min(newStage, spec.stageSounds.length - 1);
+                ResourceLocation snd = spec.stageSounds[sIdx];
+                if (snd != null) {
+                    GunExtNetwork.sendNearby(killer.serverLevel(), killer.getX(), killer.getEyeY(), killer.getZ(), 24.0,
+                            GunExtNetwork.SyncS2CPacket.clientSound(killer.getX(), killer.getEyeY(), killer.getZ(), snd, 1.0f, 1.0f));
+                }
+            }
+            if (spec.stageHintKeys.length > 0) {
+                int hIdx = spec.stageHintKeys.length == 1 ? 0 : Math.min(newStage, spec.stageHintKeys.length - 1);
+                String key = spec.stageHintKeys[hIdx];
+                if (key != null && !key.isEmpty()) {
+                    killer.displayClientMessage(Component.translatable(key, newStage, newKills), true);
+                }
+            }
+        }
+    }
+
     @SubscribeEvent
     public static void onPlayerDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
@@ -1281,6 +1390,24 @@ public final class GunExtServer {
             GRAB_THROW_LOCKOUT_UNTIL.remove(player.getUUID());
             SPIN_STATES.remove(player.getUUID());
             MISSILE_MODE_PLAYERS.remove(player.getUUID());
+            boolean anyReset = false;
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack st = player.getInventory().getItem(i);
+                if (st.isEmpty() || !(st.getItem() instanceof IGun)) continue;
+                GunExtConfig cfg = GunExtConfig.of(st);
+                if (cfg != null && cfg.killEvolution != null && cfg.killEvolution.resetOnDeath) {
+                    resetKillEvolutionOnStack(st, cfg.killEvolution);
+                    anyReset = true;
+                }
+            }
+            if (anyReset) {
+                player.getInventory().setChanged();
+                player.inventoryMenu.broadcastChanges();
+            }
+        }
+        Entity attacker = event.getSource() != null ? event.getSource().getEntity() : null;
+        if (attacker instanceof ServerPlayer killer && event.getEntity() != null) {
+            recordKillEvolution(killer, event.getEntity());
         }
     }
 
