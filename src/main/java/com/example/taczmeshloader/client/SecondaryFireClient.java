@@ -35,10 +35,14 @@ public final class SecondaryFireClient {
             finally { if(previous==null) ASYNC.remove(); else ASYNC.set(previous); }
         };
     }
-    public static void send(SimpleChannel originalChannel,Object originalMessage,LocalPlayerDataHolder data) {
+    public static boolean dispatchIfSecondary(LocalPlayerDataHolder data) {
         Trigger trigger=ASYNC.get();
-        if(trigger==null) { originalChannel.sendToServer(originalMessage); return; }
+        if(trigger==null) return false;
         GunSkinNetwork.CHANNEL.sendToServer(new SecondaryFireMessage(trigger.slot,trigger.gunId,
             data.clientShootTimestamp-data.clientBaseTimestamp));
+        return true;
+    }
+    public static void send(SimpleChannel originalChannel,Object originalMessage,LocalPlayerDataHolder data) {
+        if(!dispatchIfSecondary(data)) { originalChannel.sendToServer(originalMessage); }
     }
 }

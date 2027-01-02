@@ -47,12 +47,13 @@ public final class TmlConfigScreen extends Screen {
     private static final int REL_CLIENT_TOP = 184;
     private static final int REL_STARFLOW_ROW = 197;
     private static final int REL_AIM_CYCLE_ROW = 217;
-    private static final int REL_KNIFE_MARK_ROW = 237;
-    private static final int REL_KNIFE_MARK_PRESETS = 257;
-    private static final int REL_TEX_QUALITY_ROW = 278;
-    private static final int REL_CLIENT_BOTTOM = 300;
+    private static final int REL_SNIPER_SCOPE_STYLE_ROW = 237;
+    private static final int REL_KNIFE_MARK_ROW = 257;
+    private static final int REL_KNIFE_MARK_PRESETS = 277;
+    private static final int REL_TEX_QUALITY_ROW = 298;
+    private static final int REL_CLIENT_BOTTOM = 320;
 
-    private static final int CONTENT_HEIGHT = 305;
+    private static final int CONTENT_HEIGHT = 325;
 
     private static final int[] KILL_PRESETS = {0, 1, 2, 3, 5, 10};
     private static final int[] COOLDOWN_PRESETS = {-1, 0, 20, 60};
@@ -71,6 +72,7 @@ public final class TmlConfigScreen extends Screen {
     private boolean burnIgniteDraft;
     private boolean starflowDraft;
     private boolean aimCycleDraft;
+    private boolean classicSniperScopeDraft;
     private int knifeMarkDurationDraft;
     private boolean textureQualityDraft;
 
@@ -82,6 +84,7 @@ public final class TmlConfigScreen extends Screen {
     private CycleButton<Boolean> burnIgniteButton;
     private CycleButton<Boolean> starflowButton;
     private CycleButton<Boolean> aimCycleButton;
+    private CycleButton<Boolean> classicSniperScopeButton;
     private CycleButton<Boolean> textureQualityButton;
 
     private final List<PresetSlot> killPresetButtons = new ArrayList<>();
@@ -112,6 +115,7 @@ public final class TmlConfigScreen extends Screen {
         this.burnIgniteDraft = TmlCommonConfig.burnIgniteBlocks();
         this.starflowDraft = TmlClientConfig.starflowEnabled();
         this.aimCycleDraft = TmlClientConfig.aimCycleZoomEnabled();
+        this.classicSniperScopeDraft = TmlClientConfig.classicSniperScopeEnabled();
         this.knifeMarkDurationDraft = TmlClientConfig.knifeMarkDurationSeconds();
         this.textureQualityDraft = TmlClientConfig.textureQualityScalingEnabled();
     }
@@ -250,6 +254,18 @@ public final class TmlConfigScreen extends Screen {
                 .create(rightEdge - 102, 0, 102, 18,
                         Component.translatable("taczmeshloader.config.client.aim_cycle"),
                         (btn, val) -> aimCycleDraft = val), REL_AIM_CYCLE_ROW);
+
+        classicSniperScopeButton = addScrollWidget(CycleButton.<Boolean>builder(val -> Component.translatable(
+                        Boolean.TRUE.equals(val)
+                                ? "taczmeshloader.config.client.sniper_scope_style.classic"
+                                : "taczmeshloader.config.client.sniper_scope_style.tacz"))
+                .withValues(Boolean.FALSE, Boolean.TRUE)
+                .withInitialValue(classicSniperScopeDraft)
+                .displayOnlyValue()
+                .withTooltip(v -> Tooltip.create(Component.translatable("taczmeshloader.config.client.sniper_scope_style.tip")))
+                .create(rightEdge - 102, 0, 102, 18,
+                        Component.translatable("taczmeshloader.config.client.sniper_scope_style"),
+                        (btn, val) -> classicSniperScopeDraft = val), REL_SNIPER_SCOPE_STYLE_ROW);
 
         addScrollWidget(Button.builder(Component.literal("-"), b -> setKnifeMarkDurationValue(knifeMarkDurationDraft - 5))
                 .bounds(minusX, 0, 20, 18)
@@ -524,6 +540,8 @@ public final class TmlConfigScreen extends Screen {
         if (starflowButton != null) starflowButton.setValue(starflowDraft);
         aimCycleDraft = TmlClientConfig.DEFAULT_AIM_CYCLE;
         if (aimCycleButton != null) aimCycleButton.setValue(aimCycleDraft);
+        classicSniperScopeDraft = TmlClientConfig.DEFAULT_CLASSIC_SNIPER_SCOPE;
+        if (classicSniperScopeButton != null) classicSniperScopeButton.setValue(classicSniperScopeDraft);
         setKnifeMarkDurationValue(TmlClientConfig.DEFAULT_KNIFE_MARK_DURATION_SECONDS);
         textureQualityDraft = TmlClientConfig.DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED;
         if (textureQualityButton != null) textureQualityButton.setValue(textureQualityDraft);
@@ -544,6 +562,7 @@ public final class TmlConfigScreen extends Screen {
 
         TmlClientConfig.setStarflowEnabled(starflowDraft);
         TmlClientConfig.setAimCycleZoomEnabled(aimCycleDraft);
+        TmlClientConfig.setClassicSniperScopeEnabled(classicSniperScopeDraft);
         TmlClientConfig.setKnifeMarkDurationSeconds(knifeMarkDurationDraft);
         TmlClientConfig.setTextureQualityScalingEnabled(textureQualityDraft);
         TmlClientConfig.save();
@@ -621,6 +640,8 @@ public final class TmlConfigScreen extends Screen {
                 panelLeft + 8, yOff + REL_STARFLOW_ROW + 5, 0xEAEFF7);
         graphics.drawString(this.font, Component.translatable("taczmeshloader.config.client.aim_cycle"),
                 panelLeft + 8, yOff + REL_AIM_CYCLE_ROW + 5, 0xEAEFF7);
+        graphics.drawString(this.font, Component.translatable("taczmeshloader.config.client.sniper_scope_style"),
+                panelLeft + 8, yOff + REL_SNIPER_SCOPE_STYLE_ROW + 5, 0xEAEFF7);
         graphics.drawString(this.font, Component.translatable("taczmeshloader.config.client.knife_mark_duration"),
                 panelLeft + 8, yOff + REL_KNIFE_MARK_ROW + 5, 0xEAEFF7);
         graphics.drawString(this.font, Component.translatable("taczmeshloader.config.client.texture_quality"),

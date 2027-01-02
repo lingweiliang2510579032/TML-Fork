@@ -63,15 +63,17 @@ public class BedrockGunModelCharmMixin {
             int[] depth = TML$CHARM_RENDER_DEPTH.get();
             if (--depth[0] <= 0) {
                 depth[0] = 0;
-                CharmRenderer.renderForBedrock(
-                        (BedrockGunModel) (Object) this,
-                        gunItem,
-                        poseStack,
-                        null,
-                        transformType,
-                        light,
-                        overlay
-                );
+                if (!com.example.taczmeshloader.tacz.ClassicSniperScopeManager.shouldHideGunInClassicAds(gunItem, transformType)) {
+                    CharmRenderer.renderForBedrock(
+                            (BedrockGunModel) (Object) this,
+                            gunItem,
+                            poseStack,
+                            null,
+                            transformType,
+                            light,
+                            overlay
+                    );
+                }
             }
         }
     }
@@ -123,15 +125,17 @@ public class BedrockGunModelCharmMixin {
             int[] depth = TML$CHARM_RENDER_DEPTH.get();
             if (--depth[0] <= 0) {
                 depth[0] = 0;
-                CharmRenderer.renderForBedrock(
-                        (BedrockGunModel) (Object) this,
-                        gunItem,
-                        poseStack,
-                        buffers,
-                        transformType,
-                        light,
-                        overlay
-                );
+                if (!com.example.taczmeshloader.tacz.ClassicSniperScopeManager.shouldHideGunInClassicAds(gunItem, transformType)) {
+                    CharmRenderer.renderForBedrock(
+                            (BedrockGunModel) (Object) this,
+                            gunItem,
+                            poseStack,
+                            buffers,
+                            transformType,
+                            light,
+                            overlay
+                    );
+                }
             }
         }
     }

@@ -85,6 +85,7 @@ public class TacZMeshLoaderMod {
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtClient.class);
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.gunext.client.GunExtWorldVfxRenderer.class);
             MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.client.FirstPersonFovClient.class);
+            MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.client.audio.FirstPersonWeaponAudioTracker.class);
             if (net.minecraftforge.fml.ModList.get().isLoaded("lrtactical")) {
                 MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeModeSwitchClient.class);
                 MinecraftForge.EVENT_BUS.register(com.example.taczmeshloader.lrtactical.LrMeleeSkillClient.class);

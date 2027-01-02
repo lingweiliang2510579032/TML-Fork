@@ -92,6 +92,22 @@ public final class GunExtClient {
         }
     }
 
+    public static final class WeakpointComboSnapshot {
+        public final int combo;
+        public final int maxCombo;
+        public final long expireAtMs;
+        public final long totalDurationMs;
+        public final long lastHitMs;
+
+        public WeakpointComboSnapshot(int combo, int maxCombo, long expireAtMs, long totalDurationMs, long lastHitMs) {
+            this.combo = combo;
+            this.maxCombo = maxCombo;
+            this.expireAtMs = expireAtMs;
+            this.totalDurationMs = totalDurationMs;
+            this.lastHitMs = lastHitMs;
+        }
+    }
+
     public static final class TrackedMissileTarget {
         public final int entityId;
         public final float progress;
@@ -163,6 +179,9 @@ public final class GunExtClient {
 
     // Tracked special projectiles for glowing 3D rendering
     private static final Set<Integer> SPECIAL_BULLET_IDS = ConcurrentHashMap.newKeySet();
+
+    // Weakpoint combo HUD state per weapon ID
+    private static final Map<ResourceLocation, WeakpointComboSnapshot> WEAKPOINT_COMBO_HUD = new ConcurrentHashMap<>();
 
     // Hold-to-throw state (press & hold LMB to cook/hold projectile, release LMB to throw)
     private static boolean throwHoldActive = false;
@@ -313,6 +332,18 @@ public final class GunExtClient {
         SPECIAL_BULLET_IDS.add(entityId);
     }
 
+    @Nullable
+    public static WeakpointComboSnapshot getWeakpointComboHud(@Nullable ResourceLocation gunId) {
+        if (gunId == null) return null;
+        WeakpointComboSnapshot snap = WEAKPOINT_COMBO_HUD.get(gunId);
+        if (snap == null) return null;
+        if (snap.combo <= 0 || System.currentTimeMillis() >= snap.expireAtMs) {
+            WEAKPOINT_COMBO_HUD.remove(gunId, snap);
+            return null;
+        }
+        return snap;
+    }
+
     // -------------------------------------------------------------------------
     // Server Confirm & Sync Handlers
     // -------------------------------------------------------------------------
@@ -405,6 +436,24 @@ public final class GunExtClient {
                     playWorldOrLocalSound(mc, pkt.x, pkt.y, pkt.z, pkt.soundRl, pkt.fA, pkt.fB);
                 }
             }
+            case WEAKPOINT_COMBO -> {
+                if (pkt.rl != null) {
+                    if (pkt.intA <= 0 || pkt.intC <= 0) {
+                        WEAKPOINT_COMBO_HUD.remove(pkt.rl);
+                    } else {
+                        long now = System.currentTimeMillis();
+                        WeakpointComboSnapshot prev = WEAKPOINT_COMBO_HUD.get(pkt.rl);
+                        long hitMs = pkt.flag ? now : (prev != null ? prev.lastHitMs : 0L);
+                        WEAKPOINT_COMBO_HUD.put(pkt.rl, new WeakpointComboSnapshot(
+                                pkt.intA,
+                                Math.max(1, pkt.intB),
+                                now + pkt.intC * 50L,
+                                Math.max(50L, pkt.intD * 50L),
+                                hitMs
+                        ));
+                    }
+                }
+            }
             case BULLET_STATE -> {
                 if (mc.level != null) {
                     Entity ent = mc.level.getEntity(pkt.intA);
@@ -426,21 +475,47 @@ public final class GunExtClient {
                             } else if (distSq > 1e-4) {
                                 ent.setPos(ent.getX() + dx * 0.55, ent.getY() + dy * 0.55, ent.getZ() + dz * 0.55);
                             }
+                        } else if (bd != null && bd.mode == GunExtBulletData.Mode.RICOCHET) {
+                            bd.resting = pkt.flag;
+                            bd.targetEntityId = pkt.intB;
+                            if ((pkt.intC & 2) != 0) {
+                                bd.bounced = true;
+                            }
+                            if (pkt.intD > 0) {
+                                bd.bouncesLeft = pkt.intD - 1;
+                            }
+                            ent.setDeltaMovement(pkt.fA, pkt.fB, pkt.fC);
+                            double horiz = Math.sqrt((double) pkt.fA * pkt.fA + (double) pkt.fC * pkt.fC);
+                            float yaw = (float) Math.toDegrees(Mth.atan2(pkt.fA, pkt.fC));
+                            float pitch = (float) Math.toDegrees(Mth.atan2(pkt.fB, horiz));
+                            boolean smoothMidFlight = (pkt.intC & 1) != 0;
+                            if (smoothMidFlight) {
+                                double dx = pkt.x - ent.getX();
+                                double dy = pkt.y - ent.getY();
+                                double dz = pkt.z - ent.getZ();
+                                double distSq = dx * dx + dy * dy + dz * dz;
+                                if (distSq > 2.25) {
+                                    ent.setPos(pkt.x, pkt.y, pkt.z);
+                                    ent.setOldPosAndRot();
+                                } else if (distSq > 1e-4) {
+                                    ent.setPos(ent.getX() + dx * 0.55, ent.getY() + dy * 0.55, ent.getZ() + dz * 0.55);
+                                }
+                                ent.setYRot(yaw);
+                                ent.setXRot(pitch);
+                            } else {
+                                ent.setPos(pkt.x, pkt.y, pkt.z);
+                                ent.setOldPosAndRot();
+                                ent.setYRot(yaw);
+                                ent.setXRot(pitch);
+                                ent.yRotO = yaw;
+                                ent.xRotO = pitch;
+                            }
                         } else {
                             ent.setPos(pkt.x, pkt.y, pkt.z);
                             ent.setOldPosAndRot();
                             ent.setDeltaMovement(pkt.fA, pkt.fB, pkt.fC);
                             if (bd != null) {
                                 bd.resting = pkt.flag;
-                                if (bd.mode == GunExtBulletData.Mode.RICOCHET) {
-                                    double horiz = Math.sqrt((double) pkt.fA * pkt.fA + (double) pkt.fC * pkt.fC);
-                                    float yaw = (float) Math.toDegrees(Mth.atan2(pkt.fA, pkt.fC));
-                                    float pitch = (float) Math.toDegrees(Mth.atan2(pkt.fB, horiz));
-                                    ent.setYRot(yaw);
-                                    ent.setXRot(pitch);
-                                    ent.yRotO = yaw;
-                                    ent.xRotO = pitch;
-                                }
                             }
                             if (pkt.flag && (Object) ent instanceof ChargeBulletAccessor acc) {
                                 acc.tml$setGravity(0.0f);
@@ -496,7 +571,12 @@ public final class GunExtClient {
         if (cfg == null || cfg.boundedRecoil == null) return;
         GunExtConfig.BoundedRecoilSpec br = cfg.boundedRecoil;
 
-        float s = player.isCrouching() ? br.crouchScale : 1.0f;
+        float aimProg = 0f;
+        try {
+            aimProg = IClientPlayerGunOperator.fromLocalPlayer(player).getClientAimingProgress(1.0f);
+        } catch (Throwable ignored) {}
+        float poseScale = (aimProg >= 0.5f) ? br.adsScale : br.hipScale;
+        float s = poseScale * (player.isCrouching() ? br.crouchScale : 1.0f);
         recoilShotCount++;
         if (recoilShotCount == 1) {
             recoilYawDir = player.getRandom().nextBoolean() ? 1 : -1;
@@ -1199,6 +1279,7 @@ public final class GunExtClient {
         clientGrabRequested = false;
         ACTIVE_GRABS.clear();
         MISSILE_HUD.clear();
+        WEAKPOINT_COMBO_HUD.clear();
         SPECIAL_BULLET_IDS.clear();
     }
 

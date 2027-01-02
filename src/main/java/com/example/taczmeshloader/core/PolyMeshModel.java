@@ -838,6 +838,53 @@ public class PolyMeshModel {
         }
     }
 
+    public void renderTranslucentConsumer(PoseStack ps, VertexConsumer vc, int light, int overlay) {
+        if (!hasTranslucent) return;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int limitedLight = applyLightLimit(light);
+        int[] ids = poseCache.translucentBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id) || poseCache.hasTextureOverride(id)) continue;
+            if (dissolve ? isInspectHidden(poseCache.name(id)) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            leafPose.pose().set(poseCache.worldPose(id));
+            leafPose.normal().set(poseCache.worldNormal(id));
+            int actualLight = poseCache.isIlluminated(id) ? 15728880 : limitedLight;
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].compileConsumer(leafPose, vc, actualLight, overlay, 1f, 1f, 1f, 1f);
+            }
+        }
+    }
+
+    public void renderSubsetConsumer(PoseStack ps, VertexConsumer vc, java.util.Set<String> bones,
+                                     int light, int overlay, float r, float g, float b, float a) {
+        if (meshMap.isEmpty() || bones == null || bones.isEmpty()) return;
+        syncCapturePathFromProvider();
+        ensurePoseEvaluated(ps);
+        int[] ids = poseCache.meshBoneIds();
+        boolean dissolve = hasDissolveConfig();
+        PoseStack.Pose leafPose = leafScratchStack.last();
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!poseCache.isVisibleForMesh(id) || poseCache.isSkinHidden(id)) continue;
+            String name = poseCache.name(id);
+            if (!bones.contains(name)) continue;
+            if (dissolve ? isInspectHidden(name) : (inspectHideActive && poseCache.isInspectHide(id))) continue;
+            PolyMesh[] meshes = poseCache.meshes(id);
+            if (meshes == null) continue;
+            leafPose.pose().set(poseCache.worldPose(id));
+            leafPose.normal().set(poseCache.worldNormal(id));
+            for (int m = 0; m < meshes.length; m++) {
+                meshes[m].compileConsumer(leafPose, vc, light, overlay, r, g, b, a);
+            }
+        }
+    }
+
     /** Renders every visible poly_mesh bone into {@code vc} (ignores per-bone texture overrides; used by charms/emissive overlays). */
     public void renderAllPolyMeshesConsumer(PoseStack ps, VertexConsumer vc, int light, int overlay,
                                             float r, float g, float b, float a) {
@@ -1557,9 +1604,14 @@ public class PolyMeshModel {
     public void renderBonesSubset(PoseStack ps, MultiBufferSource buf, RenderType renderType,
                                   java.util.Set<String> bones, int light, int overlay,
                                   float r, float g, float b, float a) {
+        renderBonesSubsetConsumer(ps, buf.getBuffer(renderType), bones, light, overlay, r, g, b, a);
+    }
+
+    public void renderBonesSubsetConsumer(PoseStack ps, VertexConsumer vc,
+                                          java.util.Set<String> bones, int light, int overlay,
+                                          float r, float g, float b, float a) {
         syncCapturePathFromProvider();
         ensurePoseEvaluated(ps);
-        VertexConsumer vc = buf.getBuffer(renderType);
         int[] ids = poseCache.texOverrideBoneIds();
         boolean dissolveCfg = hasDissolveConfig();
         boolean activeDissolve = dissolveCfg && hasActiveDissolveThisFrame();
@@ -1689,9 +1741,15 @@ public class PolyMeshModel {
                                    int light, int overlay, float r, float g, float b, float a,
                                    float uvOffU, float uvOffV) {
         if (starflowBones.isEmpty()) return;
+        renderStarflowConsumer(ps, buf.getBuffer(renderType), overlay, r, g, b, a, uvOffU, uvOffV);
+    }
+
+    public void renderStarflowConsumer(PoseStack ps, VertexConsumer vc,
+                                       int overlay, float r, float g, float b, float a,
+                                       float uvOffU, float uvOffV) {
+        if (starflowBones.isEmpty()) return;
         syncCapturePathFromProvider();
         ensurePoseEvaluated(ps);
-        VertexConsumer vc = buf.getBuffer(renderType);
         int[] ids = poseCache.starflowBoneIds();
         boolean dissolve = hasDissolveConfig();
         PoseStack.Pose leafPose = leafScratchStack.last();

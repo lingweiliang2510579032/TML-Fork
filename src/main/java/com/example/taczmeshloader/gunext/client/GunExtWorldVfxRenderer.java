@@ -456,11 +456,12 @@ public final class GunExtWorldVfxRenderer {
                     && proj.getOwner() == mc.player
                     && mc.options.getCameraType().isFirstPerson());
             if (bd.mode == GunExtBulletData.Mode.RICOCHET) {
-                double minDist = fpOwn ? 2.15 : 0.45;
+                boolean fpOwnMuzzle = fpOwn && !bd.bounced;
+                double minDist = fpOwnMuzzle ? 2.15 : 0.45;
                 if (dist < minDist) continue;
-                double fadeSpan = fpOwn ? 1.35 : 0.55;
+                double fadeSpan = fpOwnMuzzle ? 1.35 : 0.55;
                 float nearFade = (float) Math.min(1.0, Math.max(0.0, (dist - minDist) / fadeSpan));
-                if (fpOwn && dist < 5.4) {
+                if (fpOwnMuzzle && dist < 5.4) {
                     Vec3 vLook = new Vec3(lookDir.x, lookDir.y, lookDir.z);
                     if (vLook.lengthSqr() > 1e-6) {
                         vLook = vLook.normalize();

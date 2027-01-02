@@ -631,27 +631,45 @@ public class LrPolyMeshModel extends CustomBedrockModel {
                 }
             }
 
-            if (activeMesh.hasTranslucentMeshes()) {
-                activeMesh.renderTranslucentOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
-                if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                    if (!net.minecraftforge.fml.ModList.get().isLoaded("oculus")
-                            && bufferSource == mc.renderBuffers().bufferSource()) {
-                        MeshyBatchFlushHandler.markTranslucentPending(texture);
-                    } else {
-                        com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(texture));
-                    }
-                    if (activeMesh.hasSmoothMeshes() && bufferSource instanceof MultiBufferSource.BufferSource bs) {
-                        com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bs, texture);
+            final boolean deferHandTranslucent = com.example.taczmeshloader.render.MeleeTranslucentHandPass
+                    .beginCaptureScope(isGuiLike, inShadow, ctx.firstPerson(), renderStack);
+            try {
+                if (activeMesh.hasTranslucentMeshes()) {
+                    boolean deferredBase = deferHandTranslucent
+                            && !activeMesh.hasActiveDissolveThisFrame()
+                            && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                    texture,
+                                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                                    !activeMesh.isTranslucentNoCull(),
+                                    0f, 0f, 1f, 1f,
+                                    vc -> activeMesh.renderTranslucentConsumer(poseStack, vc, light, overlay));
+                    if (!deferredBase) {
+                        activeMesh.renderTranslucentOnly(poseStack, bufferSource, texture, light, overlay, useVBO);
+                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                            if (!net.minecraftforge.fml.ModList.get().isLoaded("oculus")
+                                    && bufferSource == mc.renderBuffers().bufferSource()) {
+                                MeshyBatchFlushHandler.markTranslucentPending(texture);
+                            } else {
+                                com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(texture));
+                            }
+                            if (activeMesh.hasSmoothMeshes() && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+                                com.example.taczmeshloader.render.SmoothMeshRenderTypes.endBatch(bs, texture);
+                            }
+                        }
                     }
                 }
-            }
 
-            if (LR_BONE_TEXTURE_PASS != null) {
-                try {
-                    MultiBufferSource.BufferSource bs = bufferSource instanceof MultiBufferSource.BufferSource b
-                            ? b : mc.renderBuffers().bufferSource();
-                    LR_BONE_TEXTURE_PASS.invokeExact(activeMesh, poseStack, bs, renderStack, skinNbtKey, light, overlay, useVBO);
-                } catch (Throwable ignored) {
+                if (LR_BONE_TEXTURE_PASS != null) {
+                    try {
+                        MultiBufferSource.BufferSource bs = bufferSource instanceof MultiBufferSource.BufferSource b
+                                ? b : mc.renderBuffers().bufferSource();
+                        LR_BONE_TEXTURE_PASS.invokeExact(activeMesh, poseStack, bs, renderStack, skinNbtKey, light, overlay, useVBO);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } finally {
+                if (deferHandTranslucent) {
+                    com.example.taczmeshloader.render.MeleeTranslucentHandPass.endCaptureScope();
                 }
             }
 

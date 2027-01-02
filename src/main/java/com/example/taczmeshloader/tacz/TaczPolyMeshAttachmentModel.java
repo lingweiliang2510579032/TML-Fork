@@ -215,25 +215,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
         }
 
         static RenderType divisionTranslucent(ResourceLocation texture) {
-            boolean shaders = com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack();
-            Map<ResourceLocation, RenderType> cache = shaders ? SHADER_CACHE : VANILLA_CACHE;
-            return cache.computeIfAbsent(texture, tex -> create(
-                    shaders ? "tml_scope_division_shader" : "tml_scope_division_vanilla",
-                    DefaultVertexFormat.NEW_ENTITY,
-                    VertexFormat.Mode.QUADS,
-                    256, false, false,
-                    CompositeState.builder()
-                            // Vanilla rendertype_entity_no_outline has no alpha<0.1 discard; Oculus maps entity_translucent with AlphaTest.ALWAYS.
-                            .setShaderState(shaders ? RENDERTYPE_ENTITY_TRANSLUCENT_SHADER : RENDERTYPE_ENTITY_NO_OUTLINE_SHADER)
-                            .setTextureState(new RenderStateShard.TextureStateShard(tex, true, false))
-                            .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
-                            .setCullState(NO_CULL)
-                            .setLightmapState(LIGHTMAP)
-                            .setOverlayState(OVERLAY)
-                            .setDepthTestState(LEQUAL_DEPTH_TEST)
-                            .setWriteMaskState(COLOR_WRITE)
-                            .createCompositeState(false)
-            ));
+            return com.example.taczmeshloader.render.ReticleDepthRenderTypes.divisionRenderType(texture);
         }
     }
 
@@ -645,9 +627,9 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             }
 
         // ---- 4) division 分划只在镜内绘制（所有镜都走，不受 ads_body 影响）----
-        // 关深度测试：分划平面悬在镜前约 5.5 格，若不关深度会被更近的地形遮挡
-        // （原版 TaCZ renderDivisionOnly 同样 disableDepthTest）。
-        RenderSystem.disableDepthTest();
+        // 光影开启时使用 enableDepthTest + GL_ALWAYS + depthMask(true) 写入手部压缩深度，防止准星与远处水体融合；
+        // 原版无光影保持 disableDepthTest，退出时严格恢复 GL_LEQUAL。
+        com.example.taczmeshloader.render.ReticleDepthRenderTypes.applyShaderDivisionDepthState();
         try {
             RenderType reticleType = ReticleRenderTypes.divisionTranslucent(tex);
             for (int i = 0; i < ocularNodePaths.size() && i < divisionNodePaths.size(); i++) {
@@ -659,7 +641,7 @@ public class TaczPolyMeshAttachmentModel extends BedrockAttachmentModel {
             }
         } finally {
             restoreNearestTextureFilter(tex);
-            RenderSystem.enableDepthTest();
+            com.example.taczmeshloader.render.ReticleDepthRenderTypes.restorePostDivisionDepthState();
         }
 
         RenderSystem.stencilFunc(GL11.GL_ALWAYS, 0, 0xFF);

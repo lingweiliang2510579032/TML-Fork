@@ -643,8 +643,24 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         boolean gui = com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen();
         ItemStack scope = getCurrentAttachmentItem().get(com.tacz.guns.api.item.attachment.AttachmentType.SCOPE);
-        boolean hasScope = scopePosPath != null && scope != null && !scope.isEmpty()
-                && com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scope) != null;
+        com.tacz.guns.api.item.IAttachment scopeAtt = scope != null && !scope.isEmpty()
+                ? com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scope) : null;
+        boolean hasScope = scopePosPath != null && scopeAtt != null;
+        boolean opticalScopeStencilActive = false;
+        if (hasScope && transformType != null && transformType.firstPerson() && !gui && mc.player != null) {
+            boolean isOpticScope = com.tacz.guns.api.TimelessAPI.getClientAttachmentIndex(scopeAtt.getAttachmentId(scope))
+                    .map(com.tacz.guns.client.resource.index.ClientAttachmentIndex::isScope)
+                    .orElse(false);
+            if (isOpticScope) {
+                try {
+                    float aimProg = com.tacz.guns.api.client.gameplay.IClientPlayerGunOperator.fromLocalPlayer(mc.player)
+                            .getClientAimingProgress(mc.getFrameTime());
+                    opticalScopeStencilActive = aimProg > 0.35f;
+                } catch (Throwable ignored) {
+                    opticalScopeStencilActive = true;
+                }
+            }
+        }
         boolean surface = com.example.taczmeshloader.render.GunSurfacePass.begin(polyMeshModel, transformType.firstPerson());
         final boolean restoreAr = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
         if (restoreAr) {
@@ -652,6 +668,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         }
         if (!gui) mc.gameRenderer.lightTexture().turnOnLightLayer();
         final boolean shadowPass = com.tacz.guns.compat.oculus.OculusCompat.isRenderShadow();
+        final boolean deferHandTrans = transformType != null
+                && com.example.taczmeshloader.render.MeleeTranslucentHandPass.beginCaptureScope(
+                        gui, shadowPass, transformType.firstPerson() && !opticalScopeStencilActive, stack);
         final boolean oculusHandPass = com.example.taczmeshloader.render.OculusStateGuard.isOculusHandPass();
         final long curFrame = com.example.taczmeshloader.render.BloomPostProcessor.currentFrameId();
         final boolean alreadyCapturedOculus = (curFrame > 0L && fxHandProjectionFrame == curFrame && fxHandProjectionOculus);
@@ -688,6 +707,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             com.example.taczmeshloader.render.MeshPerf.frameDone(
                     System.nanoTime() - start, mc.getFps(), transformType.firstPerson(), activeSkinId(stack));
         } finally {
+            if (deferHandTrans) {
+                com.example.taczmeshloader.render.MeleeTranslucentHandPass.endCaptureScope();
+            }
             polyMeshModel.setSocketCaptureEnabled(true);
             GpuStageTimer.pop(standaloneStageTok);
             if (surface) com.example.taczmeshloader.render.GunSurfacePass.end(polyMeshModel);
@@ -985,10 +1007,12 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 } finally {
                     this.suppressSuperRenderHand = false;
                 }
-                if (polyPassPending) {
+                final boolean hideClassicAdsGun = com.example.taczmeshloader.tacz.ClassicSniperScopeManager
+                        .shouldHideGunInClassicAds(stack, transformType);
+                if (polyPassPending && !hideClassicAdsGun) {
                     renderMeshBeforeStencilClear(poseStack, stack, transformType, light, overlay);
                 }
-                if (allowRigArms && polyMeshModel != null) {
+                if (allowRigArms && !hideClassicAdsGun && polyMeshModel != null) {
                     var poseCache = polyMeshModel.getPoseCache();
                     if (poseCache != null) {
                         int lHand = this.rigBoneProfile.hasLeftArmBones() ? poseCache.boneId(this.rigBoneProfile.leftHandBone) : -1;
@@ -1306,11 +1330,22 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             }
         }
         if (polyMeshModel.hasTranslucentMeshes()) {
-            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
-                if (polyMeshModel.hasSmoothMeshes()) {
-                    bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
+            boolean deferred = com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()
+                    && !polyMeshModel.hasActiveDissolveThisFrame()
+                    && currentInspectFadeAlpha >= 0.999f
+                    && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                            tex,
+                            com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                            !polyMeshModel.isTranslucentNoCull(),
+                            0f, 0f, 1f, 1f,
+                            vc -> polyMeshModel.renderTranslucentConsumer(poseStack, vc, light, overlay));
+            if (!deferred) {
+                polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+                if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                    bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
+                    if (polyMeshModel.hasSmoothMeshes()) {
+                        bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
+                    }
                 }
             }
         }
@@ -1425,13 +1460,27 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 // 首选 VBO：星流骨占整枪 97% 顶点，即时模式每帧重吐并上传 ~900KB（实测 4~7ms/帧，
                 // FPS 119→59 的主因）；走 VBO 只上传一次、之后每帧一个 draw call。
                 try {
-                    com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowTransform(u, v, scaleU, scaleV);
-                    boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, u, v);
-                    if (!viaVbo) {
-                        // 偏移与缩放已由 setStarflowTransform 走纹理矩阵 ⇒ 顶点 UV 偏移必须传 0，否则会双重偏移
-                        polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, alpha, 0f, 0f);
-                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                            bufferSource.endBatch(rt);
+                    boolean deferredStar = com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()
+                            && !polyMeshModel.hasActiveDissolveThisFrame()
+                            && currentInspectFadeAlpha >= 0.999f;
+                    if (deferredStar) {
+                        final float fTr = tr, fTg = tg, fTb = tb, fAlpha = alpha;
+                        deferredStar = com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                tex,
+                                com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE,
+                                false,
+                                u, v, scaleU, scaleV,
+                                vc -> polyMeshModel.renderStarflowConsumer(poseStack, vc, overlay, fTr, fTg, fTb, fAlpha, 0f, 0f));
+                    }
+                    if (!deferredStar) {
+                        com.example.taczmeshloader.render.MeshyRenderTypes.setStarflowTransform(u, v, scaleU, scaleV);
+                        boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, u, v);
+                        if (!viaVbo) {
+                            // 偏移与缩放已由 setStarflowTransform 走纹理矩阵 ⇒ 顶点 UV 偏移必须传 0，否则会双重偏移
+                            polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, light, overlay, tr, tg, tb, alpha, 0f, 0f);
+                            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                                bufferSource.endBatch(rt);
+                            }
                         }
                     }
                 } finally {
@@ -1483,29 +1532,56 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         final boolean restoreAr = com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
         if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
         try {
+            final boolean deferActive = com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()
+                    && !polyMeshModel.hasActiveDissolveThisFrame()
+                    && currentInspectFadeAlpha >= 0.999f;
+            final float fTr = tr, fTg = tg, fTb = tb, fAlpha = alpha;
             if (polyMeshModel.hasStarflowBones()) {
-                boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, 0f, 0f);
-                if (!viaVbo) {
-                    polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, 15728880, overlay, tr, tg, tb, alpha, 0f, 0f);
-                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                        bufferSource.endBatch(rt);
+                boolean deferredEmis = deferActive && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                        tex,
+                        com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE,
+                        false,
+                        0f, 0f, 1f, 1f,
+                        vc -> polyMeshModel.renderStarflowConsumer(poseStack, vc, overlay, fTr, fTg, fTb, fAlpha, 0f, 0f));
+                if (!deferredEmis) {
+                    boolean viaVbo = polyMeshModel.renderStarflowVbo(poseStack, rt, tr, tg, tb, alpha, 0f, 0f);
+                    if (!viaVbo) {
+                        polyMeshModel.renderStarflowOnly(poseStack, bufferSource, rt, 15728880, overlay, tr, tg, tb, alpha, 0f, 0f);
+                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                            bufferSource.endBatch(rt);
+                        }
                     }
                 }
             } else if (!emissiveBodyBones.isEmpty()) {
-                boolean useVbo = !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
-                        && !polyMeshModel.forceImmediate
-                        && (!polyMeshModel.hasSmoothMeshes() || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
-                boolean renderedViaVbo = useVbo && polyMeshModel.renderEmissiveSubsetVbo(
-                        poseStack, rt, emissiveBodyBones, tr, tg, tb, alpha);
-                if (!renderedViaVbo) {
-                    emissiveTintVc.retarget(bufferSource.getBuffer(rt), tr, tg, tb, alpha);
-                    try {
-                        polyMeshModel.renderSurfaceSubsetConsumer(poseStack, emissiveBodyBones, emissiveTintVc, 15728880);
-                    } finally {
-                        emissiveTintVc.clear();
-                    }
-                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                        bufferSource.endBatch(rt);
+                boolean deferredEmis = deferActive && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                        tex,
+                        com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE,
+                        false,
+                        0f, 0f, 1f, 1f,
+                        vc -> {
+                            emissiveTintVc.retarget(vc, fTr, fTg, fTb, fAlpha);
+                            try {
+                                polyMeshModel.renderSurfaceSubsetConsumer(poseStack, emissiveBodyBones, emissiveTintVc, 15728880);
+                            } finally {
+                                emissiveTintVc.clear();
+                            }
+                        });
+                if (!deferredEmis) {
+                    boolean useVbo = !com.example.taczmeshloader.render.ScreenRenderTracker.isRenderingScreen()
+                            && !polyMeshModel.forceImmediate
+                            && (!polyMeshModel.hasSmoothMeshes() || com.tacz.guns.compat.oculus.OculusCompat.isUsingRenderPack());
+                    boolean renderedViaVbo = useVbo && polyMeshModel.renderEmissiveSubsetVbo(
+                            poseStack, rt, emissiveBodyBones, tr, tg, tb, alpha);
+                    if (!renderedViaVbo) {
+                        emissiveTintVc.retarget(bufferSource.getBuffer(rt), tr, tg, tb, alpha);
+                        try {
+                            polyMeshModel.renderSurfaceSubsetConsumer(poseStack, emissiveBodyBones, emissiveTintVc, 15728880);
+                        } finally {
+                            emissiveTintVc.clear();
+                        }
+                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                            bufferSource.endBatch(rt);
+                        }
                     }
                 }
             }
@@ -1543,10 +1619,17 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                     } else if (alpha < 0.999f) {
                         mode = "translucent";
                     }
+                } else {
+                    String lowerBone = boneName.toLowerCase(java.util.Locale.ROOT);
+                    if (lowerBone.contains("translucent") || lowerBone.contains("lens_glass")) {
+                        mode = "glass";
+                    }
                 }
                 resolvedModes.put(boneName, mode);
-                int passOrder = !glow ? 0 : ("additive".equals(mode) ? 3 : ("translucent".equals(mode) ? 2 : 1));
-                String rawKey = glow ? (e.getValue() + "|b=" + mode) : e.getValue();
+                int passOrder = !glow
+                        ? ("glass".equals(mode) ? 2 : 0)
+                        : ("additive".equals(mode) ? 3 : ("translucent".equals(mode) ? 2 : 1));
+                String rawKey = (glow || "glass".equals(mode)) ? (e.getValue() + "|b=" + mode) : e.getValue();
                 entries.add(new BoneTextureBatchPlan.Entry<>(boneName, rawKey, parseTexFile(e.getValue()),
                         glow, glow ? polyMeshModel.getGlowScroll(boneName) : null,
                         alpha,
@@ -1594,7 +1677,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             float[] gt = group.tint;
             String mode = (boneTexturePlanModes != null && i < boneTexturePlanModes.length)
                     ? boneTexturePlanModes[i] : "opaque";
-            if (inShadow && glow && !"opaque".equals(mode)) continue;
+            if (inShadow && ((glow && !"opaque".equals(mode)) || "glass".equals(mode))) continue;
             final RenderType rt;
             final int useLight;
             final float r, g, b, a;
@@ -1615,24 +1698,53 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                             : RenderType.entityCutoutNoCull(tex);
                     a = 1f;
                 }
+            } else if ("glass".equals(mode)) {
+                rt = RenderType.entityTranslucent(tex);
+                useLight = light;
+                r = 1f; g = 1f; b = 1f; a = 1f;
             } else {
                 rt = RenderType.entityCutoutNoCull(tex);
                 useLight = light;
                 r = 1f; g = 1f; b = 1f; a = 1f;
             }
-            final boolean restoreAr = glow && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
+            final boolean restoreAr = (glow || "glass".equals(mode)) && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate();
             if (restoreAr) com.tacz.guns.compat.ar.ARCompat.disableAcceleration();
             try {
                 boolean dissolveActive = ((com.example.taczmeshloader.render.dissolve.PolyMeshDissolveAccess) (Object) polyMeshModel)
                         .tml$hasActiveLayerThisFrame();
-                if (canUseVbo && group.boneIdCount() > 0 && (!dissolveActive || glow)) {
-                    polyMeshModel.renderBonesSubsetVbo(
-                            poseStack, rt, group.rawBoneIds(), group.boneIdCount(),
-                            useLight, r, g, b, a);
-                } else {
-                    polyMeshModel.renderBonesSubset(poseStack, bufferSource, rt, group,
-                            useLight, overlay, r, g, b, a);
-                    if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) bufferSource.endBatch(rt);
+                boolean deferredBone = false;
+                if (!dissolveActive
+                        && currentInspectFadeAlpha >= 0.999f
+                        && com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()) {
+                    if ("glass".equals(mode)) {
+                        deferredBone = com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                tex,
+                                com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                                false,
+                                0f, 0f, 1f, 1f,
+                                vc -> polyMeshModel.renderBonesSubsetConsumer(poseStack, vc, group, useLight, overlay, r, g, b, a));
+                    } else if (glow && !"opaque".equals(mode)) {
+                        int deferMode = "translucent".equals(mode)
+                                ? com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ALPHA
+                                : com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_UNLIT_ADDITIVE;
+                        deferredBone = com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                                tex,
+                                deferMode,
+                                false,
+                                group.u, group.v, 1f, 1f,
+                                vc -> polyMeshModel.renderBonesSubsetConsumer(poseStack, vc, group, useLight, overlay, r, g, b, a));
+                    }
+                }
+                if (!deferredBone) {
+                    if (canUseVbo && group.boneIdCount() > 0 && (!dissolveActive || glow)) {
+                        polyMeshModel.renderBonesSubsetVbo(
+                                poseStack, rt, group.rawBoneIds(), group.boneIdCount(),
+                                useLight, r, g, b, a);
+                    } else {
+                        polyMeshModel.renderBonesSubset(poseStack, bufferSource, rt, group,
+                                useLight, overlay, r, g, b, a);
+                        if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) bufferSource.endBatch(rt);
+                    }
                 }
             } finally {
                 if (restoreAr) com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
@@ -1699,17 +1811,28 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             }
         }
         if (polyMeshModel.hasTranslucentMeshes()) {
-            polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
-            if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
-                if (net.minecraftforge.fml.ModList.get().isLoaded("oculus")) {
-                    bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
-                    if (polyMeshModel.hasSmoothMeshes()) {
-                        bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
-                    }
-                } else {
-                    com.example.taczmeshloader.render.MeshyBatchFlushHandler.markTranslucentPending(tex);
-                    if (polyMeshModel.hasSmoothMeshes()) {
-                        com.example.taczmeshloader.render.MeshyBatchFlushHandler.markSmoothTranslucentPending(tex);
+            boolean deferred = com.example.taczmeshloader.render.MeleeTranslucentHandPass.isScopeActive()
+                    && !polyMeshModel.hasActiveDissolveThisFrame()
+                    && currentInspectFadeAlpha >= 0.999f
+                    && com.example.taczmeshloader.render.MeleeTranslucentHandPass.enqueue(
+                            tex,
+                            com.example.taczmeshloader.render.MeleeTranslucentHandPass.MODE_LIT_GLASS,
+                            !polyMeshModel.isTranslucentNoCull(),
+                            0f, 0f, 1f, 1f,
+                            vc -> polyMeshModel.renderTranslucentConsumer(poseStack, vc, light, overlay));
+            if (!deferred) {
+                polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+                if (!com.example.taczmeshloader.render.MeshyBuffers.endOculusBatch(bufferSource)) {
+                    if (net.minecraftforge.fml.ModList.get().isLoaded("oculus")) {
+                        bufferSource.endBatch(RenderType.entityTranslucentCull(tex));
+                        if (polyMeshModel.hasSmoothMeshes()) {
+                            bufferSource.endBatch(com.example.taczmeshloader.render.SmoothMeshRenderTypes.translucent(tex));
+                        }
+                    } else {
+                        com.example.taczmeshloader.render.MeshyBatchFlushHandler.markTranslucentPending(tex);
+                        if (polyMeshModel.hasSmoothMeshes()) {
+                            com.example.taczmeshloader.render.MeshyBatchFlushHandler.markSmoothTranslucentPending(tex);
+                        }
                     }
                 }
             }

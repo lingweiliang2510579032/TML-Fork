@@ -44,6 +44,7 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
     @Unique @Nullable private Vec3 tml$ricochetTickStart;
     @Unique @Nullable private Vec3 tml$ricochetTickVel;
     @Unique private boolean tml$bouncedThisTick;
+    @Unique private boolean tml$ricochetTargetClearedThisTick;
 
     @Override
     @Nullable
@@ -168,26 +169,49 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
                         }
                     }
                 }
-            } else if (d.mode == GunExtBulletData.Mode.RICOCHET && d.bouncesLeft > 0) {
-                Vec3 vel = self.getDeltaMovement();
-                if (vel.lengthSqr() > 1e-6) {
-                    Vec3 start = self.position();
-                    BlockHitResult hit = self.level().clip(new ClipContext(
-                            start, start.add(vel),
-                            ClipContext.Block.COLLIDER,
-                            ClipContext.Fluid.NONE,
-                            self));
-                    if (hit.getType() == HitResult.Type.BLOCK) {
-                        Direction dir = hit.getDirection();
-                        Vec3 n = new Vec3(dir.getStepX(), dir.getStepY(), dir.getStepZ());
-                        double vn = vel.dot(n);
-                        if (vn < -1e-5) {
-                            d.bouncesLeft--;
-                            Vec3 nv = vel.subtract(n.scale(2.0 * vn)).scale(d.bounceWallRate);
-                            Vec3 bouncePt = hit.getLocation().add(n.scale(0.06));
-                            self.setPos(bouncePt.x - nv.x, bouncePt.y - nv.y, bouncePt.z - nv.z);
-                            self.setDeltaMovement(nv);
-                            tml$snapBulletRotation(self, nv);
+            } else if (d.mode == GunExtBulletData.Mode.RICOCHET) {
+                d.ageTicks++;
+                if (d.homingOnBounce && d.targetEntityId >= 0) {
+                    Entity target = self.level().getEntity(d.targetEntityId);
+                    if (tml$isValidRicochetTarget(self, d, target)) {
+                        if (d.turnRateDeg > 0.0f) {
+                            Vec3 curVel = self.getDeltaMovement();
+                            Vec3 center = target.getBoundingBox().getCenter();
+                            double[] st = GunExtHomingPhysics.steerConstantSpeed(
+                                    self.getX(), self.getY(), self.getZ(),
+                                    curVel.x, curVel.y, curVel.z,
+                                    center.x, center.y, center.z,
+                                    d.turnRateDeg);
+                            Vec3 nextVel = new Vec3(st[0], st[1], st[2]);
+                            self.setDeltaMovement(nextVel);
+                            tml$updateBulletRotationSmooth(self, nextVel);
+                        }
+                    } else {
+                        d.targetEntityId = -1;
+                    }
+                }
+                if (d.bouncesLeft > 0) {
+                    Vec3 vel = self.getDeltaMovement();
+                    if (vel.lengthSqr() > 1e-6) {
+                        Vec3 start = self.position();
+                        BlockHitResult hit = self.level().clip(new ClipContext(
+                                start, start.add(vel),
+                                ClipContext.Block.COLLIDER,
+                                ClipContext.Fluid.NONE,
+                                self));
+                        if (hit.getType() == HitResult.Type.BLOCK) {
+                            Direction dir = hit.getDirection();
+                            Vec3 n = new Vec3(dir.getStepX(), dir.getStepY(), dir.getStepZ());
+                            double vn = vel.dot(n);
+                            if (vn < -1e-5) {
+                                d.bouncesLeft--;
+                                d.bounced = true;
+                                Vec3 bouncePt = hit.getLocation().add(n.scale(0.06));
+                                Vec3 nv = tml$computeRicochetBounceVelocity(self, d, vel, dir, n, vn, bouncePt);
+                                self.setPos(bouncePt.x - nv.x, bouncePt.y - nv.y, bouncePt.z - nv.z);
+                                self.setDeltaMovement(nv);
+                                tml$snapBulletRotation(self, nv);
+                            }
                         }
                     }
                 }
@@ -196,13 +220,35 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
         }
         d.ageTicks++;
         if (d.mode == GunExtBulletData.Mode.RICOCHET) {
-            this.tml$ricochetTickStart = self.position();
-            this.tml$ricochetTickVel = self.getDeltaMovement();
             this.tml$bouncedThisTick = false;
+            this.tml$ricochetTargetClearedThisTick = false;
             if (d.ageTicks >= d.fuseTicks) {
                 self.discard();
                 ci.cancel();
+                return;
             }
+            if (d.homingOnBounce && d.targetEntityId >= 0) {
+                Entity target = sl.getEntity(d.targetEntityId);
+                if (tml$isValidRicochetTarget(self, d, target)) {
+                    if (d.turnRateDeg > 0.0f) {
+                        Vec3 curVel = self.getDeltaMovement();
+                        Vec3 center = target.getBoundingBox().getCenter();
+                        double[] st = GunExtHomingPhysics.steerConstantSpeed(
+                                self.getX(), self.getY(), self.getZ(),
+                                curVel.x, curVel.y, curVel.z,
+                                center.x, center.y, center.z,
+                                d.turnRateDeg);
+                        Vec3 nextVel = new Vec3(st[0], st[1], st[2]);
+                        self.setDeltaMovement(nextVel);
+                        tml$updateBulletRotationSmooth(self, nextVel);
+                    }
+                } else {
+                    d.targetEntityId = -1;
+                    this.tml$ricochetTargetClearedThisTick = true;
+                }
+            }
+            this.tml$ricochetTickStart = self.position();
+            this.tml$ricochetTickVel = self.getDeltaMovement();
             return;
         }
         if (d.resting) {
@@ -355,9 +401,9 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
             double vn = v.dot(n);
             if (vn < -1e-5) {
                 d.bouncesLeft--;
-                Vec3 nv = v.subtract(n.scale(2.0 * vn)).scale(d.bounceWallRate);
                 Vec3 hit = result.getLocation();
                 Vec3 bouncePt = hit.add(n.scale(0.06));
+                Vec3 nv = tml$computeRicochetBounceVelocity(self, d, v, dir, n, vn, bouncePt);
                 if (!d.bounced) {
                     d.bounced = true;
                     if (d.postBounceFuseTicks > 0) {
@@ -368,12 +414,15 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
                     }
                 }
                 this.tml$bouncedThisTick = true;
+                this.tml$ricochetTargetClearedThisTick = false;
                 self.setPos(bouncePt.x - nv.x, bouncePt.y - nv.y, bouncePt.z - nv.z);
                 self.setDeltaMovement(nv);
                 tml$snapBulletRotation(self, nv);
                 GunExtNetwork.sendNearby(sl, bouncePt.x, bouncePt.y, bouncePt.z, 64.0,
                         GunExtNetwork.SyncS2CPacket.bulletState(
-                                self.getId(), bouncePt.x, bouncePt.y, bouncePt.z, nv.x, nv.y, nv.z, false));
+                                self.getId(), d.targetEntityId,
+                                bouncePt.x, bouncePt.y, bouncePt.z,
+                                nv.x, nv.y, nv.z, false, false, d.bouncesLeft, true));
                 if (d.soundBounce != null) {
                     GunExtNetwork.sendNearby(sl, hit.x, hit.y, hit.z, 32.0,
                             GunExtNetwork.SyncS2CPacket.clientSound(hit.x, hit.y, hit.z, d.soundBounce, 0.90f, 1.0f));
@@ -456,10 +505,19 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
         GunExtBulletData d = this.tml$gunExtBulletData;
 
         if (hitLiving != null && d != null && d.mode == GunExtBulletData.Mode.RICOCHET) {
+            int hitId = hitLiving.getId();
             if (d.sweptEntityIds == null) {
                 d.sweptEntityIds = new java.util.HashSet<>();
             }
-            d.sweptEntityIds.add(hitLiving.getId());
+            d.sweptEntityIds.add(hitId);
+            if (d.hitHistoryEntityIds == null) {
+                d.hitHistoryEntityIds = new java.util.HashSet<>();
+            }
+            d.hitHistoryEntityIds.add(hitId);
+            if (d.targetEntityId == hitId) {
+                d.targetEntityId = -1;
+                this.tml$ricochetTargetClearedThisTick = true;
+            }
         }
 
         if (hitLiving != null && (d == null || d.mode != GunExtBulletData.Mode.HOMING_MISSILE)) {
@@ -519,10 +577,19 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
                     double allowH = hw + cand.getBbWidth() * 0.5;
                     double allowV = 0.45 + cand.getBbHeight() * 0.55;
                     if ((dx * dx + dz * dz) <= allowH * allowH && dy <= allowV) {
+                        int candId = cand.getId();
                         if (d.sweptEntityIds == null) {
                             d.sweptEntityIds = new java.util.HashSet<>();
                         }
-                        d.sweptEntityIds.add(cand.getId());
+                        d.sweptEntityIds.add(candId);
+                        if (d.hitHistoryEntityIds == null) {
+                            d.hitHistoryEntityIds = new java.util.HashSet<>();
+                        }
+                        d.hitHistoryEntityIds.add(candId);
+                        if (d.targetEntityId == candId) {
+                            d.targetEntityId = -1;
+                            this.tml$ricochetTargetClearedThisTick = true;
+                        }
                         float dmg = d.explosionDamage > 0f ? d.explosionDamage : self.getDamage(c);
                         net.minecraft.world.damagesource.DamageSource src = (owner instanceof LivingEntity lo)
                                 ? sl.damageSources().mobProjectile(self, lo)
@@ -533,10 +600,103 @@ public abstract class GunExtBulletMixin implements GunExtBulletAccess {
                 }
             }
         }
-        if (this.tml$bouncedThisTick && d.sweptEntityIds != null) {
-            d.sweptEntityIds.clear();
+        boolean bouncedNow = this.tml$bouncedThisTick;
+        if (bouncedNow) {
+            if (d.sweptEntityIds != null) {
+                d.sweptEntityIds.clear();
+            }
             this.tml$bouncedThisTick = false;
+        } else if (d.homingOnBounce && (this.tml$ricochetTargetClearedThisTick
+                || (d.targetEntityId >= 0 && (d.ageTicks % 2) == 0))) {
+            Vec3 curVel = self.getDeltaMovement();
+            GunExtNetwork.sendNearby(sl, self.getX(), self.getY(), self.getZ(), 64.0,
+                    GunExtNetwork.SyncS2CPacket.bulletState(
+                            self.getId(), d.targetEntityId,
+                            self.getX(), self.getY(), self.getZ(),
+                            curVel.x, curVel.y, curVel.z,
+                            false, true, d.bouncesLeft, d.bounced));
         }
+        this.tml$ricochetTargetClearedThisTick = false;
+    }
+
+    @Unique
+    private static boolean tml$isValidRicochetTarget(EntityKineticBullet self, GunExtBulletData d, @Nullable Entity cand) {
+        if (!(cand instanceof LivingEntity le)) return false;
+        if (!le.isAlive() || le.isRemoved() || le.isSpectator() || !le.isPickable()) return false;
+        Entity owner = self.getOwner();
+        if (le == owner) return false;
+        if (le instanceof net.minecraft.world.entity.player.Player
+                || le instanceof net.minecraft.world.entity.decoration.ArmorStand) {
+            return false;
+        }
+        if (owner != null && le.isAlliedTo(owner)) return false;
+        if (le instanceof net.minecraft.world.entity.OwnableEntity ownable
+                && owner != null && owner.getUUID().equals(ownable.getOwnerUUID())) {
+            return false;
+        }
+        return d.hitHistoryEntityIds == null || !d.hitHistoryEntityIds.contains(le.getId());
+    }
+
+    @Unique
+    @Nullable
+    private static LivingEntity tml$findNearestRicochetTarget(EntityKineticBullet self, GunExtBulletData d,
+                                                              Vec3 bouncePt, Vec3 normal) {
+        double r = d.homingRange;
+        if (r <= 0.0) return null;
+        double maxD2 = r * r;
+        net.minecraft.world.phys.AABB search = new net.minecraft.world.phys.AABB(bouncePt, bouncePt).inflate(r);
+        LivingEntity bestLos = null;
+        double bestLosD2 = maxD2;
+        LivingEntity bestFallback = null;
+        double bestFallbackD2 = maxD2;
+        for (LivingEntity cand : self.level().getEntitiesOfClass(LivingEntity.class, search)) {
+            if (!tml$isValidRicochetTarget(self, d, cand)) continue;
+            Vec3 center = cand.getBoundingBox().getCenter();
+            double d2 = center.distanceToSqr(bouncePt);
+            if (d2 > maxD2) continue;
+            BlockHitResult los = self.level().clip(new ClipContext(
+                    bouncePt, center, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, self));
+            if (los.getType() == HitResult.Type.MISS) {
+                if (d2 <= bestLosD2) {
+                    bestLosD2 = d2;
+                    bestLos = cand;
+                }
+            } else if (center.subtract(bouncePt).dot(normal) > -0.10 && d2 <= bestFallbackD2) {
+                bestFallbackD2 = d2;
+                bestFallback = cand;
+            }
+        }
+        return bestLos != null ? bestLos : bestFallback;
+    }
+
+    @Unique
+    private static Vec3 tml$computeRicochetBounceVelocity(EntityKineticBullet self, GunExtBulletData d,
+                                                          Vec3 v, Direction dir, Vec3 n, double vn, Vec3 bouncePt) {
+        if (d.homingOnBounce && d.homingRange > 0.0f) {
+            LivingEntity nearest = tml$findNearestRicochetTarget(self, d, bouncePt, n);
+            if (nearest != null) {
+                d.targetEntityId = nearest.getId();
+                double rate = dir.getStepY() > 0 ? d.bounceGroundRate : d.bounceWallRate;
+                Vec3 center = nearest.getBoundingBox().getCenter();
+                double[] aimed = GunExtHomingPhysics.aimBounceTowardsTarget(
+                        bouncePt.x, bouncePt.y, bouncePt.z,
+                        n.x, n.y, n.z,
+                        center.x, center.y, center.z,
+                        v.length() * rate);
+                return new Vec3(aimed[0], aimed[1], aimed[2]);
+            }
+            d.targetEntityId = -1;
+        }
+        return v.subtract(n.scale(2.0 * vn)).scale(d.bounceWallRate);
+    }
+
+    @Unique
+    private static void tml$updateBulletRotationSmooth(EntityKineticBullet self, Vec3 v) {
+        double horiz = Math.sqrt(v.x * v.x + v.z * v.z);
+        float yaw = (float) Math.toDegrees(net.minecraft.util.Mth.atan2(v.x, v.z));
+        float pitch = (float) Math.toDegrees(net.minecraft.util.Mth.atan2(v.y, horiz));
+        self.setYRot(yaw);
+        self.setXRot(pitch);
     }
 
     @Unique

@@ -2,7 +2,11 @@ package com.example.taczmeshloader.mixin;
 
 import com.example.taczmeshloader.client.TmlPackOwnership;
 import com.example.taczmeshloader.client.TmlTextureQuality;
+import com.example.taczmeshloader.tacz.ClassicSniperScopeManager;
 import com.example.taczmeshloader.tacz.TaczPolyMeshAttachmentModel;
+import com.tacz.guns.resource.pojo.AttachmentIndexPOJO;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -27,6 +31,49 @@ import java.nio.charset.StandardCharsets;
 
 @Mixin(value = ClientAttachmentIndex.class, remap = false)
 public class ClientAttachmentIndexMixin {
+
+    @Shadow
+    private AttachmentDisplay display;
+
+    @Shadow
+    private ResourceLocation modelTexture;
+
+    @Shadow
+    private float[] viewsFov;
+
+    @Inject(method = "checkDisplay", at = @At("RETURN"), require = 0)
+    private static void tml$afterCheckDisplay(AttachmentIndexPOJO pojo, ClientAttachmentIndex index,
+                                              CallbackInfoReturnable<AttachmentDisplay> cir) {
+        ClassicSniperScopeManager.onCheckDisplay(pojo, index);
+    }
+
+    @Inject(method = "getViewsFov", at = @At("HEAD"), cancellable = true, require = 0)
+    private void tml$overrideClassicViewsFov(CallbackInfoReturnable<float[]> cir) {
+        float[] override = ClassicSniperScopeManager.overrideViewsFov((ClientAttachmentIndex) (Object) this, this.viewsFov);
+        if (override != null) {
+            cir.setReturnValue(override);
+        }
+    }
+
+    @Inject(method = "getAttachmentModel", at = @At("RETURN"), cancellable = true, require = 0)
+    private void tml$overrideClassicAttachmentModel(CallbackInfoReturnable<BedrockAttachmentModel> cir) {
+        BedrockAttachmentModel base = cir.getReturnValue();
+        BedrockAttachmentModel swapped = ClassicSniperScopeManager.resolveAttachmentModel(
+                (ClientAttachmentIndex) (Object) this, base, this.display, this.modelTexture);
+        if (swapped != base) {
+            cir.setReturnValue(swapped);
+        }
+    }
+
+    @Inject(method = "getModelTexture", at = @At("RETURN"), cancellable = true, require = 0)
+    private void tml$overrideClassicModelTexture(CallbackInfoReturnable<ResourceLocation> cir) {
+        ResourceLocation base = cir.getReturnValue();
+        ResourceLocation swapped = ClassicSniperScopeManager.resolveModelTexture(
+                (ClientAttachmentIndex) (Object) this, base, this.display);
+        if (swapped != base) {
+            cir.setReturnValue(swapped);
+        }
+    }
 
     private static boolean scopeLensProbed = false;
     private static java.lang.reflect.Method getScopeLensMethod = null;
@@ -93,6 +140,7 @@ public class ClientAttachmentIndexMixin {
                 TmlTextureQuality.protectTexture(display.getSlotTextureLocation());
             }
         }
+        ClassicSniperScopeManager.onCheckTextureAndModel(display, index, meshyloader$readModelTexture(index));
 
         ResourceLocation modelId = display != null ? display.getModel() : null;
         if (modelId == null) return;

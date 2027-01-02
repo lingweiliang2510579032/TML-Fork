@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(value = LivingEntityShoot.class, remap = false)
 public abstract class ScorpionServerShootMixin {
     @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="FIELD", opcode=Opcodes.GETFIELD,
-            target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;reloadStateType:Lcom/tacz/guns/api/entity/ReloadState$StateType;"), require=1)
+            target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;reloadStateType:Lcom/tacz/guns/api/entity/ReloadState$StateType;"), require=0)
     private com.tacz.guns.api.entity.ReloadState.StateType tml$independentReloadRead(ShooterDataHolder holder,
             Operation<com.tacz.guns.api.entity.ReloadState.StateType> original) {
         var value = original.call(holder);
@@ -33,7 +33,7 @@ public abstract class ScorpionServerShootMixin {
     }
     @Shadow @Final private LivingEntity shooter;
     @Shadow @Final private ShooterDataHolder data;
-    @Inject(method = "shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at = @At("HEAD"), cancellable = true, require = 0)
     private void tml$sideRequired(CallbackInfoReturnable<ShootResult> cir,
             @Share("tml$entry") LocalRef<BooleanSupplier> entry) {
         entry.set(ScorpionServer.holderInvocationLease(shooter,data));
@@ -42,7 +42,7 @@ public abstract class ScorpionServerShootMixin {
         if (scorpion && !ScorpionServer.fireAllowed(shooter)) cir.setReturnValue(ShootResult.UNKNOWN_FAIL);
     }
 
-    @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="NEW", target="com/tacz/guns/api/event/common/GunShootEvent"), require=1)
+    @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="NEW", target="com/tacz/guns/api/event/common/GunShootEvent"), require=0)
     private com.tacz.guns.api.event.common.GunShootEvent tml$captureShootOwner(LivingEntity entity, ItemStack stack, LogicalSide side,
             Operation<com.tacz.guns.api.event.common.GunShootEvent> original,
             @Share("tml$publication") LocalRef<BooleanSupplier> lease,
@@ -50,7 +50,7 @@ public abstract class ScorpionServerShootMixin {
         if(lease.get()==null) lease.set(ScorpionServer.holderPublicationLease(entity,stack));
         return original.call(entity,stack,side);
     }
-    @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="INVOKE", target="Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z"), require=1)
+    @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="INVOKE", target="Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z"), require=0)
     private boolean tml$shootEvent(IEventBus bus, Event event, Operation<Boolean> original,
             @Share("tml$publication") LocalRef<BooleanSupplier> lease,
             @Share("tml$entry") LocalRef<BooleanSupplier> entry) {
@@ -61,14 +61,14 @@ public abstract class ScorpionServerShootMixin {
     @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at={
             @At(value="FIELD", opcode=Opcodes.PUTFIELD,target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;lastShootTimestamp:J"),
             @At(value="FIELD", opcode=Opcodes.PUTFIELD,target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;heatTimestamp:J"),
-            @At(value="FIELD", opcode=Opcodes.PUTFIELD,target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;shootTimestamp:J")}, require=3)
+            @At(value="FIELD", opcode=Opcodes.PUTFIELD,target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;shootTimestamp:J")}, require=0)
     private void tml$shootTimePublication(ShooterDataHolder holder, long value,
             Operation<Void> original, @Share("tml$publication") LocalRef<BooleanSupplier> lease,
             @Share("tml$entry") LocalRef<BooleanSupplier> entry) {
         if(entry.get()!=null && entry.get().getAsBoolean() && lease.get()!=null && lease.get().getAsBoolean()) original.call(holder,value);
     }
     @WrapOperation(method="shoot(Ljava/util/function/Supplier;Ljava/util/function/Supplier;JFZ)Lcom/tacz/guns/api/entity/ShootResult;", at=@At(value="FIELD", opcode=Opcodes.PUTFIELD,
-            target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;chargeProgress:F"), require=1)
+            target="Lcom/tacz/guns/entity/shooter/ShooterDataHolder;chargeProgress:F"), require=0)
     private void tml$shootChargePublication(ShooterDataHolder holder, float value,
             Operation<Void> original, @Share("tml$publication") LocalRef<BooleanSupplier> lease,
             @Share("tml$entry") LocalRef<BooleanSupplier> entry) {

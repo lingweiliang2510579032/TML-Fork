@@ -12,12 +12,16 @@ import java.io.IOException;
 @Mod.EventBusSubscriber(modid="taczmeshloader",value=Dist.CLIENT,bus=Mod.EventBusSubscriber.Bus.MOD)
 public final class MeleeSurfaceShader {
     static ShaderInstance surface, composite;
+    static FxShaderInstance handTranslucent;
     @SubscribeEvent public static void register(RegisterShadersEvent event) throws IOException {
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),new ResourceLocation("taczmeshloader","melee_surface"),
                 DefaultVertexFormat.NEW_ENTITY,FxShaderInstance.Blend.ALPHA),s->surface=s);
         event.registerShader(new FxShaderInstance(event.getResourceProvider(),new ResourceLocation("taczmeshloader","melee_surface_composite"),
                 DefaultVertexFormat.POSITION,FxShaderInstance.Blend.ALPHA),s->composite=s);
+        event.registerShader(new FxShaderInstance(event.getResourceProvider(),new ResourceLocation("taczmeshloader","hand_translucent"),
+                DefaultVertexFormat.NEW_ENTITY,FxShaderInstance.Blend.ALPHA),s->handTranslucent=(FxShaderInstance)s);
         MeleeSurfaceRenderer.invalidate();
+        MeleeTranslucentHandPass.release();
     }
     static void prepare(MeleeSurfaceMaterial m,float time,float light) {
         surface.safeGetUniform("ColorB").set(m.colorB[0],m.colorB[1],m.colorB[2]);

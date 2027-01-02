@@ -8,6 +8,7 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class TmlClientConfig {
     public static final boolean DEFAULT_STARFLOW_ENABLED = true;
     public static final boolean DEFAULT_AIM_CYCLE = false;
+    public static final boolean DEFAULT_CLASSIC_SNIPER_SCOPE = false;
     public static final int MIN_KNIFE_MARK_DURATION_SECONDS = 0;
     public static final int MAX_KNIFE_MARK_DURATION_SECONDS = 600;
     public static final int DEFAULT_KNIFE_MARK_DURATION_SECONDS = 90;
@@ -21,6 +22,7 @@ public final class TmlClientConfig {
     public static final ForgeConfigSpec SPEC;
     private static final ForgeConfigSpec.BooleanValue STARFLOW_ENABLED;
     private static final ForgeConfigSpec.BooleanValue AIM_CYCLE;
+    private static final ForgeConfigSpec.BooleanValue CLASSIC_SNIPER_SCOPE;
     private static final ForgeConfigSpec.IntValue KNIFE_MARK_DURATION_SECONDS;
     private static final ForgeConfigSpec.BooleanValue TEXTURE_QUALITY_SCALING_ENABLED;
     private static final ForgeConfigSpec.IntValue TEXTURE_MAX_RESOLUTION;
@@ -41,6 +43,12 @@ public final class TmlClientConfig {
                         "Only active when TaCZ's hold_to_aim is false (toggle aiming).")
                 .push("aim");
         AIM_CYCLE = b.define("cycle_zoom_on_aim_key", DEFAULT_AIM_CYCLE);
+        b.pop();
+
+        b.comment("狙击镜开镜风格切换（false = TaCZ 版 3D 镜体与枪身可见；true = 原版全屏光学遮罩镜并按配件配置隐藏第一人称枪身，保存即实时生效）。",
+                        "Sniper scope ADS style: false = TaCZ 3D scope & gun visible; true = Classic full-screen optical mask on supported scopes (applies live).")
+                .push("scope");
+        CLASSIC_SNIPER_SCOPE = b.define("classic_sniper_scope", DEFAULT_CLASSIC_SNIPER_SCOPE);
         b.pop();
 
         b.comment("近战刀痕与技能表面裂痕在世界中的保留时间（单位：秒，默认 90 秒；0 = 关闭刀痕，范围 0~600，保存即生效）。",
@@ -82,6 +90,21 @@ public final class TmlClientConfig {
     public static void setAimCycleZoomEnabled(boolean value) {
         if (SPEC != null && SPEC.isLoaded()) {
             AIM_CYCLE.set(value);
+        }
+    }
+
+    /** 是否启用「原版」全屏狙击镜开镜风格（默认 false = TaCZ 版 3D 镜身）。 */
+    public static boolean classicSniperScopeEnabled() {
+        try {
+            return SPEC != null && SPEC.isLoaded() ? CLASSIC_SNIPER_SCOPE.get() : DEFAULT_CLASSIC_SNIPER_SCOPE;
+        } catch (Throwable ignored) {
+            return DEFAULT_CLASSIC_SNIPER_SCOPE;
+        }
+    }
+
+    public static void setClassicSniperScopeEnabled(boolean value) {
+        if (SPEC != null && SPEC.isLoaded()) {
+            CLASSIC_SNIPER_SCOPE.set(value);
         }
     }
 
@@ -169,6 +192,7 @@ public final class TmlClientConfig {
     public static void resetDefaults() {
         setStarflowEnabled(DEFAULT_STARFLOW_ENABLED);
         setAimCycleZoomEnabled(DEFAULT_AIM_CYCLE);
+        setClassicSniperScopeEnabled(DEFAULT_CLASSIC_SNIPER_SCOPE);
         setKnifeMarkDurationSeconds(DEFAULT_KNIFE_MARK_DURATION_SECONDS);
         setTextureQualityScalingEnabled(DEFAULT_TEXTURE_QUALITY_SCALING_ENABLED);
         setTextureMaxResolution(DEFAULT_TEXTURE_MAX_RESOLUTION);

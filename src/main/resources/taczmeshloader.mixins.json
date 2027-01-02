@@ -89,7 +89,9 @@
     "gunext.GunExtAutoReloadMixin",
     "gunext.GunExtBulletRendererMixin",
     "geckolib.GeckoLibCacheMixin",
-    "KillFxDeathPoofMixin"
+    "KillFxDeathPoofMixin",
+    "audio.ObjectAnimationRunnerAudioMixin",
+    "audio.SoundPlayManagerAudioMixin"
   ],
   "injectors": {
     "defaultRequire": 1

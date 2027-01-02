@@ -3,6 +3,7 @@ package com.example.taczmeshloader.gunext;
 import com.example.taczmeshloader.mixin.bow.ChargeBulletAccessor;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.entity.IGunOperator;
+import com.tacz.guns.api.event.common.EntityHurtByGunEvent;
 import com.tacz.guns.api.event.common.GunFinishReloadEvent;
 import com.tacz.guns.api.event.common.GunFireEvent;
 import com.tacz.guns.api.item.IGun;
@@ -50,6 +51,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingChangeTargetEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -139,6 +141,45 @@ public final class GunExtServer {
         }
     }
 
+    private static final class WeakpointComboState {
+        int combo;
+        int maxCombo;
+        long expireTick;
+    }
+
+    private static final class WeakpointShotGroup {
+        final UUID playerUuid;
+        final ResourceLocation gunId;
+        final long spawnTick;
+        final GunExtConfig.WeakpointComboSpec spec;
+        final int effectiveMax;
+        int liveBullets;
+        boolean incremented;
+        boolean scoredWeakpoint;
+        boolean resetTriggered;
+
+        WeakpointShotGroup(UUID playerUuid, ResourceLocation gunId, long spawnTick,
+                           GunExtConfig.WeakpointComboSpec spec, int effectiveMax) {
+            this.playerUuid = playerUuid;
+            this.gunId = gunId;
+            this.spawnTick = spawnTick;
+            this.spec = spec;
+            this.effectiveMax = effectiveMax;
+        }
+    }
+
+    private static final class TrackedWeakpointBullet {
+        @Nullable final WeakpointShotGroup shotGroup;
+        final boolean wasAds;
+        final long spawnTick;
+
+        TrackedWeakpointBullet(@Nullable WeakpointShotGroup shotGroup, boolean wasAds, long spawnTick) {
+            this.shotGroup = shotGroup;
+            this.wasAds = wasAds;
+            this.spawnTick = spawnTick;
+        }
+    }
+
     private static final Map<UUID, Long> LAST_SWITCH_TICK = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_CHAIN_TICK = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_GRAB_COOLDOWN_TICK = new ConcurrentHashMap<>();
@@ -151,6 +192,9 @@ public final class GunExtServer {
     private static final Map<UUID, GrabSession> ACTIVE_GRABS = new ConcurrentHashMap<>();
     private static final Map<Integer, UUID> ACTIVE_GRABBED_ENTITIES = new ConcurrentHashMap<>();
     private static final Map<Integer, ThrownMob> THROWN_MOBS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Map<ResourceLocation, WeakpointComboState>> WEAKPOINT_COMBOS = new ConcurrentHashMap<>();
+    private static final Map<UUID, WeakpointShotGroup> CURRENT_WEAKPOINT_SHOT = new ConcurrentHashMap<>();
+    private static final Map<Integer, TrackedWeakpointBullet> WEAKPOINT_BULLETS = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> IN_CHAIN_LIGHTNING = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     public static boolean isEntityGrabbed(@Nullable Entity entity) {
@@ -206,6 +250,11 @@ public final class GunExtServer {
         GRAB_THROW_LOCKOUT_UNTIL.remove(player.getUUID());
         SPIN_STATES.remove(player.getUUID());
         MISSILE_MODE_PLAYERS.remove(player.getUUID());
+        CURRENT_WEAKPOINT_SHOT.remove(player.getUUID());
+        if (cfg.weakpointCombo != null) {
+            int effMax = cfg.weakpointCombo.resolveMaxCombo(extractSkinId(stack, cfg.weakpointCombo.skinNbtKey));
+            clearWeakpointCombo(player, currentId, cfg.weakpointCombo, effMax);
+        }
 
         GunData targetData = targetIdx.getGunData();
         GunExtConfig targetExt = GunExtConfig.of(targetData);
@@ -520,7 +569,26 @@ public final class GunExtServer {
         if (shooter instanceof ServerPlayer sp && MISSILE_MODE_PLAYERS.contains(sp.getUUID())) return;
 
         GunExtConfig cfg = GunExtConfig.of(stack);
-        if (cfg == null || cfg.chainLightning == null || !cfg.chainLightning.directBeam) return;
+        if (cfg == null) return;
+
+        if (cfg.weakpointCombo != null && shooter instanceof ServerPlayer sp && stack.getItem() instanceof IGun gun) {
+            ResourceLocation gunId = gun.getGunId(stack);
+            GunExtConfig.WeakpointComboSpec wc = cfg.weakpointCombo;
+            float aimProg = getServerAimProgress(sp);
+            boolean isAds = !wc.requireAds || aimProg >= wc.adsThreshold;
+            int effMax = wc.resolveMaxCombo(extractSkinId(stack, wc.skinNbtKey));
+            if (!isAds) {
+                CURRENT_WEAKPOINT_SHOT.remove(sp.getUUID());
+                if (wc.resetOnHipfire) {
+                    clearWeakpointCombo(sp, gunId, wc, effMax);
+                }
+            } else {
+                CURRENT_WEAKPOINT_SHOT.put(sp.getUUID(),
+                        new WeakpointShotGroup(sp.getUUID(), gunId, sl.getGameTime(), wc, effMax));
+            }
+        }
+
+        if (cfg.chainLightning == null || !cfg.chainLightning.directBeam) return;
         GunExtConfig.ChainLightningSpec spec = cfg.chainLightning;
 
         Vec3 eyes = shooter.getEyePosition();
@@ -1055,10 +1123,20 @@ public final class GunExtServer {
             return;
         }
         if (!(joined instanceof EntityKineticBullet bullet)) return;
+        GunExtConfig cfg = GunExtConfig.ofGunId(bullet.getGunId());
+        if (cfg != null && cfg.weakpointCombo != null && bullet.getOwner() instanceof ServerPlayer sp) {
+            long nowTick = event.getLevel().getGameTime();
+            WeakpointShotGroup grp = CURRENT_WEAKPOINT_SHOT.get(sp.getUUID());
+            if (grp != null && grp.spawnTick == nowTick && grp.gunId.equals(bullet.getGunId())) {
+                grp.liveBullets++;
+                WEAKPOINT_BULLETS.put(bullet.getId(), new TrackedWeakpointBullet(grp, true, nowTick));
+            } else {
+                WEAKPOINT_BULLETS.put(bullet.getId(), new TrackedWeakpointBullet(null, false, nowTick));
+            }
+        }
         if ((Object) bullet instanceof GunExtBulletAccess access && access.tml$getGunExtBulletData() != null) {
             return;
         }
-        GunExtConfig cfg = GunExtConfig.ofGunId(bullet.getGunId());
         if (cfg == null || cfg.projectile == null) return;
 
         GunExtBulletData data = GunExtBulletData.fromProjectileSpec(cfg.projectile);
@@ -1147,6 +1225,179 @@ public final class GunExtServer {
         if ((nowTick % 20L) == 0L && player.isAlive()) {
             tickKillEvolutionDecay(player, nowTick);
         }
+
+        // 6. Weakpoint combo timeout & stale bullet tracker cleanup
+        if ((nowTick % 10L) == 0L) {
+            tickWeakpointComboExpiry(player, nowTick);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Weakpoint Detection & Combo Damage Stacking (tml_weakpoint_combo)
+    // -------------------------------------------------------------------------
+
+    private static float getServerAimProgress(LivingEntity entity) {
+        try {
+            return IGunOperator.fromLivingEntity(entity).getSynAimingProgress();
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
+    private static String extractSkinId(@Nullable ItemStack stack, String key) {
+        if (stack == null || stack.isEmpty() || !stack.hasTag() || key == null || key.isEmpty()) return "";
+        CompoundTag tag = stack.getTag();
+        return (tag != null && tag.contains(key, 8)) ? tag.getString(key) : "";
+    }
+
+    private static int resolveHeldWeakpointMaxCombo(ServerPlayer player, ResourceLocation gunId,
+                                                    GunExtConfig.WeakpointComboSpec spec) {
+        ItemStack main = player.getMainHandItem();
+        if (!main.isEmpty() && main.getItem() instanceof IGun gun && gunId.equals(gun.getGunId(main))) {
+            return spec.resolveMaxCombo(extractSkinId(main, spec.skinNbtKey));
+        }
+        return spec.maxCombo;
+    }
+
+    private static void clearWeakpointCombo(ServerPlayer player, ResourceLocation gunId,
+                                            GunExtConfig.WeakpointComboSpec spec, int effectiveMax) {
+        Map<ResourceLocation, WeakpointComboState> byGun = WEAKPOINT_COMBOS.get(player.getUUID());
+        if (byGun == null) return;
+        WeakpointComboState st = byGun.remove(gunId);
+        if (st != null && st.combo > 0) {
+            GunExtNetwork.sendToPlayer(player, GunExtNetwork.SyncS2CPacket.weakpointComboState(
+                    gunId, 0, Math.max(1, effectiveMax), 0, spec.comboDurationTicks, false));
+        }
+    }
+
+    private static void tickWeakpointComboExpiry(ServerPlayer player, long nowTick) {
+        Map<ResourceLocation, WeakpointComboState> byGun = WEAKPOINT_COMBOS.get(player.getUUID());
+        if (byGun != null && !byGun.isEmpty()) {
+            Iterator<Map.Entry<ResourceLocation, WeakpointComboState>> it = byGun.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<ResourceLocation, WeakpointComboState> e = it.next();
+                WeakpointComboState st = e.getValue();
+                if (st.combo <= 0 || nowTick >= st.expireTick) {
+                    it.remove();
+                    GunExtConfig cfg = GunExtConfig.ofGunId(e.getKey());
+                    int dur = (cfg != null && cfg.weakpointCombo != null) ? cfg.weakpointCombo.comboDurationTicks : 400;
+                    GunExtNetwork.sendToPlayer(player, GunExtNetwork.SyncS2CPacket.weakpointComboState(
+                            e.getKey(), 0, Math.max(1, st.maxCombo), 0, dur, false));
+                }
+            }
+        }
+        if (!WEAKPOINT_BULLETS.isEmpty() && (nowTick % 100L) == 0L) {
+            WEAKPOINT_BULLETS.entrySet().removeIf(en -> (nowTick - en.getValue().spawnTick) > 240L);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof EntityKineticBullet bullet)) return;
+        TrackedWeakpointBullet tb = WEAKPOINT_BULLETS.remove(bullet.getId());
+        if (tb == null || tb.shotGroup == null) return;
+        WeakpointShotGroup grp = tb.shotGroup;
+        grp.liveBullets = Math.max(0, grp.liveBullets - 1);
+        Entity.RemovalReason reason = bullet.getRemovalReason();
+        boolean terminated = (reason == Entity.RemovalReason.DISCARDED || reason == Entity.RemovalReason.KILLED);
+        if (terminated && grp.liveBullets == 0 && !grp.scoredWeakpoint && !grp.resetTriggered
+                && grp.spec.resetOnMiss && event.getLevel() instanceof ServerLevel sl) {
+            grp.resetTriggered = true;
+            ServerPlayer sp = sl.getServer().getPlayerList().getPlayer(grp.playerUuid);
+            if (sp != null) {
+                clearWeakpointCombo(sp, grp.gunId, grp.spec, grp.effectiveMax);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityHurtByGunPre(EntityHurtByGunEvent.Pre event) {
+        if (event == null || !event.getLogicalSide().isServer()) return;
+        ResourceLocation gunId = event.getGunId();
+        if (gunId == null) return;
+        GunExtConfig cfg = GunExtConfig.ofGunId(gunId);
+        if (cfg == null || cfg.weakpointCombo == null) return;
+        if (!(event.getAttacker() instanceof ServerPlayer sp)) return;
+        Entity hurt = event.getHurtEntity();
+        if (hurt == null || hurt instanceof ArmorStand) return;
+
+        GunExtConfig.WeakpointComboSpec spec = cfg.weakpointCombo;
+        Entity bulletEnt = event.getBullet();
+        TrackedWeakpointBullet tb = bulletEnt != null ? WEAKPOINT_BULLETS.get(bulletEnt.getId()) : null;
+        WeakpointShotGroup grp = tb != null ? tb.shotGroup : null;
+        int effectiveMax = grp != null ? grp.effectiveMax : resolveHeldWeakpointMaxCombo(sp, gunId, spec);
+
+        boolean wasAds = (tb != null) ? tb.wasAds : (!spec.requireAds || getServerAimProgress(sp) >= spec.adsThreshold);
+        if (spec.requireAds && !wasAds) {
+            if (spec.resetOnHipfire) {
+                clearWeakpointCombo(sp, gunId, spec, effectiveMax);
+            }
+            return;
+        }
+
+        if (spec.nonPlayerOnly && hurt instanceof Player) {
+            if (spec.resetOnBodyHit && (grp == null || !grp.scoredWeakpoint)) {
+                if (grp != null) grp.resetTriggered = true;
+                clearWeakpointCombo(sp, gunId, spec, effectiveMax);
+            }
+            return;
+        }
+
+        boolean bossQualifies = true;
+        if (spec.bossOnlyCombo) {
+            bossQualifies = (hurt instanceof LivingEntity le) && (
+                    le.getType().is(BOSS_TAG)
+                            || !le.canChangeDimensions()
+                            || le.getMaxHealth() >= spec.highlightMinHealth
+            );
+        }
+
+        boolean isWeakHit = bossQualifies && (!spec.requireHeadshot || event.isHeadShot());
+        if (!isWeakHit) {
+            if (spec.resetOnBodyHit && (grp == null || !grp.scoredWeakpoint)) {
+                if (grp != null) grp.resetTriggered = true;
+                clearWeakpointCombo(sp, gunId, spec, effectiveMax);
+            }
+            return;
+        }
+
+        long nowTick = sp.serverLevel().getGameTime();
+        Map<ResourceLocation, WeakpointComboState> byGun =
+                WEAKPOINT_COMBOS.computeIfAbsent(sp.getUUID(), k -> new ConcurrentHashMap<>());
+        WeakpointComboState st = byGun.computeIfAbsent(gunId, k -> new WeakpointComboState());
+        if (nowTick >= st.expireTick) {
+            st.combo = 0;
+        }
+        if (grp == null || !grp.incremented) {
+            st.combo = Math.min(effectiveMax, Math.max(0, st.combo) + 1);
+            if (grp != null) grp.incremented = true;
+        } else {
+            st.combo = Math.max(1, Math.min(effectiveMax, st.combo));
+        }
+        st.maxCombo = effectiveMax;
+        st.expireTick = nowTick + spec.comboDurationTicks;
+        if (grp != null) {
+            grp.scoredWeakpoint = true;
+        }
+
+        if (spec.overridesTotalHeadshotMultiplier()) {
+            float totalMult = spec.resolveTotalMultiplier(st.combo);
+            if (event.isHeadShot()) {
+                event.setHeadshotMultiplier(totalMult);
+            } else {
+                event.setBaseAmount(event.getBaseAmount() * totalMult);
+            }
+        } else {
+            float bonusMult = spec.resolveBonusMultiplier(st.combo);
+            if (event.isHeadShot()) {
+                event.setHeadshotMultiplier(event.getHeadshotMultiplier() * bonusMult);
+            } else {
+                event.setBaseAmount(event.getBaseAmount() * bonusMult);
+            }
+        }
+
+        GunExtNetwork.sendToPlayer(sp, GunExtNetwork.SyncS2CPacket.weakpointComboState(
+                gunId, st.combo, effectiveMax, spec.comboDurationTicks, spec.comboDurationTicks, true));
     }
 
     @SubscribeEvent
@@ -1395,6 +1646,8 @@ public final class GunExtServer {
             GRAB_THROW_LOCKOUT_UNTIL.remove(player.getUUID());
             SPIN_STATES.remove(player.getUUID());
             MISSILE_MODE_PLAYERS.remove(player.getUUID());
+            WEAKPOINT_COMBOS.remove(player.getUUID());
+            CURRENT_WEAKPOINT_SHOT.remove(player.getUUID());
             boolean anyReset = false;
             for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
                 ItemStack st = player.getInventory().getItem(i);
@@ -1430,6 +1683,8 @@ public final class GunExtServer {
             LAST_MISSILE_WEAPON.remove(id);
             MISSILE_SALVO_INDEX.remove(id);
             MISSILE_MODE_PLAYERS.remove(id);
+            WEAKPOINT_COMBOS.remove(id);
+            CURRENT_WEAKPOINT_SHOT.remove(id);
         }
     }
 
@@ -1464,5 +1719,8 @@ public final class GunExtServer {
         LAST_MISSILE_WEAPON.clear();
         MISSILE_SALVO_INDEX.clear();
         MISSILE_MODE_PLAYERS.clear();
+        WEAKPOINT_COMBOS.clear();
+        CURRENT_WEAKPOINT_SHOT.clear();
+        WEAKPOINT_BULLETS.clear();
     }
 }

@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(value = LocalPlayerShoot.class, remap = false)
 public abstract class GunExtLocalShootMixin {
 
-    @Inject(method = "shoot", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "shoot", at = @At("HEAD"), cancellable = true, require = 0)
     private void tml$blockClientShootUntilSpunUp(CallbackInfoReturnable<ShootResult> cir) {
         if (GunExtClient.shouldBlockShoot()) {
             GunExtClient.onHoldThrowShootAttempt();
